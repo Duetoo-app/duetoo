@@ -1,0 +1,212 @@
+import Foundation
+import VideoToolbox
+import CoreMedia
+import CoreVideo
+
+class VideoEncoder {
+    private var compressionSession: VTCompressionSession?
+    private var callback: ((Data) -> Void)?
+    
+    private let encoderQueue = DispatchQueue(
+        label: "com.tabletdisplay.encoder",
+        qos: .userInitiated
+    )
+    
+    init() {
+        setupEncoder()
+    }
+    
+    deinit {
+        if let session = compressionSession {
+            VTCompressionSessionInvalidate(session)
+        }
+    }
+    
+    private func setupEncoder() {
+        // We'll set up the encoder when we get the first frame
+        // This allows us to match the input format exactly
+    }
+    
+    func encode(sampleBuffer: CMSampleBuffer, completion: @escaping (Data) -> Void) {
+        guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            return
+        }
+        
+        // Create session on first frame
+        if compressionSession == nil {
+            let width = CVPixelBufferGetWidth(imageBuffer)
+            let height = CVPixelBufferGetHeight(imageBuffer)
+            createCompressionSession(width: width, height: height)
+        }
+        
+        self.callback = completion
+        
+        guard let session = compressionSession else { return }
+        
+        let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        
+        let flags: VTEncodeInfoFlags = []
+        
+        VTCompressionSessionEncodeFrame(
+            session,
+            imageBuffer: imageBuffer,
+            presentationTimeStamp: presentationTime,
+            duration: .invalid,
+            frameProperties: nil,
+            sourceFrameRefcon: nil,
+            infoFlagsOut: nil
+        )
+    }
+    
+    private func createCompressionSession(width: Int, height: Int) {
+        let encoderSpecification: CFDictionary = [
+            kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true
+        ] as CFDictionary
+        
+        var session: VTCompressionSession?
+        
+        let status = VTCompressionSessionCreate(
+            allocator: kCFAllocatorDefault,
+            width: Int32(width),
+            height: Int32(height),
+            codecType: kCMVideoCodecType_H264,
+            encoderSpecification: encoderSpecification,
+            imageBufferAttributes: nil,
+            compressedDataAllocator: nil,
+            outputCallback: encodeOutputCallback,
+            refcon: Unmanaged.passUnretained(self).toOpaque(),
+            compressionSessionOut: &session
+        )
+        
+        guard status == noErr, let session = session else {
+            print("Failed to create compression session: \(status)")
+            return
+        }
+        
+        // Configure session properties
+        let properties: [(CFString, Any)] = [
+            (kVTCompressionPropertyKey_RealTime, true),
+            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, 60),
+            (kVTCompressionPropertyKey_AverageBitRate, 10_000_000), // 10 Mbps
+            (kVTCompressionPropertyKey_ExpectedFrameRate, 60),
+            (kVTCompressionPropertyKey_AllowFrameReordering, false),
+        ]
+        
+        for (key, value) in properties {
+            VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
+        }
+        
+        VTCompressionSessionPrepareToEncodeFrames(session)
+        
+        self.compressionSession = session
+        print("Compression session created: \(width)x\(height)")
+    }
+}
+
+// MARK: - Compression Callback
+private let encodeOutputCallback: VTCompressionOutputCallback = {
+    refcon, sourceFrameRefcon, status, infoFlags, sampleBuffer in
+    
+    guard status == noErr else {
+        print("Encoding error: \(status)")
+        return
+    }
+    
+    guard let sampleBuffer = sampleBuffer else { return }
+    
+    let encoder = Unmanaged<VideoEncoder>.fromOpaque(refcon!).takeUnretainedValue()
+    
+    // Check if this is a keyframe
+    let isKeyframe = !CFDictionaryContainsKey(
+        CFArrayGetValueAtIndex(CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false), 0),
+        Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque()
+    )
+    
+    // Extract SPS/PPS for keyframes
+    var data = Data()
+    
+    if isKeyframe {
+        if let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) {
+            var spsCount = 0
+            var ppsCount = 0
+            var nalUnitHeaderLength: Int32 = 0
+            var spsPointer: UnsafePointer<UInt8>?
+            var spsSize = 0
+            var ppsPointer: UnsafePointer<UInt8>?
+            var ppsSize = 0
+            
+            // Get SPS
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                formatDescription,
+                parameterSetIndex: 0,
+                parameterSetPointerOut: &spsPointer,
+                parameterSetSizeOut: &spsSize,
+                parameterSetCountOut: &spsCount,
+                nalUnitHeaderLengthOut: &nalUnitHeaderLength
+            )
+            
+            // Get PPS
+            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+                formatDescription,
+                parameterSetIndex: 1,
+                parameterSetPointerOut: &ppsPointer,
+                parameterSetSizeOut: &ppsSize,
+                parameterSetCountOut: &ppsCount,
+                nalUnitHeaderLengthOut: nil
+            )
+            
+            if let sps = spsPointer, let pps = ppsPointer {
+                // Add SPS with start code
+                data.append(contentsOf: [0, 0, 0, 1])
+                data.append(sps, count: spsSize)
+                
+                // Add PPS with start code
+                data.append(contentsOf: [0, 0, 0, 1])
+                data.append(pps, count: ppsSize)
+            }
+        }
+    }
+    
+    // Extract encoded data
+    if let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) {
+        var length = 0
+        var dataPointer: UnsafeMutablePointer<Int8>?
+        
+        CMBlockBufferGetDataPointer(
+            dataBuffer,
+            atOffset: 0,
+            lengthAtOffsetOut: nil,
+            totalLengthOut: &length,
+            dataPointerOut: &dataPointer
+        )
+        
+        if let pointer = dataPointer {
+            var offset = 0
+            
+            while offset < length {
+                // Read NAL unit length (4 bytes)
+                var nalLength: UInt32 = 0
+                memcpy(&nalLength, pointer + offset, 4)
+                nalLength = CFSwapInt32BigToHost(nalLength)
+                
+                // Replace length with start code
+                data.append(contentsOf: [0, 0, 0, 1])
+                
+                // Add NAL unit data
+                offset += 4
+                data.append(
+                    UnsafeBufferPointer(
+                        start: UnsafePointer(pointer + offset),
+                        count: Int(nalLength)
+                    )
+                )
+                offset += Int(nalLength)
+            }
+        }
+    }
+    
+    if !data.isEmpty {
+        encoder.callback?(data)
+    }
+}

@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>TabletDisplay</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.opensource.tabletdisplay</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Tablet Display</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2024. Open Source.</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>This app needs to inject touch events as mouse clicks and movements.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>This app needs accessibility access to inject touch events from your tablet as mouse clicks and movements on the virtual display.</string>
+    <key>NSScreenCaptureDescription</key>
+    <string>This app needs screen recording permission to capture the virtual display and stream it to your tablet.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>This app needs local network access to stream video to your tablet over Wi-Fi.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_tabletdisplay._tcp</string>
+    </array>
+</dict>
+</plist>

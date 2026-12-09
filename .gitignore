@@ -1,0 +1,28 @@
+# macOS
+.DS_Store
+macos/.build/
+macos/.swiftpm/
+*.xcodeproj
+*.xcworkspace
+
+# Android
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+*.iml
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*~
+
+# Build artifacts
+*.o
+*.so
+*.dylib
+*.dSYM/

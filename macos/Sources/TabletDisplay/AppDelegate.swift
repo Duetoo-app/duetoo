@@ -1,0 +1,349 @@
+import Cocoa
+import SwiftUI
+
+class AppDelegate: NSObject, NSApplicationDelegate {
+    private var statusItem: NSStatusItem?
+    private var virtualDisplayManager: VirtualDisplayManager?
+    private var screenCaptureManager: ScreenCaptureManager?
+    private var networkServer: NetworkServer?
+    private var discoveryService: DiscoveryService?
+    private var touchInjector: TouchInjector?
+    
+    private var isStreaming = false
+    
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setupMenuBar()
+        setupManagers()
+    }
+    
+    private func setupMenuBar() {
+        statusItem = NSStatusBar.system.statusItem(
+            withLength: NSStatusItem.variableLength
+        )
+        
+        if let button = statusItem?.button {
+            button.image = NSImage(
+                systemSymbolName: "rectangle.connected.to.line.below",
+                accessibilityDescription: "Tablet Display"
+            )
+            button.image?.isTemplate = true
+        }
+        
+        updateMenu()
+    }
+    
+    private func updateMenu() {
+        let menu = NSMenu()
+        
+        if isStreaming {
+            menu.addItem(
+                NSMenuItem(
+                    title: "Stop Streaming",
+                    action: #selector(stopStreaming),
+                    keyEquivalent: ""
+                )
+            )
+            
+            if let ip = getLocalIPAddress() {
+                let ipItem = NSMenuItem(
+                    title: "IP: \(ip):7100",
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                ipItem.isEnabled = false
+                menu.addItem(ipItem)
+            }
+            
+            menu.addItem(
+                NSMenuItem(
+                    title: "Show QR Code",
+                    action: #selector(showQRCode),
+                    keyEquivalent: ""
+                )
+            )
+        } else {
+            menu.addItem(
+                NSMenuItem(
+                    title: "Start Streaming (2560x1600)",
+                    action: #selector(startStreamingFullRes),
+                    keyEquivalent: ""
+                )
+            )
+            
+            menu.addItem(
+                NSMenuItem(
+                    title: "Start Streaming (1280x800 HiDPI)",
+                    action: #selector(startStreamingHiDPI),
+                    keyEquivalent: ""
+                )
+            )
+        }
+        
+        menu.addItem(NSMenuItem.separator())
+        
+        menu.addItem(
+            NSMenuItem(
+                title: "About",
+                action: #selector(showAbout),
+                keyEquivalent: ""
+            )
+        )
+        
+        menu.addItem(
+            NSMenuItem(
+                title: "Quit",
+                action: #selector(quit),
+                keyEquivalent: "q"
+            )
+        )
+        
+        statusItem?.menu = menu
+    }
+    
+    private func setupManagers() {
+        virtualDisplayManager = VirtualDisplayManager()
+        touchInjector = TouchInjector()
+    }
+    
+    @objc private func startStreamingFullRes() {
+        startStreaming(width: 2560, height: 1600, scale: 1)
+    }
+    
+    @objc private func startStreamingHiDPI() {
+        startStreaming(width: 1280, height: 800, scale: 2)
+    }
+    
+    private func startStreaming(width: Int, height: Int, scale: Int) {
+        guard !isStreaming else { return }
+        
+        // Check permissions
+        guard checkPermissions() else {
+            showPermissionAlert()
+            return
+        }
+        
+        // Create virtual display
+        guard let displayID = virtualDisplayManager?.createDisplay(
+            width: width,
+            height: height,
+            scale: scale
+        ) else {
+            showErrorAlert("Failed to create virtual display")
+            return
+        }
+        
+        // Setup screen capture
+        screenCaptureManager = ScreenCaptureManager(displayID: displayID)
+        
+        // Setup network server
+        networkServer = NetworkServer(port: 7100)
+        networkServer?.onTouchEvent = { [weak self] event in
+            self?.touchInjector?.injectTouch(event, displayID: displayID)
+        }
+        
+        // Connect capture to network
+        screenCaptureManager?.onVideoFrame = { [weak self] data in
+            self?.networkServer?.broadcast(videoData: data)
+        }
+        
+        // Start discovery
+        discoveryService = DiscoveryService(port: 7100)
+        discoveryService?.start()
+        
+        // Start capture
+        do {
+            try screenCaptureManager?.startCapture()
+            networkServer?.start()
+            
+            isStreaming = true
+            updateMenu()
+            
+            print("Streaming started: \(width)x\(height) @ \(scale)x")
+        } catch {
+            showErrorAlert("Failed to start capture: \(error)")
+            virtualDisplayManager?.removeDisplay()
+        }
+    }
+    
+    @objc private func stopStreaming() {
+        screenCaptureManager?.stopCapture()
+        networkServer?.stop()
+        discoveryService?.stop()
+        virtualDisplayManager?.removeDisplay()
+        
+        screenCaptureManager = nil
+        networkServer = nil
+        discoveryService = nil
+        
+        isStreaming = false
+        updateMenu()
+        
+        print("Streaming stopped")
+    }
+    
+    @objc private func showQRCode() {
+        guard let ip = getLocalIPAddress() else { return }
+        
+        let qrWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 350),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        qrWindow.title = "Connection QR Code"
+        qrWindow.center()
+        
+        let hostView = NSHostingView(
+            rootView: QRCodeView(url: "tabletdisplay://\(ip):7100")
+        )
+        qrWindow.contentView = hostView
+        qrWindow.makeKeyAndOrderFront(nil)
+    }
+    
+    @objc private func showAbout() {
+        let alert = NSAlert()
+        alert.messageText = "Tablet Display"
+        alert.informativeText = """
+        Open-source alternative to Huawei Multi-screen Collaboration.
+        
+        Turn your tablet into a second screen for your Mac.
+        
+        Version 1.0.0
+        """
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+    
+    @objc private func quit() {
+        stopStreaming()
+        NSApplication.shared.terminate(nil)
+    }
+    
+    private func checkPermissions() -> Bool {
+        // Check Screen Recording permission
+        guard CGPreflightScreenCaptureAccess() else {
+            return false
+        }
+        
+        // Check Accessibility permission
+        let options: NSDictionary = [
+            kAXTrustedCheckOptionPrompt.takeRetainedValue() as String: false
+        ]
+        guard AXIsProcessTrustedWithOptions(options) else {
+            return false
+        }
+        
+        return true
+    }
+    
+    private func showPermissionAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Permissions Required"
+        alert.informativeText = """
+        This app requires the following permissions:
+        
+        1. Screen Recording - to capture the virtual display
+        2. Accessibility - to inject touch events
+        
+        Please grant these permissions in System Settings > Privacy & Security.
+        """
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Open System Settings")
+        alert.addButton(withTitle: "Cancel")
+        
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.open(
+                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy")!
+            )
+        }
+    }
+    
+    private func showErrorAlert(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = "Error"
+        alert.informativeText = message
+        alert.alertStyle = .critical
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+    
+    private func getLocalIPAddress() -> String? {
+        var address: String?
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        
+        guard getifaddrs(&ifaddr) == 0 else { return nil }
+        defer { freeifaddrs(ifaddr) }
+        
+        var ptr = ifaddr
+        while ptr != nil {
+            defer { ptr = ptr?.pointee.ifa_next }
+            
+            guard let interface = ptr?.pointee else { continue }
+            let addrFamily = interface.ifa_addr.pointee.sa_family
+            
+            if addrFamily == UInt8(AF_INET) {
+                let name = String(cString: interface.ifa_name)
+                if name == "en0" || name == "en1" {
+                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                    getnameinfo(
+                        interface.ifa_addr,
+                        socklen_t(interface.ifa_addr.pointee.sa_len),
+                        &hostname,
+                        socklen_t(hostname.count),
+                        nil,
+                        0,
+                        NI_NUMERICHOST
+                    )
+                    address = String(cString: hostname)
+                    break
+                }
+            }
+        }
+        
+        return address
+    }
+}
+
+struct QRCodeView: View {
+    let url: String
+    
+    var body: some View {
+        VStack(spacing: 20) {
+            if let qrImage = generateQRCode(from: url) {
+                Image(nsImage: qrImage)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: 250, height: 250)
+            }
+            
+            Text(url)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .textSelection(.enabled)
+        }
+        .padding()
+    }
+    
+    private func generateQRCode(from string: String) -> NSImage? {
+        let data = string.data(using: .utf8)
+        
+        guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
+            return nil
+        }
+        
+        filter.setValue(data, forKey: "inputMessage")
+        filter.setValue("H", forKey: "inputCorrectionLevel")
+        
+        guard let ciImage = filter.outputImage else { return nil }
+        
+        let transform = CGAffineTransform(scaleX: 10, y: 10)
+        let scaledImage = ciImage.transformed(by: transform)
+        
+        let rep = NSCIImageRep(ciImage: scaledImage)
+        let nsImage = NSImage(size: rep.size)
+        nsImage.addRepresentation(rep)
+        
+        return nsImage
+    }
+}

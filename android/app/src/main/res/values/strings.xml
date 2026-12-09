@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tablet Display</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="enter_ip">Enter Mac IP Address</string>
+    <string name="scan_qr">Scan QR Code</string>
+    <string name="connecting">Connecting…</string>
+    <string name="connected">Connected</string>
+    <string name="disconnected">Disconnected</string>
+    <string name="connection_failed">Connection failed</string>
+    <string name="ip_hint">192.168.1.100:7100</string>
+    <string name="auto_discover">Auto Discover</string>
+    <string name="use_usb">Connect via USB</string>
+    <string name="settings">Settings</string>
+</resources>
