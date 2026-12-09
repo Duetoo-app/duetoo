@@ -22,6 +22,7 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var disconnectButton: MaterialButton
     private lateinit var loadingProgress: ProgressBar
+    private lateinit var waitingGroup: View
     
     private var networkClient: NetworkClient? = null
     private var videoDecoder: VideoDecoder? = null
@@ -52,6 +53,7 @@ class DisplayActivity : AppCompatActivity() {
         statusText = findViewById(R.id.statusText)
         disconnectButton = findViewById(R.id.disconnectButton)
         loadingProgress = findViewById(R.id.loadingProgress)
+        waitingGroup = findViewById(R.id.waitingGroup)
         
         disconnectButton.setOnClickListener {
             finish()
@@ -90,7 +92,7 @@ class DisplayActivity : AppCompatActivity() {
                     onConnected = {
                         // Hide loading when connection is established
                         runOnUiThread {
-                            loadingProgress.visibility = View.GONE
+                            waitingGroup.visibility = View.GONE
                             statusText.text = getString(R.string.connected)
                         }
                     },
@@ -111,7 +113,7 @@ class DisplayActivity : AppCompatActivity() {
                 
             } catch (e: Exception) {
                 runOnUiThread {
-                    loadingProgress.visibility = View.GONE
+                    waitingGroup.visibility = View.GONE
                     Toast.makeText(
                         this@DisplayActivity,
                         "Streaming failed: ${e.message}",

@@ -40,11 +40,29 @@
             style="@style/Widget.Material3.Button.TextButton" />
     </LinearLayout>
 
-    <ProgressBar
-        android:id="@+id/loadingProgress"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
+    <LinearLayout
+        android:id="@+id/waitingGroup"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
         android:layout_gravity="center"
-        android:indeterminateTint="@color/white" />
+        android:gravity="center_horizontal"
+        android:orientation="vertical">
+
+        <ProgressBar
+            android:id="@+id/loadingProgress"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:indeterminateTint="@color/copper" />
+
+        <TextView
+            android:id="@+id/waitingText"
+            android:layout_width="280dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:gravity="center"
+            android:text="@string/waiting_for_stream"
+            android:textColor="@color/text_muted"
+            android:textSize="15sp" />
+    </LinearLayout>
 
 </FrameLayout>

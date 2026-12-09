@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Duetoo</string>
+    <string name="tagline">Your Mac, on the glass in your hands. One desk, two surfaces.</string>
+    <string name="same_network_hint">Keep this tablet on the same Wi-Fi as the Mac, then open Duetoo from the menu bar.</string>
+    <string name="connect_title">Find your Mac</string>
+    <string name="connect_subtitle">Use the address from the Mac menu, or let Duetoo look for it.</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
     <string name="enter_ip">Enter Mac IP Address</string>
@@ -8,7 +12,8 @@
     <string name="connecting">Connecting…</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
-    <string name="connection_failed">Connection failed</string>
+    <string name="connection_failed">Can’t reach %1$s. Open Duetoo on the Mac and stay on the same Wi-Fi.</string>
+    <string name="waiting_for_stream">Connected. On the Mac, choose Start Streaming.</string>
     <string name="ip_hint">192.168.1.100:7100</string>
     <string name="auto_discover">Auto Discover</string>
     <string name="use_usb">Connect via USB</string>

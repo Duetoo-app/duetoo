@@ -10,6 +10,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.button.MaterialButton
 import android.widget.ProgressBar
+import android.widget.TextView
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -19,6 +20,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanQrButton: MaterialButton
     private lateinit var autoDiscoverButton: MaterialButton
     private lateinit var progressBar: ProgressBar
+    private lateinit var statusLine: TextView
     
     private val discovery by lazy { DiscoveryService(this) }
     
@@ -41,6 +43,7 @@ class MainActivity : AppCompatActivity() {
         scanQrButton = findViewById(R.id.scanQrButton)
         autoDiscoverButton = findViewById(R.id.autoDiscoverButton)
         progressBar = findViewById(R.id.progressBar)
+        statusLine = findViewById(R.id.statusLine)
         
         connectButton.setOnClickListener {
             val host = ipInput.text?.toString()?.trim() ?: ""
@@ -99,19 +102,11 @@ class MainActivity : AppCompatActivity() {
                     setLoading(false)
                 } else {
                     setLoading(false)
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Cannot reach $host. Check:\n• Mac app is running\n• Same Wi-Fi network\n• Mac firewall allows TabletDisplay",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    statusLine.text = getString(R.string.connection_failed, host)
                 }
             } catch (e: Exception) {
                 setLoading(false)
-                Toast.makeText(
-                    this@MainActivity,
-                    "Error: ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
+                statusLine.text = e.message ?: getString(R.string.connection_failed, host)
             }
         }
     }
@@ -134,11 +129,7 @@ class MainActivity : AppCompatActivity() {
                         Toast.LENGTH_SHORT
                     ).show()
                 } else {
-                    Toast.makeText(
-                        this@MainActivity,
-                        "No devices found. Make sure you're on the same Wi-Fi network.",
-                        Toast.LENGTH_LONG
-                    ).show()
+                    statusLine.text = getString(R.string.same_network_hint)
                 }
             } catch (e: Exception) {
                 setLoading(false)
@@ -156,5 +147,8 @@ class MainActivity : AppCompatActivity() {
         connectButton.isEnabled = !loading
         scanQrButton.isEnabled = !loading
         autoDiscoverButton.isEnabled = !loading
+        if (loading) {
+            statusLine.text = getString(R.string.connecting)
+        }
     }
 }
