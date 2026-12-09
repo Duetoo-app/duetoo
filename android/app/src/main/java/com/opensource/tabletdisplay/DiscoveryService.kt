@@ -20,7 +20,7 @@ class DiscoveryService(context: Context) {
         
         try {
             withTimeout(timeoutMs) {
-                suspendCancellableCoroutine { continuation ->
+                suspendCancellableCoroutine<Unit> { continuation ->
                     val discoveryListener = object : NsdManager.DiscoveryListener {
                         override fun onDiscoveryStarted(serviceType: String) {
                             // Discovery started
@@ -53,7 +53,7 @@ class DiscoveryService(context: Context) {
                         }
                         
                         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                            continuation.resume(emptyList())
+                            continuation.resume(Unit)
                         }
                         
                         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {

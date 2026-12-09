@@ -4,7 +4,7 @@ import Network
 class NetworkServer {
     private let port: UInt16
     private var listener: NWListener?
-    private var connections: Set<NWConnection> = []
+    private var connections: [ObjectIdentifier: NWConnection] = [:]
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
     
     var onTouchEvent: ((TouchEvent) -> Void)?
@@ -46,7 +46,7 @@ class NetworkServer {
         listener?.cancel()
         listener = nil
         
-        connections.forEach { $0.cancel() }
+        connections.values.forEach { $0.cancel() }
         connections.removeAll()
         
         print("Server stopped")
@@ -60,15 +60,15 @@ class NetworkServer {
             
             switch state {
             case .ready:
-                self.connections.insert(connection)
+                self.connections[ObjectIdentifier(connection)] = connection
                 self.startReceiving(connection)
                 
             case .failed(let error):
                 print("Connection failed: \(error)")
-                self.connections.remove(connection)
+                self.connections.removeValue(forKey: ObjectIdentifier(connection))
                 
             case .cancelled:
-                self.connections.remove(connection)
+                self.connections.removeValue(forKey: ObjectIdentifier(connection))
                 
             default:
                 break
@@ -159,7 +159,7 @@ class NetworkServer {
         packet.append(videoData)
         
         // Send to all connected clients
-        connections.forEach { connection in
+        connections.values.forEach { connection in
             connection.send(
                 content: packet,
                 completion: .contentProcessed { error in
@@ -172,32 +172,22 @@ class NetworkServer {
     }
     
     private func setupUSBForwarding() {
-        // Try to setup adb reverse for USB connectivity
-        // This requires adb to be installed and a device connected
-        let task = Process()
-        task.launchPath = "/usr/bin/which"
-        task.arguments = ["adb"]
-        
-        let pipe = Pipe()
-        task.standardOutput = pipe
-        
+        // Try to setup adb reverse for USB connectivity (adb may live in several places)
+        let candidates = [
+            NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
+            "/opt/homebrew/bin/adb",
+            "/usr/local/bin/adb"
+        ]
+        guard let adbPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+            print("adb not found; skipping USB forwarding")
+            return
+        }
+        let reverseTask = Process()
+        reverseTask.executableURL = URL(fileURLWithPath: adbPath)
+        reverseTask.arguments = ["reverse", "tcp:\(port)", "tcp:\(port)"]
         do {
-            try task.run()
-            task.waitUntilExit()
-            
-            if task.terminationStatus == 0 {
-                // adb found, setup reverse
-                let reverseTask = Process()
-                reverseTask.launchPath = "/usr/local/bin/adb"
-                reverseTask.arguments = [
-                    "reverse",
-                    "tcp:\(port)",
-                    "tcp:\(port)"
-                ]
-                
-                try reverseTask.run()
-                print("USB forwarding setup via adb reverse")
-            }
+            try reverseTask.run()
+            print("USB forwarding setup via adb reverse")
         } catch {
             print("Could not setup USB forwarding: \(error)")
         }

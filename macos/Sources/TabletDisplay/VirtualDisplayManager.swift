@@ -2,38 +2,20 @@ import Foundation
 import CoreGraphics
 import CoreVideo
 
-// MARK: - Private API Declarations
-// These are private APIs used by tools like BetterDisplay
-// CGVirtualDisplay is undocumented but functional on macOS 14+
+// MARK: - Private API access
+// CGVirtualDisplay* are private Objective-C classes in CoreGraphics (the ones used by
+// DeskPad / BetterDisplay). They are not C functions, so they are driven through the
+// Objective-C runtime (KVC + IMP casts) instead of linking against missing symbols.
 
-typealias CGVirtualDisplayDescriptor = UnsafeMutableRawPointer
-typealias CGVirtualDisplay = UnsafeMutableRawPointer
+import ObjectiveC
 
-@_silgen_name("CGVirtualDisplayDescriptorCreate")
-func CGVirtualDisplayDescriptorCreate(
-    _ width: UInt32,
-    _ height: UInt32,
-    _ pixelsWide: UInt32,
-    _ pixelsHigh: UInt32
-) -> CGVirtualDisplayDescriptor?
-
-@_silgen_name("CGVirtualDisplayCreate")
-func CGVirtualDisplayCreate(
-    _ descriptor: CGVirtualDisplayDescriptor
-) -> CGVirtualDisplay?
-
-@_silgen_name("CGVirtualDisplayGetDisplayID")
-func CGVirtualDisplayGetDisplayID(
-    _ virtualDisplay: CGVirtualDisplay
-) -> CGDirectDisplayID
-
-@_silgen_name("CGVirtualDisplayDestroy")
-func CGVirtualDisplayDestroy(
-    _ virtualDisplay: CGVirtualDisplay
-) -> Void
+private func allocObject(_ className: String) -> AnyObject? {
+    guard let cls = NSClassFromString(className) as? NSObject.Type else { return nil }
+    return (cls as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
+}
 
 class VirtualDisplayManager {
-    private var virtualDisplay: CGVirtualDisplay?
+    private var virtualDisplay: AnyObject?
     private var currentDisplayID: CGDirectDisplayID?
     
     deinit {
@@ -47,32 +29,72 @@ class VirtualDisplayManager {
     ///   - scale: Retina scale factor (1 for normal, 2 for HiDPI)
     /// - Returns: The CGDirectDisplayID if successful, nil otherwise
     func createDisplay(width: Int, height: Int, scale: Int) -> CGDirectDisplayID? {
-        // Remove existing display if any
         removeDisplay()
         
-        let w = UInt32(width)
-        let h = UInt32(height)
         let pixelsWide = UInt32(width * scale)
         let pixelsHigh = UInt32(height * scale)
         
         print("Creating virtual display: \(width)x\(height) @ \(scale)x (\(pixelsWide)x\(pixelsHigh) pixels)")
         
-        // Create descriptor
-        guard let descriptor = CGVirtualDisplayDescriptorCreate(w, h, pixelsWide, pixelsHigh) else {
-            print("Failed to create virtual display descriptor")
+        // Descriptor
+        guard let descriptorAlloc = allocObject("CGVirtualDisplayDescriptor"),
+              let descriptor = (descriptorAlloc.perform(NSSelectorFromString("init")))?.takeUnretainedValue() as? NSObject else {
+            print("Failed to create virtual display descriptor (private API unavailable)")
             return nil
         }
+        descriptor.setValue("MateLink Display", forKey: "name")
+        descriptor.setValue(NSNumber(value: pixelsWide), forKey: "maxPixelsWide")
+        descriptor.setValue(NSNumber(value: pixelsHigh), forKey: "maxPixelsHigh")
+        // ~220 DPI physical size
+        descriptor.setValue(NSValue(size: NSSize(width: Double(pixelsWide) / 220.0 * 25.4,
+                                                 height: Double(pixelsHigh) / 220.0 * 25.4)),
+                            forKey: "sizeInMillimeters")
+        descriptor.setValue(NSNumber(value: 0x4D4C), forKey: "productID")
+        descriptor.setValue(NSNumber(value: 0x4D4C), forKey: "vendorID")
+        descriptor.setValue(NSNumber(value: 1), forKey: "serialNum")
+        descriptor.setValue(DispatchQueue.main, forKey: "queue")
         
-        // Create virtual display
-        guard let display = CGVirtualDisplayCreate(descriptor) else {
+        // Display
+        guard let displayAlloc = allocObject("CGVirtualDisplay"),
+              let display = displayAlloc.perform(NSSelectorFromString("initWithDescriptor:"), with: descriptor)?.takeUnretainedValue() as? NSObject else {
             print("Failed to create virtual display")
             return nil
         }
         
-        virtualDisplay = display
+        // Settings with one mode (logical size, 60 Hz)
+        guard let modeAlloc = allocObject("CGVirtualDisplayMode"),
+              let settingsAlloc = allocObject("CGVirtualDisplaySettings"),
+              let settings = settingsAlloc.perform(NSSelectorFromString("init"))?.takeUnretainedValue() as? NSObject else {
+            print("Failed to create virtual display settings")
+            return nil
+        }
+        typealias ModeInit = @convention(c) (AnyObject, Selector, UInt32, UInt32, Double) -> Unmanaged<AnyObject>
+        let modeSel = NSSelectorFromString("initWithWidth:height:refreshRate:")
+        guard let modeCls = NSClassFromString("CGVirtualDisplayMode"),
+              let modeImp = class_getMethodImplementation(modeCls, modeSel) else {
+            print("Failed to find CGVirtualDisplayMode init")
+            return nil
+        }
+        let mode = unsafeBitCast(modeImp, to: ModeInit.self)(modeAlloc, modeSel, UInt32(width), UInt32(height), 60.0).takeRetainedValue()
+        settings.setValue(NSNumber(value: scale > 1 ? 1 : 0), forKey: "hiDPI")
+        settings.setValue([mode], forKey: "modes")
         
-        // Get display ID
-        let displayID = CGVirtualDisplayGetDisplayID(display)
+        typealias ApplyFn = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
+        let applySel = NSSelectorFromString("applySettings:")
+        if let applyImp = class_getMethodImplementation(type(of: display), applySel) {
+            let ok = unsafeBitCast(applyImp, to: ApplyFn.self)(display, applySel, settings)
+            if !ok.boolValue {
+                print("applySettings failed")
+                return nil
+            }
+        }
+        
+        guard let idNumber = display.value(forKey: "displayID") as? NSNumber else {
+            print("Virtual display has no displayID")
+            return nil
+        }
+        let displayID = CGDirectDisplayID(idNumber.uint32Value)
+        virtualDisplay = display
         currentDisplayID = displayID
         
         print("Virtual display created with ID: \(displayID)")
@@ -83,13 +105,10 @@ class VirtualDisplayManager {
         return displayID
     }
     
-    /// Removes the current virtual display
+    /// Removes the current virtual display (releasing the object destroys it)
     func removeDisplay() {
-        guard let display = virtualDisplay else { return }
-        
+        guard virtualDisplay != nil else { return }
         print("Removing virtual display")
-        CGVirtualDisplayDestroy(display)
-        
         virtualDisplay = nil
         currentDisplayID = nil
     }

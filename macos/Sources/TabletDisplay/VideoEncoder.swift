@@ -5,7 +5,7 @@ import CoreVideo
 
 class VideoEncoder {
     private var compressionSession: VTCompressionSession?
-    private var callback: ((Data) -> Void)?
+    fileprivate var callback: ((Data) -> Void)?
     
     private let encoderQueue = DispatchQueue(
         label: "com.tabletdisplay.encoder",
@@ -118,10 +118,11 @@ private let encodeOutputCallback: VTCompressionOutputCallback = {
     let encoder = Unmanaged<VideoEncoder>.fromOpaque(refcon!).takeUnretainedValue()
     
     // Check if this is a keyframe
-    let isKeyframe = !CFDictionaryContainsKey(
-        CFArrayGetValueAtIndex(CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false), 0),
-        Unmanaged.passUnretained(kCMSampleAttachmentKey_NotSync).toOpaque()
-    )
+    var isKeyframe = true
+    if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
+       let first = attachments.first {
+        isKeyframe = !(first[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
+    }
     
     // Extract SPS/PPS for keyframes
     var data = Data()
