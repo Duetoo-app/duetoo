@@ -126,12 +126,15 @@ class DisplayActivity : AppCompatActivity() {
     private fun handleTouch(event: MotionEvent) {
         // Safety check: ensure surface has valid dimensions
         if (videoSurface.width <= 0 || videoSurface.height <= 0) {
+            android.util.Log.d("Duetoo", "Surface dimensions invalid: ${videoSurface.width}x${videoSurface.height}")
             return
         }
         
         // Convert touch to normalized coordinates (0-1)
         val x = (event.x / videoSurface.width).coerceIn(0f, 1f)
         val y = (event.y / videoSurface.height).coerceIn(0f, 1f)
+        
+        android.util.Log.d("Duetoo", "Touch: raw=(${event.x}, ${event.y}) surface=${videoSurface.width}x${videoSurface.height} normalized=($x, $y)")
         
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

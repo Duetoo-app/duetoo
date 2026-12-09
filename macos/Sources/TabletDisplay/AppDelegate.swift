@@ -167,20 +167,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc private func stopStreaming() {
+        // Stop capture first
         screenCaptureManager?.stopCapture()
+        screenCaptureManager = nil
+        
+        // Remove virtual display and give system time to adjust
         virtualDisplayManager?.removeDisplay()
         
         // Clear the touch callback since there's no display anymore
         networkServer?.onTouchEvent = nil
         
-        screenCaptureManager = nil
+        // Close all active connections to signal tablets to disconnect
+        networkServer?.stop()
         
-        // Keep network server and discovery running for future connections
+        // Restart server after a brief delay to allow reconnection
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.networkServer = NetworkServer(port: 7100)
+            self?.networkServer?.start()
+        }
         
         isStreaming = false
         updateMenu()
         
-        print("Streaming stopped (server still listening)")
+        print("Streaming stopped, display removed, connections closed")
     }
     
     @objc private func showQRCode() {

@@ -9,6 +9,7 @@ class TouchInjector {
     func injectTouch(_ event: TouchEvent, displayID: CGDirectDisplayID) {
         // Get display bounds
         guard let bounds = CGDisplayBounds(displayID) as CGRect? else {
+            print("❌ Failed to get display bounds for displayID: \(displayID)")
             return
         }
         
@@ -16,6 +17,8 @@ class TouchInjector {
         let x = bounds.minX + (CGFloat(event.x) * bounds.width)
         let y = bounds.minY + (CGFloat(event.y) * bounds.height)
         let position = CGPoint(x: x, y: y)
+        
+        print("🖱️ Touch: normalized=(\(event.x), \(event.y)) bounds=\(bounds) final=(\(x), \(y))")
         
         switch event.type {
         case .down:
