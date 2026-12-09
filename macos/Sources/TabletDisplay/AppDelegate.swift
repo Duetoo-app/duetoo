@@ -14,6 +14,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         setupManagers()
+        
+        // Start network server immediately so tablets can discover the Mac
+        networkServer = NetworkServer(port: 7100)
+        networkServer?.start()
+        
+        // Start discovery service
+        discoveryService = DiscoveryService(port: 7100)
+        discoveryService?.start()
     }
     
     private func setupMenuBar() {
@@ -135,8 +143,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Setup screen capture
         screenCaptureManager = ScreenCaptureManager(displayID: displayID)
         
-        // Setup network server
-        networkServer = NetworkServer(port: 7100)
+        // Set up touch injection callback on existing network server
         networkServer?.onTouchEvent = { [weak self] event in
             self?.touchInjector?.injectTouch(event, displayID: displayID)
         }
@@ -146,14 +153,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.networkServer?.broadcast(videoData: data)
         }
         
-        // Start discovery
-        discoveryService = DiscoveryService(port: 7100)
-        discoveryService?.start()
+        // Discovery service already started at launch
         
         // Start capture
         do {
             try screenCaptureManager?.startCapture()
-            networkServer?.start()
+            // Network server already running from launch
             
             isStreaming = true
             updateMenu()
@@ -167,18 +172,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc private func stopStreaming() {
         screenCaptureManager?.stopCapture()
-        networkServer?.stop()
-        discoveryService?.stop()
         virtualDisplayManager?.removeDisplay()
         
+        // Clear the touch callback since there's no display anymore
+        networkServer?.onTouchEvent = nil
+        
         screenCaptureManager = nil
-        networkServer = nil
-        discoveryService = nil
+        
+        // Keep network server and discovery running for future connections
         
         isStreaming = false
         updateMenu()
         
-        print("Streaming stopped")
+        print("Streaming stopped (server still listening)")
     }
     
     @objc private func showQRCode() {
@@ -217,6 +223,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc private func quit() {
         stopStreaming()
+        networkServer?.stop()
+        discoveryService?.stop()
         NSApplication.shared.terminate(nil)
     }
     

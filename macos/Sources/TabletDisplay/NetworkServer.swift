@@ -21,6 +21,7 @@ class NetworkServer {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
+            params.acceptLocalOnly = false // Listen on all interfaces, not just localhost
             
             listener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
             
@@ -30,10 +31,20 @@ class NetworkServer {
             
             listener?.stateUpdateHandler = { state in
                 print("Server state: \(state)")
+                switch state {
+                case .ready:
+                    print("✅ Server listening on port \(self.port) (all interfaces)")
+                case .failed(let error):
+                    print("❌ Server failed: \(error)")
+                case .cancelled:
+                    print("Server cancelled")
+                default:
+                    break
+                }
             }
             
             listener?.start(queue: queue)
-            print("Server started on port \(port)")
+            print("Starting server on port \(port)...")
             
             // Also try to setup USB forwarding via adb
             setupUSBForwarding()

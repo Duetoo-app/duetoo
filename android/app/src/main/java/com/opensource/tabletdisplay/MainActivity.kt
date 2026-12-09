@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity() {
                     setLoading(false)
                     Toast.makeText(
                         this@MainActivity,
-                        "Connection failed. Make sure Mac app is running.",
+                        "Cannot reach $host. Check:\n• Mac app is running\n• Same Wi-Fi network\n• Mac firewall allows TabletDisplay",
                         Toast.LENGTH_LONG
                     ).show()
                 }
