@@ -7,18 +7,23 @@ class TouchInjector {
     private var isDragging = false
     
     func injectTouch(_ event: TouchEvent, displayID: CGDirectDisplayID) {
-        // Get display bounds
+        // Get display bounds  
         guard let bounds = CGDisplayBounds(displayID) as CGRect? else {
             print("❌ Failed to get display bounds for displayID: \(displayID)")
             return
         }
         
         // Convert normalized coordinates (0-1) to display coordinates
+        // Note: bounds already includes minX/minY offset in the global coordinate system
         let x = bounds.minX + (CGFloat(event.x) * bounds.width)
         let y = bounds.minY + (CGFloat(event.y) * bounds.height)
-        let position = CGPoint(x: x, y: y)
         
-        print("🖱️ Touch: normalized=(\(event.x), \(event.y)) bounds=\(bounds) final=(\(x), \(y))")
+        // Clamp to display bounds to prevent out-of-bounds coordinates
+        let clampedX = min(max(x, bounds.minX), bounds.maxX)
+        let clampedY = min(max(y, bounds.minY), bounds.maxY)
+        let position = CGPoint(x: clampedX, y: clampedY)
+        
+        print("🖱️ Touch: norm=(\(String(format: "%.3f", event.x)), \(String(format: "%.3f", event.y))) bounds=\(bounds) calc=(\(Int(x)), \(Int(y))) final=(\(Int(clampedX)), \(Int(clampedY)))")
         
         switch event.type {
         case .down:

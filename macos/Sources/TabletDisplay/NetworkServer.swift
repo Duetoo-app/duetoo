@@ -155,12 +155,20 @@ class NetworkServer {
         default: return
         }
         
+        // Validate coordinates are in valid range (0-1)
+        guard x >= 0 && x <= 1 && y >= 0 && y <= 1 else {
+            print("⚠️ Invalid touch coordinates: x=\(x), y=\(y) - ignoring")
+            return
+        }
+        
         let event = TouchEvent(
             type: eventType,
             x: Double(x),
             y: Double(y),
             pressure: Double(pressure)
         )
+        
+        print("📨 Received touch: type=\(type) x=\(String(format: "%.3f", x)) y=\(String(format: "%.3f", y))")
         
         onTouchEvent?(event)
     }
