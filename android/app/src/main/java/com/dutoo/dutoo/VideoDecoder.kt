@@ -1,4 +1,4 @@
-package com.opensource.tabletdisplay
+package com.dutoo.dutoo
 
 import android.media.MediaCodec
 import android.media.MediaCodecInfo

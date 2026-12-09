@@ -1,4 +1,4 @@
-package com.opensource.tabletdisplay
+package com.dutoo.dutoo
 
 import android.content.Context
 import android.net.nsd.NsdManager
@@ -13,7 +13,7 @@ class DiscoveryService(context: Context) {
     
     private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
     
-    private val SERVICE_TYPE = "_tabletdisplay._tcp"
+    private val SERVICE_TYPE = "_duetoo._tcp"
     
     suspend fun discoverHosts(timeoutMs: Long = 5000): List<String> = withContext(Dispatchers.IO) {
         val hosts = mutableListOf<String>()

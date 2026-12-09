@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace 'com.opensource.tabletdisplay'
+    namespace 'com.dutoo.dutoo'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.opensource.tabletdisplay"
+        applicationId "com.dutoo.dutoo"
         minSdk 26
         targetSdk 34
         versionCode 1

@@ -1,4 +1,4 @@
-package com.opensource.tabletdisplay
+package com.dutoo.dutoo
 
 enum class TouchEventType {
     DOWN,

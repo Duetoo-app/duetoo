@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.TabletDisplay" parent="Theme.Material3.DayNight.NoActionBar">
+    <style name="Theme.Duetoo" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="colorPrimary">@color/primary</item>
         <item name="colorPrimaryVariant">@color/primary_dark</item>
         <item name="colorOnPrimary">@color/white</item>
@@ -10,7 +10,7 @@
         <item name="android:windowBackground">@color/background</item>
     </style>
 
-    <style name="Theme.TabletDisplay.Fullscreen" parent="Theme.TabletDisplay">
+    <style name="Theme.Duetoo.Fullscreen" parent="Theme.Duetoo">
         <item name="android:windowFullscreen">true</item>
         <item name="android:windowContentOverlay">@null</item>
         <item name="android:windowBackground">@color/black</item>

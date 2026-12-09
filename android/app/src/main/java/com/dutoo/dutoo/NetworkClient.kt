@@ -1,4 +1,4 @@
-package com.opensource.tabletdisplay
+package com.dutoo.dutoo
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

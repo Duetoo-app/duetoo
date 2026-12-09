@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Tablet Display</string>
+    <string name="app_name">Duetoo</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
     <string name="enter_ip">Enter Mac IP Address</string>

@@ -28,7 +28,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let button = statusItem?.button {
             button.image = NSImage(
                 systemSymbolName: "rectangle.connected.to.line.below",
-                accessibilityDescription: "Tablet Display"
+                accessibilityDescription: "Duetoo"
             )
             button.image?.isTemplate = true
         }
@@ -196,7 +196,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         qrWindow.center()
         
         let hostView = NSHostingView(
-            rootView: QRCodeView(url: "tabletdisplay://\(ip):7100")
+            rootView: QRCodeView(url: "duetoo://\(ip):7100")
         )
         qrWindow.contentView = hostView
         qrWindow.makeKeyAndOrderFront(nil)
@@ -204,11 +204,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     
     @objc private func showAbout() {
         let alert = NSAlert()
-        alert.messageText = "Tablet Display"
+        alert.messageText = "Duetoo"
         alert.informativeText = """
-        Open-source alternative to Huawei Multi-screen Collaboration.
+        Open-source wireless second screen for your tablet.
         
-        Turn your tablet into a second screen for your Mac.
+        Turn your Huawei MatePad into a beautiful display for your Mac.
         
         Version 1.0.0
         """

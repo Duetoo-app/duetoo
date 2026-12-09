@@ -1,4 +1,4 @@
-package com.opensource.tabletdisplay
+package com.dutoo.dutoo
 
 import android.content.Intent
 import android.net.Uri
@@ -69,7 +69,7 @@ class MainActivity : AppCompatActivity() {
         // Handle deep link from QR code
         if (intent.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
-                // Format: tabletdisplay://192.168.1.100:7100
+                // Format: duetoo://192.168.1.100:7100
                 val host = "${uri.host}:${uri.port}"
                 ipInput.setText(host)
                 connectToHost(host)

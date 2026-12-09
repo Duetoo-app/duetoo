@@ -11,27 +11,27 @@ echo "📦 Creating app bundle..."
 cd .build/release
 
 # Clean old bundle
-rm -rf TabletDisplay.app
+rm -rf Duetoo.app
 
 # Create bundle structure
-mkdir -p TabletDisplay.app/Contents/MacOS
-mkdir -p TabletDisplay.app/Contents/Resources
+mkdir -p Duetoo.app/Contents/MacOS
+mkdir -p Duetoo.app/Contents/Resources
 
 # Copy binary
-cp TabletDisplay TabletDisplay.app/Contents/MacOS/
+cp TabletDisplay Duetoo.app/Contents/MacOS/Duetoo
 
 # Create Info.plist with fixed bundle identifier
-cat > TabletDisplay.app/Contents/Info.plist << 'EOF'
+cat > Duetoo.app/Contents/Info.plist << 'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key>
-    <string>TabletDisplay</string>
+    <string>Duetoo</string>
     <key>CFBundleIdentifier</key>
-    <string>com.opensource.matelink</string>
+    <string>com.dutoo.dutoo</string>
     <key>CFBundleName</key>
-    <string>TabletDisplay</string>
+    <string>Duetoo</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -45,10 +45,10 @@ cat > TabletDisplay.app/Contents/Info.plist << 'EOF'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>TabletDisplay needs local network access to communicate with your tablet.</string>
+    <string>Duetoo needs local network access to communicate with your tablet.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_tabletdisplay._tcp</string>
+        <string>_duetoo._tcp</string>
     </array>
 </dict>
 </plist>
@@ -56,16 +56,16 @@ EOF
 
 echo "🔏 Code signing..."
 # Use Apple Development certificate
-codesign --force --deep --sign "Apple Development: mostafa.aboheaba.dev@gmail.com (7ZVVQ2N3YG)" TabletDisplay.app
+codesign --force --deep --sign "Apple Development: mostafa.aboheaba.dev@gmail.com (7ZVVQ2N3YG)" Duetoo.app
 
 echo "✅ Verifying signature..."
-codesign -vv TabletDisplay.app
+codesign -vv Duetoo.app
 
 echo "📲 Installing to /Applications..."
-rm -rf /Applications/TabletDisplay.app
-cp -R TabletDisplay.app /Applications/
+rm -rf /Applications/Duetoo.app
+cp -R Duetoo.app /Applications/
 
-echo "✨ Done! TabletDisplay.app is ready in /Applications"
+echo "✨ Done! Duetoo.app is ready in /Applications"
 echo ""
 echo "⚠️  If this is the first build with new bundle ID, you may need to:"
 echo "    1. Remove old TabletDisplay entries from Privacy & Security settings"

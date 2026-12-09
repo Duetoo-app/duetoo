@@ -28,8 +28,8 @@ class NetworkServer {
             
             // Advertise via Bonjour
             listener?.service = NWListener.Service(
-                name: "MateLink Display",
-                type: "_tabletdisplay._tcp"
+                name: "Duetoo",
+                type: "_duetoo._tcp"
             )
             
             listener?.newConnectionHandler = { [weak self] connection in
@@ -43,7 +43,7 @@ class NetworkServer {
                 case .ready:
                     if let port = self.listener?.port {
                         print("✅ Server listening on port \(port) (all interfaces)")
-                        print("✅ Bonjour service: MateLink Display (_tabletdisplay._tcp)")
+                        print("✅ Bonjour service: Duetoo (_duetoo._tcp)")
                     }
                 case .failed(let error):
                     print("❌ Server failed: \(error)")
