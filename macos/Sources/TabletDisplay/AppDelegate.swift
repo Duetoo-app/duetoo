@@ -15,13 +15,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         setupMenuBar()
         setupManagers()
         
-        // Start network server immediately so tablets can discover the Mac
+        // Start network server immediately (includes Bonjour advertising)
         networkServer = NetworkServer(port: 7100)
         networkServer?.start()
-        
-        // Start discovery service
-        discoveryService = DiscoveryService(port: 7100)
-        discoveryService?.start()
     }
     
     private func setupMenuBar() {

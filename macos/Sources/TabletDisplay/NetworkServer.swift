@@ -22,18 +22,29 @@ class NetworkServer {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
             params.acceptLocalOnly = false // Listen on all interfaces, not just localhost
+            params.includePeerToPeer = true // Enable peer-to-peer
             
             listener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
+            
+            // Advertise via Bonjour
+            listener?.service = NWListener.Service(
+                name: "MateLink Display",
+                type: "_tabletdisplay._tcp"
+            )
             
             listener?.newConnectionHandler = { [weak self] connection in
                 self?.handleNewConnection(connection)
             }
             
-            listener?.stateUpdateHandler = { state in
+            listener?.stateUpdateHandler = { [weak self] state in
+                guard let self = self else { return }
                 print("Server state: \(state)")
                 switch state {
                 case .ready:
-                    print("✅ Server listening on port \(self.port) (all interfaces)")
+                    if let port = self.listener?.port {
+                        print("✅ Server listening on port \(port) (all interfaces)")
+                        print("✅ Bonjour service: MateLink Display (_tabletdisplay._tcp)")
+                    }
                 case .failed(let error):
                     print("❌ Server failed: \(error)")
                 case .cancelled:
