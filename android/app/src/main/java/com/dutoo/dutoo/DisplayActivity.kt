@@ -82,18 +82,31 @@ class DisplayActivity : AppCompatActivity() {
                 // Initialize network client
                 networkClient = NetworkClient(host)
                 
-                // Initialize video decoder
+                // Initialize video decoder  
                 videoDecoder = VideoDecoder(videoSurface.holder.surface)
                 
-                // Connect
-                networkClient?.connect { videoData ->
-                    videoDecoder?.decode(videoData)
-                }
+                // Connect and start receiving video frames
+                networkClient?.connect(
+                    onConnected = {
+                        // Hide loading when connection is established
+                        runOnUiThread {
+                            loadingProgress.visibility = View.GONE
+                            statusText.text = getString(R.string.connected)
+                        }
+                    },
+                    onVideoFrame = { videoData ->
+                        videoDecoder?.decode(videoData)
+                    }
+                )
                 
-                // Hide loading
+                // If we reach here, connection was closed
                 runOnUiThread {
-                    loadingProgress.visibility = View.GONE
-                    statusText.text = getString(R.string.connected)
+                    Toast.makeText(
+                        this@DisplayActivity,
+                        "Disconnected from Mac",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    finish()
                 }
                 
             } catch (e: Exception) {
@@ -111,9 +124,14 @@ class DisplayActivity : AppCompatActivity() {
     }
     
     private fun handleTouch(event: MotionEvent) {
+        // Safety check: ensure surface has valid dimensions
+        if (videoSurface.width <= 0 || videoSurface.height <= 0) {
+            return
+        }
+        
         // Convert touch to normalized coordinates (0-1)
-        val x = event.x / videoSurface.width
-        val y = event.y / videoSurface.height
+        val x = (event.x / videoSurface.width).coerceIn(0f, 1f)
+        val y = (event.y / videoSurface.height).coerceIn(0f, 1f)
         
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -124,8 +142,8 @@ class DisplayActivity : AppCompatActivity() {
                     touchHandler?.handleMove(x, y)
                 } else if (event.pointerCount == 2) {
                     // Two-finger scroll
-                    val x2 = event.getX(1) / videoSurface.width
-                    val y2 = event.getY(1) / videoSurface.height
+                    val x2 = (event.getX(1) / videoSurface.width).coerceIn(0f, 1f)
+                    val y2 = (event.getY(1) / videoSurface.height).coerceIn(0f, 1f)
                     touchHandler?.handleScroll((y + y2) / 2)
                 }
             }

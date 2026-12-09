@@ -28,7 +28,10 @@ class NetworkClient(private val hostAndPort: String) {
         }
     }
     
-    suspend fun connect(onVideoFrame: (ByteArray) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun connect(
+        onConnected: (() -> Unit)? = null,
+        onVideoFrame: (ByteArray) -> Unit
+    ) = withContext(Dispatchers.IO) {
         val (host, port) = parseHostPort()
         
         socket = Socket(host, port)
@@ -36,6 +39,9 @@ class NetworkClient(private val hostAndPort: String) {
         outputStream = DataOutputStream(socket!!.getOutputStream())
         
         isConnected = true
+        
+        // Notify that connection is established
+        onConnected?.invoke()
         
         // Start receiving video frames
         while (isConnected) {
