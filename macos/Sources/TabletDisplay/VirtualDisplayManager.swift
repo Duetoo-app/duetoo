@@ -17,6 +17,8 @@ private func allocObject(_ className: String) -> AnyObject? {
 class VirtualDisplayManager {
     private var virtualDisplay: AnyObject?
     private var currentDisplayID: CGDirectDisplayID?
+    private var savedBuiltInID: CGDirectDisplayID?
+    private var savedBuiltInMode: CGDisplayMode?
     
     deinit {
         removeDisplay()
@@ -30,6 +32,7 @@ class VirtualDisplayManager {
     /// - Returns: The CGDirectDisplayID if successful, nil otherwise
     func createDisplay(width: Int, height: Int, scale: Int) -> CGDirectDisplayID? {
         removeDisplay()
+        rememberBuiltInMode()
         
         let pixelsWide = UInt32(width * scale)
         let pixelsHigh = UInt32(height * scale)
@@ -42,7 +45,7 @@ class VirtualDisplayManager {
             print("Failed to create virtual display descriptor (private API unavailable)")
             return nil
         }
-        descriptor.setValue("MateLink Display", forKey: "name")
+        descriptor.setValue("Duetoo", forKey: "name")
         descriptor.setValue(NSNumber(value: pixelsWide), forKey: "maxPixelsWide")
         descriptor.setValue(NSNumber(value: pixelsHigh), forKey: "maxPixelsHigh")
         // ~220 DPI physical size
@@ -55,8 +58,11 @@ class VirtualDisplayManager {
         descriptor.setValue(DispatchQueue.main, forKey: "queue")
         
         // Display
+        // `alloc` returns +1. `initWithDescriptor:` consumes it and returns +1.
+        // takeRetainedValue hands that retain to ARC so releasing `virtualDisplay`
+        // actually destroys the panel. takeUnretainedValue leaked it until quit.
         guard let displayAlloc = allocObject("CGVirtualDisplay"),
-              let display = displayAlloc.perform(NSSelectorFromString("initWithDescriptor:"), with: descriptor)?.takeUnretainedValue() as? NSObject else {
+              let display = displayAlloc.perform(NSSelectorFromString("initWithDescriptor:"), with: descriptor)?.takeRetainedValue() as? NSObject else {
             print("Failed to create virtual display")
             return nil
         }
@@ -97,7 +103,8 @@ class VirtualDisplayManager {
         virtualDisplay = display
         currentDisplayID = displayID
         
-        print("Virtual display created with ID: \(displayID)")
+        DuetooLog.log("Virtual display created with ID: \(displayID)")
+        separateDisplays(virtualID: displayID)
         
         // Give the system time to register the display
         Thread.sleep(forTimeInterval: 0.5)
@@ -105,12 +112,49 @@ class VirtualDisplayManager {
         return displayID
     }
     
-    /// Removes the current virtual display (releasing the object destroys it)
+    /// Removes the current virtual display and puts the built-in panel
+    /// back on the mode it had before streaming.
     func removeDisplay() {
-        guard virtualDisplay != nil else { return }
-        print("Removing virtual display")
+        let hadDisplay = virtualDisplay != nil
         virtualDisplay = nil
         currentDisplayID = nil
+        guard hadDisplay else { return }
+        DuetooLog.log("Removing virtual display")
+        restoreBuiltInMode()
+    }
+    
+    private func rememberBuiltInMode() {
+        let builtIn = CGMainDisplayID()
+        savedBuiltInID = builtIn
+        savedBuiltInMode = CGDisplayCopyDisplayMode(builtIn)
+        if let mode = savedBuiltInMode {
+            DuetooLog.log("Saved built-in \(builtIn) mode \(mode.width)x\(mode.height)")
+        }
+    }
+    
+    private func separateDisplays(virtualID: CGDirectDisplayID) {
+        guard let builtIn = savedBuiltInID else { return }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        // Keep the laptop panel as its own display. A mirrored set makes
+        // macOS drop the built-in panel to the virtual display's mode.
+        CGConfigureDisplayMirrorOfDisplay(config, builtIn, 0)
+        CGConfigureDisplayMirrorOfDisplay(config, virtualID, 0)
+        if let mode = savedBuiltInMode {
+            CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
+        }
+        let result = CGCompleteDisplayConfiguration(config, .forSession)
+        DuetooLog.log("Separated displays: \(result.rawValue)")
+    }
+    
+    private func restoreBuiltInMode() {
+        guard let builtIn = savedBuiltInID, let mode = savedBuiltInMode else { return }
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
+        CGConfigureDisplayMirrorOfDisplay(config, builtIn, 0)
+        CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
+        let result = CGCompleteDisplayConfiguration(config, .permanently)
+        DuetooLog.log("Restored built-in mode \(mode.width)x\(mode.height): \(result.rawValue)")
     }
     
     /// Gets the current display ID

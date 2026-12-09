@@ -23,7 +23,7 @@ class TouchInjector {
         let clampedY = min(max(y, bounds.minY), bounds.maxY)
         let position = CGPoint(x: clampedX, y: clampedY)
         
-        print("🖱️ Touch: norm=(\(String(format: "%.3f", event.x)), \(String(format: "%.3f", event.y))) bounds=\(bounds) calc=(\(Int(x)), \(Int(y))) final=(\(Int(clampedX)), \(Int(clampedY)))")
+        DuetooLog.log("cursor norm=(\(String(format: "%.3f", event.x)), \(String(format: "%.3f", event.y))) bounds=\(Int(bounds.minX)),\(Int(bounds.minY)) \(Int(bounds.width))x\(Int(bounds.height)) final=(\(Int(clampedX)), \(Int(clampedY)))")
         
         switch event.type {
         case .down:

@@ -126,25 +126,14 @@ class NetworkServer {
         guard data.count >= 9 else { return }
         
         let type = data[0]
-        
-        var x: Float = 0
-        var y: Float = 0
-        
-        data.withUnsafeBytes { ptr in
-            if let baseAddress = ptr.baseAddress {
-                x = baseAddress.load(fromByteOffset: 1, as: Float.self)
-                y = baseAddress.load(fromByteOffset: 5, as: Float.self)
-            }
-        }
-        
-        var pressure: Float = 1.0
-        if data.count >= 13 {
-            data.withUnsafeBytes { ptr in
-                if let baseAddress = ptr.baseAddress {
-                    pressure = baseAddress.load(fromByteOffset: 9, as: Float.self)
-                }
-            }
-        }
+        // Android writes floats big-endian. A host load on Apple Silicon
+        // would turn 0.5 into a denormal near zero and pin the cursor
+        // to the top-left of the display.
+        let x = Self.readBigEndianFloat(data, offset: 1)
+        let y = Self.readBigEndianFloat(data, offset: 5)
+        let pressure = data.count >= 13
+            ? Self.readBigEndianFloat(data, offset: 9)
+            : Float(1)
         
         let eventType: TouchEvent.EventType
         switch type {
@@ -168,9 +157,17 @@ class NetworkServer {
             pressure: Double(pressure)
         )
         
-        print("📨 Received touch: type=\(type) x=\(String(format: "%.3f", x)) y=\(String(format: "%.3f", y))")
+        DuetooLog.log("touch type=\(type) x=\(String(format: "%.3f", x)) y=\(String(format: "%.3f", y))")
         
         onTouchEvent?(event)
+    }
+    
+    private static func readBigEndianFloat(_ data: Data, offset: Int) -> Float {
+        guard data.count >= offset + 4 else { return 0 }
+        let bits = data.subdata(in: offset..<(offset + 4)).withUnsafeBytes { raw in
+            raw.load(as: UInt32.self).bigEndian
+        }
+        return Float(bitPattern: bits)
     }
     
     func broadcast(videoData: Data) {

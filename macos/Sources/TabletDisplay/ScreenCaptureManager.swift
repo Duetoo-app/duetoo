@@ -66,15 +66,13 @@ class ScreenCaptureManager: NSObject {
         print("Screen capture started")
     }
     
-    func stopCapture() {
-        Task {
-            do {
-                try await stream?.stopCapture()
-                stream = nil
-                print("Screen capture stopped")
-            } catch {
-                print("Error stopping capture: \(error)")
-            }
+    func stopCapture() async {
+        do {
+            try await stream?.stopCapture()
+            stream = nil
+            DuetooLog.log("Screen capture stopped")
+        } catch {
+            DuetooLog.log("Error stopping capture: \(error)")
         }
     }
     

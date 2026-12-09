@@ -18,6 +18,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Start network server immediately (includes Bonjour advertising)
         networkServer = NetworkServer(port: 7100)
         networkServer?.start()
+        observeTestCommands()
+        DuetooLog.log("Duetoo launched, listening on 7100")
+    }
+    
+    /// Lets a local test post `com.dutoo.startStreaming` / `com.dutoo.stopStreaming`
+    /// without clicking the menu bar. Delivered only on this Mac.
+    private func observeTestCommands() {
+        let center = DistributedNotificationCenter.default()
+        center.addObserver(
+            forName: Notification.Name("com.dutoo.startStreaming"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.startStreamingHiDPI()
+        }
+        center.addObserver(
+            forName: Notification.Name("com.dutoo.stopStreaming"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.stopStreaming()
+        }
     }
     
     private func setupMenuBar() {
@@ -159,7 +181,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             isStreaming = true
             updateMenu()
             
-            print("Streaming started: \(width)x\(height) @ \(scale)x")
+            DuetooLog.log("Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)")
         } catch {
             showErrorAlert("Failed to start capture: \(error)")
             virtualDisplayManager?.removeDisplay()
@@ -167,29 +189,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
     
     @objc private func stopStreaming() {
-        // Stop capture first
-        screenCaptureManager?.stopCapture()
+        let capture = screenCaptureManager
         screenCaptureManager = nil
-        
-        // Remove virtual display and give system time to adjust
-        virtualDisplayManager?.removeDisplay()
-        
-        // Clear the touch callback since there's no display anymore
-        networkServer?.onTouchEvent = nil
-        
-        // Close all active connections to signal tablets to disconnect
-        networkServer?.stop()
-        
-        // Restart server after a brief delay to allow reconnection
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.networkServer = NetworkServer(port: 7100)
-            self?.networkServer?.start()
-        }
-        
         isStreaming = false
         updateMenu()
         
-        print("Streaming stopped, display removed, connections closed")
+        Task { @MainActor in
+            await capture?.stopCapture()
+            self.virtualDisplayManager?.removeDisplay()
+            self.networkServer?.onTouchEvent = nil
+            // Drop the tablet socket so its reader exits and the activity closes.
+            self.networkServer?.stop()
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            self.networkServer = NetworkServer(port: 7100)
+            self.networkServer?.start()
+            DuetooLog.log("Streaming stopped, display removed, connections closed")
+        }
     }
     
     @objc private func showQRCode() {
