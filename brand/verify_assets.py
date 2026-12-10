@@ -388,6 +388,65 @@ def verify_bg_home(f: Failures) -> None:
     f.check("#101114" in text or "@color/ink" in text, "bg_home not ink")
 
 
+def verify_animation_stop(f: Failures) -> None:
+    path = BRAND_DERIVED / "animation-playback.json"
+    if not f.require(path):
+        return
+    import json
+
+    meta = json.loads(path.read_text())
+    f.check(meta.get("stop_frame") == 84, f"stop_frame={meta.get('stop_frame')} expected 84")
+    f.check(
+        meta.get("playback_end_ms") == 2130,
+        f"playback_end_ms={meta.get('playback_end_ms')} expected 2130",
+    )
+    f.check(
+        meta.get("return_starts_frame") == 85,
+        f"return_starts_frame={meta.get('return_starts_frame')} expected 85",
+    )
+    f.check(
+        meta.get("crossfade_required") is False,
+        "hold frame should be seamless with static (no crossfade)",
+    )
+    f.check(
+        "mean_abs_rgb_after_composite_on_ink" == meta.get("metric"),
+        "animation stop metric mismatch",
+    )
+    # Recompute quickly and ensure stop_frame still matches.
+    try:
+        from PIL import Image
+        import numpy as np
+
+        gif = Image.open(SOURCE / "animation.gif")
+        static = (
+            Image.open(SOURCE / "static-lockup-transparent.png")
+            .convert("RGBA")
+            .resize(gif.size, Image.Resampling.LANCZOS)
+        )
+        ink = (16, 17, 20, 255)
+
+        def on_ink(im: Image.Image):
+            c = Image.new("RGBA", im.size, ink)
+            c.alpha_composite(im.convert("RGBA"))
+            return np.asarray(c.convert("RGB"), dtype=np.float32)
+
+        static_rgb = on_ink(static)
+        scores = []
+        for i in range(gif.n_frames):
+            gif.seek(i)
+            fr = on_ink(gif.convert("RGBA"))
+            scores.append(float(np.abs(fr - static_rgb).mean()))
+        arr = np.asarray(scores)
+        best = int(arr.argmin())
+        min_score = float(arr[best])
+        right = best
+        while right < len(arr) - 1 and arr[right + 1] <= min_score + 0.5:
+            right += 1
+        f.check(right == 84, f"recomputed stop_frame={right} expected 84")
+    except Exception as exc:  # noqa: BLE001
+        f.items.append(f"animation stop recompute failed: {exc}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quiet", action="store_true")
@@ -402,6 +461,7 @@ def main() -> int:
     verify_android_raw_gif(f)
     verify_colors_xml(f)
     verify_bg_home(f)
+    verify_animation_stop(f)
 
     if f.items:
         print(f"FAIL ({len(f.items)}):")

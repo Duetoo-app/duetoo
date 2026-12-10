@@ -36,12 +36,12 @@ class BrandHomeTest {
     }
 
     @Test
-    fun animationDrawableDurationMatchesDeliveredGifBudget() {
-        // Delivered motion is 2500 ms; the player settles on the static lockup
-        // after the AnimationDrawable's summed frame durations.
-        val frames = 100
-        val perFrame = 25
-        assertEquals(2500, frames * perFrame)
+    fun animationPlaysThroughHoldOnlyNotFullLoop() {
+        // Full GIF is 2500 ms / 100 frames; home plays only through stop frame.
+        assertEquals(2500, AnimationPlayback.TOTAL_DURATION_MS)
+        assertEquals(100, AnimationPlayback.TOTAL_FRAMES)
+        assertEquals(2130, AnimationPlayback.PLAYBACK_END_MS)
+        assertEquals(85, AnimationPlayback.frameCountThroughStop)
         assertEquals(1, BrandLockup.playCount)
     }
 }

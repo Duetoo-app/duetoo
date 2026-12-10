@@ -6,15 +6,22 @@ import android.graphics.Canvas
 import android.graphics.Movie
 import android.graphics.drawable.AnimationDrawable
 import android.graphics.drawable.BitmapDrawable
-import android.os.Build
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.TransitionDrawable
 import android.provider.Settings
 import android.widget.ImageView
 import androidx.core.content.ContextCompat
 import java.io.ByteArrayInputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Plays the delivered lockup GIF once on the home screen, then settles on the
- * static lockup drawable. Honors animator-duration-scale == 0 (reduced motion).
+ * Plays the delivered lockup GIF once through the connected hold
+ * ([AnimationPlayback.STOP_FRAME]), then settles on the static lockup.
+ * Honors animator-duration-scale == 0 (reduced motion).
+ *
+ * Decodes only frames `0..STOP_FRAME` at the ImageView display width (not the
+ * full 100-frame 1160×400 GIF into memory).
  */
 @Suppress("DEPRECATION")
 object BrandLockupPlayer {
@@ -35,23 +42,41 @@ object BrandLockupPlayer {
             return
         }
 
-        val animation = decodeGifAnimation(context)
-        if (animation == null) {
-            imageView.setImageDrawable(staticDrawable)
-            return
-        }
-
-        imageView.setImageDrawable(animation)
-        animation.start()
-        // Settle exactly on the static lockup after the delivered duration.
-        val durationMs = totalDurationMs(animation).coerceAtLeast(1)
-        imageView.postDelayed(
-            {
-                animation.stop()
+        // Wait for layout so we can decode at display size.
+        imageView.post {
+            val animation = decodeGifAnimation(context, targetWidthPx(imageView))
+            if (animation == null) {
                 imageView.setImageDrawable(staticDrawable)
-            },
-            durationMs.toLong()
-        )
+                return@post
+            }
+            imageView.setImageDrawable(animation)
+            animation.start()
+            val durationMs = totalDurationMs(animation).coerceAtLeast(1)
+            imageView.postDelayed(
+                {
+                    settleToStatic(imageView, animation, staticDrawable)
+                },
+                durationMs.toLong()
+            )
+        }
+    }
+
+    fun settleToStatic(
+        imageView: ImageView,
+        animation: AnimationDrawable,
+        staticDrawable: Drawable
+    ) {
+        animation.stop()
+        val settle = BrandLockup.settleMode(AnimationPlayback.holdFrameScoreOnInk)
+        if (settle == BrandLockupSettle.CROSSFADE) {
+            val last = animation.getFrame(animation.numberOfFrames - 1)
+            val transition = TransitionDrawable(arrayOf(last, staticDrawable))
+            transition.isCrossFadeEnabled = true
+            imageView.setImageDrawable(transition)
+            transition.startTransition(BrandLockup.crossfadeDurationMs)
+        } else {
+            imageView.setImageDrawable(staticDrawable)
+        }
     }
 
     fun totalDurationMs(animation: AnimationDrawable): Int {
@@ -62,41 +87,62 @@ object BrandLockupPlayer {
         return total
     }
 
-    fun decodeGifAnimation(context: Context): AnimationDrawable? {
-        val bytes = context.resources.openRawResource(R.raw.brand_lockup_anim).use { it.readBytes() }
-        return decodeGifBytes(context, bytes)
+    fun targetWidthPx(imageView: ImageView): Int {
+        val laidOut = imageView.width
+        if (laidOut > 0) return laidOut
+        val density = imageView.resources.displayMetrics.density
+        // activity_main maxWidth is 320dp for the lockup.
+        return max(1, (320f * density).roundToInt())
     }
 
-    fun decodeGifBytes(context: Context, bytes: ByteArray): AnimationDrawable? {
-        if (Build.VERSION.SDK_INT >= 28) {
-            // Prefer Movie for a deterministic non-looping frame sequence that
-            // ends before we swap to the static lockup PNG.
-        }
+    fun decodeGifAnimation(context: Context, targetWidthPx: Int): AnimationDrawable? {
+        val bytes = context.resources.openRawResource(R.raw.brand_lockup_anim).use { it.readBytes() }
+        return decodeGifBytes(
+            context = context,
+            bytes = bytes,
+            stopFrameInclusive = AnimationPlayback.STOP_FRAME,
+            durationsMs = AnimationPlayback.DEFAULT_DURATIONS_MS,
+            targetWidthPx = targetWidthPx
+        )
+    }
+
+    fun decodeGifBytes(
+        context: Context,
+        bytes: ByteArray,
+        stopFrameInclusive: Int = AnimationPlayback.STOP_FRAME,
+        durationsMs: IntArray = AnimationPlayback.DEFAULT_DURATIONS_MS,
+        targetWidthPx: Int
+    ): AnimationDrawable? {
         val movie = Movie.decodeStream(ByteArrayInputStream(bytes)) ?: return null
         if (movie.duration() <= 0 || movie.width() <= 0 || movie.height() <= 0) {
             return null
         }
+        val last = stopFrameInclusive.coerceIn(0, durationsMs.lastIndex)
+        val srcW = movie.width()
+        val srcH = movie.height()
+        val dstW = targetWidthPx.coerceAtLeast(1).coerceAtMost(srcW)
+        val dstH = max(1, (srcH * dstW.toFloat() / srcW.toFloat()).roundToInt())
+
         val animation = AnimationDrawable()
         animation.isOneShot = true
-        val frameCount = estimateFrameCount(movie)
-        val frameDuration = (movie.duration() / frameCount).coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(movie.width(), movie.height(), Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        for (i in 0 until frameCount) {
-            val time = (i * frameDuration).coerceAtMost(movie.duration() - 1)
-            movie.setTime(time)
+        val full = Bitmap.createBitmap(srcW, srcH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(full)
+        var time = 0
+        for (i in 0..last) {
+            val duration = durationsMs[i].coerceAtLeast(1)
+            // Seek to the middle of the frame's time slice for stable decode.
+            val seek = (time + duration / 2).coerceAtMost(movie.duration() - 1)
+            movie.setTime(seek)
             canvas.drawColor(android.graphics.Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
             movie.draw(canvas, 0f, 0f)
-            val frame = bitmap.copy(Bitmap.Config.ARGB_8888, false)
-            animation.addFrame(BitmapDrawable(context.resources, frame), frameDuration)
+            val frameBitmap = if (dstW == srcW && dstH == srcH) {
+                full.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                Bitmap.createScaledBitmap(full, dstW, dstH, true)
+            }
+            animation.addFrame(BitmapDrawable(context.resources, frameBitmap), duration)
+            time += duration
         }
         return animation
-    }
-
-    private fun estimateFrameCount(movie: Movie): Int {
-        // Delivered GIF is 100 frames / 2500 ms. Prefer that cadence.
-        val duration = movie.duration().coerceAtLeast(1)
-        val guessed = (duration / 25).coerceIn(1, 120)
-        return if (duration in 2450..2550) 100 else guessed
     }
 }
