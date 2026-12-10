@@ -1,4 +1,4 @@
-# Contributing to Tablet Display
+# Contributing to Duetoo
 
 Thank you for your interest in contributing! This is an MVP project with plenty of room for improvement.
 

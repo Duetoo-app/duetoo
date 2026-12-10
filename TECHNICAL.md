@@ -393,7 +393,7 @@ adb shell netstat | grep 7100
 
 **Check logcat:**
 ```bash
-adb logcat | grep TabletDisplay
+adb logcat | grep Duetoo
 ```
 
 ## References

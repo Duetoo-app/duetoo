@@ -1,4 +1,4 @@
-# Tablet Display - Project Report
+# Duetoo - Project Report
 
 ## Executive Summary
 
@@ -23,7 +23,7 @@ Built a complete open-source alternative to Huawei's Multi-screen Collaboration 
 - ✅ `DiscoveryService.swift` - Bonjour/mDNS service advertisement
 - ✅ `Package.swift` - Swift Package Manager configuration
 - ✅ `Info.plist` - App metadata and permissions
-- ✅ `TabletDisplay.entitlements` - Security entitlements
+- ✅ `Duetoo.entitlements` - Security entitlements
 
 **Features Implemented:**
 - Menu bar icon with status and controls
@@ -264,8 +264,8 @@ tablet-display/
 ├── macos/                     # macOS application
 │   ├── Package.swift          # Swift Package config
 │   ├── Info.plist             # App metadata
-│   ├── TabletDisplay.entitlements
-│   └── Sources/TabletDisplay/
+│   ├── Duetoo.entitlements
+│   └── Sources/Duetoo/
 │       ├── Main.swift
 │       ├── AppDelegate.swift
 │       ├── VirtualDisplayManager.swift
