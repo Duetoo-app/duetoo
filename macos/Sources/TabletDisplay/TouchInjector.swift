@@ -1,6 +1,7 @@
 import Foundation
 import CoreGraphics
 import ApplicationServices
+import DuetooCore
 
 class TouchInjector {
     private var lastPosition: CGPoint = .zero

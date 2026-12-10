@@ -2,17 +2,22 @@ package com.dutoo.dutoo
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.util.DisplayMetrics
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @SuppressLint("ClickableViewAccessibility")
 class DisplayActivity : AppCompatActivity() {
@@ -29,6 +34,9 @@ class DisplayActivity : AppCompatActivity() {
     private var touchHandler: TouchHandler? = null
     
     private var host: String = ""
+    private var videoWidth = 0
+    private var videoHeight = 0
+    private var fitted = FittedVideo(0, 0, 0, 0)
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,22 +67,15 @@ class DisplayActivity : AppCompatActivity() {
             finish()
         }
         
-        // Setup touch handling
         touchHandler = TouchHandler()
         
-        videoSurface.setOnTouchListener { _, event ->
+        val root = findViewById<View>(R.id.displayRoot)
+        root.setOnTouchListener { _, event ->
             handleTouch(event)
             true
         }
-        
-        // Show/hide overlay on tap with 3 fingers
-        var lastTapTime = 0L
-        videoSurface.setOnClickListener {
-            val now = System.currentTimeMillis()
-            if (now - lastTapTime < 300) {
-                toggleOverlay()
-            }
-            lastTapTime = now
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (videoWidth > 0) applyFit()
         }
     }
     
@@ -87,13 +88,17 @@ class DisplayActivity : AppCompatActivity() {
                 // Initialize video decoder  
                 videoDecoder = VideoDecoder(videoSurface.holder.surface)
                 
-                // Connect and start receiving video frames
+                val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
                 networkClient?.connect(
-                    onConnected = {
-                        // Hide loading when connection is established
+                    hello = hello,
+                    onConfigured = { config ->
+                        videoDecoder?.prepare(config.widthPx, config.heightPx)
                         runOnUiThread {
+                            videoWidth = config.widthPx
+                            videoHeight = config.heightPx
                             waitingGroup.visibility = View.GONE
                             statusText.text = getString(R.string.connected)
+                            applyFit()
                         }
                     },
                     onVideoFrame = { videoData ->
@@ -125,18 +130,38 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
     
+    private fun helloForThisDisplay(): HelloMessage {
+        val metrics: DisplayMetrics = resources.displayMetrics
+        return HelloMessage(
+            version = 1,
+            widthPx = metrics.widthPixels,
+            heightPx = metrics.heightPixels,
+            densityDpi = metrics.densityDpi,
+            profiles = AvcCapabilities.decoderProfiles()
+        )
+    }
+    
+    private fun applyFit() {
+        val root = findViewById<View>(R.id.displayRoot)
+        if (root.width <= 0 || videoWidth <= 0) return
+        fitted = VideoLayout.fit(root.width, root.height, videoWidth, videoHeight)
+        val params = videoSurface.layoutParams as FrameLayout.LayoutParams
+        params.width = fitted.width
+        params.height = fitted.height
+        params.gravity = Gravity.START or Gravity.TOP
+        params.leftMargin = fitted.left
+        params.topMargin = fitted.top
+        videoSurface.layoutParams = params
+    }
+    
     private fun handleTouch(event: MotionEvent) {
-        // Safety check: ensure surface has valid dimensions
-        if (videoSurface.width <= 0 || videoSurface.height <= 0) {
-            android.util.Log.d("Duetoo", "Surface dimensions invalid: ${videoSurface.width}x${videoSurface.height}")
+        if (event.pointerCount >= 3 && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
+            toggleOverlay()
             return
         }
-        
-        // Convert touch to normalized coordinates (0-1)
-        val x = (event.x / videoSurface.width).coerceIn(0f, 1f)
-        val y = (event.y / videoSurface.height).coerceIn(0f, 1f)
-        
-        android.util.Log.d("Duetoo", "Touch: raw=(${event.x}, ${event.y}) surface=${videoSurface.width}x${videoSurface.height} normalized=($x, $y)")
+        val point = VideoLayout.normalized(event.x, event.y, fitted) ?: return
+        val x = point.first
+        val y = point.second
         
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -146,10 +171,8 @@ class DisplayActivity : AppCompatActivity() {
                 if (event.pointerCount == 1) {
                     touchHandler?.handleMove(x, y)
                 } else if (event.pointerCount == 2) {
-                    // Two-finger scroll
-                    val x2 = (event.getX(1) / videoSurface.width).coerceIn(0f, 1f)
-                    val y2 = (event.getY(1) / videoSurface.height).coerceIn(0f, 1f)
-                    touchHandler?.handleScroll((y + y2) / 2)
+                    val other = VideoLayout.normalized(event.getX(1), event.getY(1), fitted)
+                    touchHandler?.handleScroll(((y + (other?.second ?: y)) / 2))
                 }
             }
             MotionEvent.ACTION_UP -> {

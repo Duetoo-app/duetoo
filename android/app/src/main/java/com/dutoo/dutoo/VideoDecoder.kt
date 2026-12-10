@@ -3,6 +3,7 @@ package com.dutoo.dutoo
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
+import android.os.Build
 import android.view.Surface
 import java.nio.ByteBuffer
 
@@ -10,6 +11,8 @@ class VideoDecoder(private val surface: Surface) {
     
     private var decoder: MediaCodec? = null
     private var isConfigured = false
+    private var frameWidth = 0
+    private var frameHeight = 0
     
     private val TIMEOUT_US = 10_000L
     
@@ -26,6 +29,12 @@ class VideoDecoder(private val surface: Surface) {
         } catch (e: Exception) {
             throw RuntimeException("Failed to create decoder: ${e.message}", e)
         }
+    }
+    
+    /** Sizes from the Mac's CONFIG. Call this before the first frame. */
+    fun prepare(width: Int, height: Int) {
+        frameWidth = width
+        frameHeight = height
     }
     
     fun decode(data: ByteArray) {
@@ -94,22 +103,21 @@ class VideoDecoder(private val surface: Surface) {
     }
     
     private fun configureDecoder(data: ByteArray) {
-        // Extract width and height from SPS
-        // For MVP, use MatePad 11 resolution
-        val width = 2560
-        val height = 1600
+        if (frameWidth <= 0 || frameHeight <= 0) return
         
         val format = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC,
-            width,
-            height
+            frameWidth,
+            frameHeight
         )
         
-        // Set color format
         format.setInteger(
             MediaFormat.KEY_COLOR_FORMAT,
             MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
         )
+        if (DecoderTuning.lowLatency(Build.VERSION.SDK_INT)) {
+            format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+        }
         
         // Extract SPS and PPS from data
         val (sps, pps) = extractSPSAndPPS(data)

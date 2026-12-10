@@ -185,27 +185,7 @@ extension VirtualDisplayManager {
         guard result == .success else { return [] }
         
         return displays.prefix(Int(displayCount)).map { displayID in
-            let name = getDisplayName(displayID) ?? "Display \(displayID)"
-            return (id: displayID, name: name)
+            (id: displayID, name: "Display \(displayID)")
         }
-    }
-    
-    private static func getDisplayName(_ displayID: CGDirectDisplayID) -> String? {
-        guard let info = CoreDisplay_DisplayCreateInfoDictionary(displayID)?.takeRetainedValue() as? [String: Any] else {
-            return nil
-        }
-        
-        if let names = info["DisplayProductName"] as? [String: String],
-           let name = names["en_US"] ?? names.values.first {
-            return name
-        }
-        
-        return nil
     }
 }
-
-// CoreDisplay framework function
-@_silgen_name("CoreDisplay_DisplayCreateInfoDictionary")
-func CoreDisplay_DisplayCreateInfoDictionary(
-    _ display: CGDirectDisplayID
-) -> Unmanaged<CFDictionary>?

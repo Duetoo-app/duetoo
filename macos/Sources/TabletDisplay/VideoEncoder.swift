@@ -2,10 +2,26 @@ import Foundation
 import VideoToolbox
 import CoreMedia
 import CoreVideo
+import DuetooCore
+
+extension ChosenProfile {
+    var videoToolboxLevel: CFString {
+        switch self {
+        case .high:
+            return kVTProfileLevel_H264_High_AutoLevel
+        case .main:
+            return kVTProfileLevel_H264_Main_AutoLevel
+        case .baseline:
+            return kVTProfileLevel_H264_Baseline_AutoLevel
+        }
+    }
+}
 
 class VideoEncoder {
     private var compressionSession: VTCompressionSession?
     fileprivate var callback: ((Data) -> Void)?
+    var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
+    var expectedFrameRate: Int = 60
     
     private let encoderQueue = DispatchQueue(
         label: "com.tabletdisplay.encoder",
@@ -86,10 +102,10 @@ class VideoEncoder {
         // Configure session properties
         let properties: [(CFString, Any)] = [
             (kVTCompressionPropertyKey_RealTime, true),
-            (kVTCompressionPropertyKey_ProfileLevel, kVTProfileLevel_H264_High_AutoLevel),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, 60),
+            (kVTCompressionPropertyKey_ProfileLevel, profileLevel),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate),
             (kVTCompressionPropertyKey_AverageBitRate, 10_000_000), // 10 Mbps
-            (kVTCompressionPropertyKey_ExpectedFrameRate, 60),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, expectedFrameRate),
             (kVTCompressionPropertyKey_AllowFrameReordering, false),
         ]
         

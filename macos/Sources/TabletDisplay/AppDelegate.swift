@@ -1,5 +1,7 @@
 import Cocoa
 import SwiftUI
+import VideoToolbox
+import DuetooCore
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
@@ -10,6 +12,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var touchInjector: TouchInjector?
     
     private var isStreaming = false
+    private var lastHello: HelloMessage?
+    private var chosenProfile: ChosenProfile = .baseline(level: 31)
     
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
@@ -17,6 +21,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         
         // Start network server immediately (includes Bonjour advertising)
         networkServer = NetworkServer(port: 7100)
+        networkServer?.onNegotiated = { [weak self] hello, reply in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if case .ack = reply {
+                    self.lastHello = hello
+                    self.chosenProfile = Handshake.choose(hello.profiles)
+                    self.updateMenu()
+                    DuetooLog.log("Handshake \(hello.widthPx)x\(hello.heightPx) profile \(self.chosenProfile.profile)")
+                } else {
+                    DuetooLog.log("Handshake rejected")
+                }
+            }
+        }
         networkServer?.start()
         observeTestCommands()
         DuetooLog.log("Duetoo launched, listening on 7100")
@@ -88,10 +105,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             )
         } else {
+            let plan = currentPlan()
             menu.addItem(
                 NSMenuItem(
-                    title: "Start Streaming (2560x1600)",
-                    action: #selector(startStreamingFullRes),
+                    title: "Start Streaming (\(plan.pixelWidth)x\(plan.pixelHeight))",
+                    action: #selector(startStreamingMatched),
                     keyEquivalent: ""
                 )
             )
@@ -131,8 +149,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         touchInjector = TouchInjector()
     }
     
-    @objc private func startStreamingFullRes() {
-        startStreaming(width: 2560, height: 1600, scale: 1)
+    @objc private func startStreamingMatched() {
+        let plan = currentPlan()
+        startStreaming(width: plan.logicalWidth, height: plan.logicalHeight, scale: plan.scale)
+    }
+    
+    private func currentPlan() -> DisplayPlan {
+        guard let hello = lastHello else { return .fallback }
+        return DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
     }
     
     @objc private func startStreamingHiDPI() {
@@ -158,8 +182,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         
-        // Setup screen capture
-        screenCaptureManager = ScreenCaptureManager(displayID: displayID)
+        // Setup screen capture with the profile the tablet said it can decode.
+        screenCaptureManager = ScreenCaptureManager(
+            displayID: displayID,
+            profileLevel: chosenProfile.videoToolboxLevel,
+            frameRate: 60
+        )
         
         // Set up touch injection callback on existing network server
         networkServer?.onTouchEvent = { [weak self] event in

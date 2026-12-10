@@ -134,7 +134,7 @@
 #### DiscoveryService
 - **Purpose:** Advertises service on local network
 - **Protocol:** Bonjour/mDNS
-- **Service Type:** `_tabletdisplay._tcp`
+- **Service Type:** `_duetoo._tcp`
 - **API Used:** Network framework NWListener with Bonjour service
 
 ### Android Components
@@ -158,7 +158,7 @@
   - Hardware-accelerated
   - Configures on first SPS/PPS
   - Extracts SPS/PPS from Annex-B stream
-  - Assumes 2560×1600 resolution (could parse from SPS)
+  - Width and height come from the handshake CONFIG, not a hardcoded panel size
 
 #### TouchHandler
 - **Purpose:** Converts Android MotionEvents to protocol
@@ -173,7 +173,7 @@
 #### DiscoveryService
 - **Purpose:** Finds Mac via mDNS
 - **API Used:** NsdManager (public)
-- **Service Type:** `_tabletdisplay._tcp`
+- **Service Type:** `_duetoo._tcp`
 - **Timeout:** 5 seconds
 - **Notes:**
   - Works without Google Play Services
@@ -181,9 +181,61 @@
 
 ## Protocol Specification
 
+All multi-byte integers are big-endian. The same TCP connection (port 7100) carries the handshake, then video from the Mac and touch from the tablet. USB (`adb reverse tcp:7100 tcp:7100`) and Wi-Fi/Bonjour (`_duetoo._tcp`) both land on this socket. `testConnection` on the tablet is a bare connect-and-close and does not send HELLO, so the Connect button can probe the port before streaming starts.
+
+### Handshake
+
+Right after the streaming socket connects, the tablet sends HELLO. The Mac answers with CONFIG (`HACK`) or an error (`HERR`) and only then starts treating later bytes as touch. Video still uses `VIDF` and is not sent until the user starts streaming on the Mac.
+
+**HELLO** (`HELO`, magic `0x48454C4F`), version 1:
+
+| Field | Width |
+| --- | --- |
+| Magic `HELO` | 4 |
+| Protocol version | u16, currently `1` |
+| Screen width, pixels | u16 |
+| Screen height, pixels | u16 |
+| Density, dpi | u16 |
+| Profile count | u8 |
+| Profiles | count × (`profile_idc` u8, `level_idc` u8) |
+
+`profile_idc` is the H.264 value (Baseline 66, Main 77, High 100), not Android's `CodecProfileLevel` constant. The tablet maps those constants before sending: Baseline `0x01` and Constrained Baseline `0x10000` → 66, Main `0x02` → 77, High `0x08` and Constrained High `0x80000` → 100. Levels follow the same table (`0x200` → 31, `0x800` → 40). An empty list is allowed.
+
+Example, 2560×1600 at 280 dpi, High/4.0 then Main/3.1:
+
+```
+48 45 4C 4F 00 01 0A 00 06 40 01 18 02 64 28 4D 1F
+```
+
+**CONFIG** (`HACK`, magic `0x4841434B`), 13 bytes. Width and height are the encoded pixel size (logical points × scale), which is what the decoder must use:
+
+| Field | Width |
+| --- | --- |
+| Magic `HACK` | 4 |
+| Protocol version | u16 |
+| Width, pixels | u16 |
+| Height, pixels | u16 |
+| Chosen `profile_idc` | u8 |
+| Chosen `level_idc` | u8 |
+| Frames per second | u8 |
+
+The Mac prefers High, then Main, then Baseline, and keeps the highest advertised level for that profile. No recognized profile means Baseline level 31. The virtual display matches the tablet's aspect, caps the long edge at 2560 pixels, and uses a 2× HiDPI mode when the long edge is at least 2000. A tiny or missing size falls back to 1280×800 points at 2× (2560×1600 pixels). fps is 60.
+
+Example, High level 4.0 at 60 fps, 2560×1600:
+
+```
+48 41 43 4B 00 01 0A 00 06 40 64 28 3C
+```
+
+**ERROR** (`HERR`, magic `0x48455252`), 8 bytes. Version is the version the Mac speaks. Code `1` means the tablet's version is unsupported. The Mac does not enter touch mode, so the tablet can reconnect with a version it understands.
+
+```
+48 45 52 52 00 01 00 01
+```
+
 ### Video Stream
 
-**Transport:** TCP, port 7100
+**Transport:** TCP, port 7100, after CONFIG
 
 **Frame Packet:**
 ```
@@ -198,6 +250,8 @@
 - Encapsulation: Annex-B (NAL units with 0x00000001 start codes)
 - SPS/PPS: Sent before each keyframe
 - Keyframe Interval: 60 frames (1 second @ 60 FPS)
+
+The tablet's reader treats a magic other than `VIDF` as a lost byte and scans forward until the next real header, so one bad read does not desynchronize the rest of the stream. On API 30 and newer the decoder sets `KEY_LOW_LATENCY`. The picture is drawn in a rectangle that keeps the CONFIG aspect ratio (letterbox or pillarbox). Touches that land on the bars are not sent.
 
 **Typical Frame:**
 ```
@@ -225,8 +279,9 @@
 - 3: Scroll
 
 **Coordinates:**
-- Normalized: 0.0 = left/top, 1.0 = right/bottom
-- Float precision for sub-pixel accuracy
+- Normalized: 0.0 = left/top, 1.0 = right/bottom, and only inside the fitted video rectangle
+- Floats are big-endian
+- Several packets may arrive in one TCP read. The Mac consumes every complete 13-byte packet and keeps a partial tail. A bad type, or a coordinate outside 0...1, is skipped.
 
 ## Performance Considerations
 

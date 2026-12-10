@@ -1,13 +1,16 @@
 import Foundation
 import Network
+import DuetooCore
 
 class NetworkServer {
     private let port: UInt16
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
+    private var sessions: [ObjectIdentifier: InboundSession] = [:]
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
     
     var onTouchEvent: ((TouchEvent) -> Void)?
+    var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
     
     init(port: UInt16) {
         self.port = port
@@ -70,6 +73,7 @@ class NetworkServer {
         
         connections.values.forEach { $0.cancel() }
         connections.removeAll()
+        sessions.removeAll()
         
         print("Server stopped")
     }
@@ -82,15 +86,17 @@ class NetworkServer {
             
             switch state {
             case .ready:
-                self.connections[ObjectIdentifier(connection)] = connection
+                let key = ObjectIdentifier(connection)
+                self.connections[key] = connection
+                self.sessions[key] = InboundSession()
                 self.startReceiving(connection)
                 
             case .failed(let error):
                 print("Connection failed: \(error)")
-                self.connections.removeValue(forKey: ObjectIdentifier(connection))
+                self.drop(connection)
                 
             case .cancelled:
-                self.connections.removeValue(forKey: ObjectIdentifier(connection))
+                self.drop(connection)
                 
             default:
                 break
@@ -105,7 +111,7 @@ class NetworkServer {
             guard let self = self, let connection = connection else { return }
             
             if let data = data, !data.isEmpty {
-                self.handleReceivedData(data)
+                self.handleReceivedData(data, on: connection)
             }
             
             if let error = error {
@@ -120,54 +126,30 @@ class NetworkServer {
         }
     }
     
-    private func handleReceivedData(_ data: Data) {
-        // Parse touch event
-        // Format: Type (1 byte) | X (4 bytes float) | Y (4 bytes float) | Pressure (4 bytes float, optional)
-        guard data.count >= 9 else { return }
-        
-        let type = data[0]
-        // Android writes floats big-endian. A host load on Apple Silicon
-        // would turn 0.5 into a denormal near zero and pin the cursor
-        // to the top-left of the display.
-        let x = Self.readBigEndianFloat(data, offset: 1)
-        let y = Self.readBigEndianFloat(data, offset: 5)
-        let pressure = data.count >= 13
-            ? Self.readBigEndianFloat(data, offset: 9)
-            : Float(1)
-        
-        let eventType: TouchEvent.EventType
-        switch type {
-        case 0: eventType = .down
-        case 1: eventType = .move
-        case 2: eventType = .up
-        case 3: eventType = .scroll
-        default: return
-        }
-        
-        // Validate coordinates are in valid range (0-1)
-        guard x >= 0 && x <= 1 && y >= 0 && y <= 1 else {
-            print("⚠️ Invalid touch coordinates: x=\(x), y=\(y) - ignoring")
-            return
-        }
-        
-        let event = TouchEvent(
-            type: eventType,
-            x: Double(x),
-            y: Double(y),
-            pressure: Double(pressure)
-        )
-        
-        DuetooLog.log("touch type=\(type) x=\(String(format: "%.3f", x)) y=\(String(format: "%.3f", y))")
-        
-        onTouchEvent?(event)
+    private func drop(_ connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        connections.removeValue(forKey: key)
+        sessions.removeValue(forKey: key)
     }
     
-    private static func readBigEndianFloat(_ data: Data, offset: Int) -> Float {
-        guard data.count >= offset + 4 else { return 0 }
-        let bits = data.subdata(in: offset..<(offset + 4)).withUnsafeBytes { raw in
-            raw.load(as: UInt32.self).bigEndian
+    private func handleReceivedData(_ data: Data, on connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        guard let session = sessions[key] else { return }
+        let result = session.receive(data)
+        if let reply = result.reply {
+            connection.send(content: reply, completion: .contentProcessed { error in
+                if let error = error {
+                    print("Handshake send error: \(error)")
+                }
+            })
         }
-        return Float(bitPattern: bits)
+        if let negotiated = result.negotiated {
+            onNegotiated?(negotiated.0, negotiated.1)
+        }
+        for event in result.touches {
+            DuetooLog.log("touch type=\(event.type) x=\(String(format: "%.3f", event.x)) y=\(String(format: "%.3f", event.y))")
+            onTouchEvent?(event)
+        }
     }
     
     func broadcast(videoData: Data) {
@@ -219,18 +201,4 @@ class NetworkServer {
             print("Could not setup USB forwarding: \(error)")
         }
     }
-}
-
-struct TouchEvent {
-    enum EventType {
-        case down
-        case move
-        case up
-        case scroll
-    }
-    
-    let type: EventType
-    let x: Double
-    let y: Double
-    let pressure: Double
 }

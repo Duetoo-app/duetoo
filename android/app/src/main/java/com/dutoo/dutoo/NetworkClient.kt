@@ -29,7 +29,8 @@ class NetworkClient(private val hostAndPort: String) {
     }
     
     suspend fun connect(
-        onConnected: (() -> Unit)? = null,
+        hello: HelloMessage,
+        onConfigured: (HandshakeReply.Config) -> Unit,
         onVideoFrame: (ByteArray) -> Unit
     ) = withContext(Dispatchers.IO) {
         val (host, port) = parseHostPort()
@@ -38,41 +39,51 @@ class NetworkClient(private val hostAndPort: String) {
         inputStream = DataInputStream(socket!!.getInputStream())
         outputStream = DataOutputStream(socket!!.getOutputStream())
         
+        outputStream!!.write(Handshake.encodeHello(hello))
+        outputStream!!.flush()
+        val config = readHandshake()
         isConnected = true
+        onConfigured(config)
         
-        // Notify that connection is established
-        onConnected?.invoke()
-        
-        // Start receiving video frames
+        val frames = VideoFrameBuffer()
+        val chunk = ByteArray(64 * 1024)
         while (isConnected) {
             try {
-                // Read magic number (4 bytes)
-                val magic = inputStream!!.readInt()
-                
-                if (magic != 0x56494446) { // "VIDF"
-                    continue
+                val count = inputStream!!.read(chunk)
+                if (count < 0) break
+                for (frame in frames.append(chunk.copyOf(count))) {
+                    onVideoFrame(frame)
                 }
-                
-                // Read frame size (4 bytes)
-                val size = inputStream!!.readInt()
-                
-                if (size <= 0 || size > 10_000_000) { // Sanity check: max 10MB
-                    continue
-                }
-                
-                // Read frame data
-                val frameData = ByteArray(size)
-                inputStream!!.readFully(frameData)
-                
-                // Deliver frame
-                onVideoFrame(frameData)
-                
             } catch (e: Exception) {
                 if (isConnected) {
                     throw e
                 }
                 break
             }
+        }
+    }
+    
+    private fun readHandshake(): HandshakeReply.Config {
+        val magic = inputStream!!.readInt()
+        val packet = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN)
+        packet.putInt(magic)
+        when (magic) {
+            0x4841434B -> {
+                val rest = ByteArray(9)
+                inputStream!!.readFully(rest)
+                packet.put(rest)
+                val reply = Handshake.decodeReply(packet.array())
+                if (reply is HandshakeReply.Config) return reply
+                throw java.io.IOException("Mac sent a CONFIG the tablet could not read")
+            }
+            0x48455252 -> {
+                val rest = ByteArray(4)
+                inputStream!!.readFully(rest)
+                packet.put(rest)
+                val code = (Handshake.decodeReply(packet.array()) as? HandshakeReply.Error)?.code
+                throw java.io.IOException("Mac rejected the handshake (code $code)")
+            }
+            else -> throw java.io.IOException("Mac did not answer the handshake")
         }
     }
     

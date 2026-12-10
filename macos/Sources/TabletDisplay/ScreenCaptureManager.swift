@@ -10,11 +10,14 @@ class ScreenCaptureManager: NSObject {
     
     var onVideoFrame: ((Data) -> Void)?
     
-    init(displayID: CGDirectDisplayID) {
+    init(displayID: CGDirectDisplayID, profileLevel: CFString, frameRate: Int) {
         self.displayID = displayID
         super.init()
         
-        self.videoEncoder = VideoEncoder()
+        let encoder = VideoEncoder()
+        encoder.profileLevel = profileLevel
+        encoder.expectedFrameRate = frameRate
+        self.videoEncoder = encoder
     }
     
     func startCapture() throws {

@@ -9,10 +9,19 @@ let package = Package(
     ],
     dependencies: [],
     targets: [
+        .target(
+            name: "DuetooCore",
+            path: "Sources/DuetooCore"
+        ),
         .executableTarget(
             name: "TabletDisplay",
-            dependencies: [],
-            path: "Sources"
+            dependencies: ["DuetooCore"],
+            path: "Sources/TabletDisplay"
+        ),
+        .testTarget(
+            name: "DuetooCoreTests",
+            dependencies: ["DuetooCore"],
+            path: "Tests/DuetooCoreTests"
         )
     ]
 )
