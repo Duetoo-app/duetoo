@@ -81,7 +81,7 @@ class VideoDecoder(private val surface: Surface) {
             }
             
         } catch (e: Exception) {
-            // Handle decode errors gracefully
+            android.util.Log.e("Duetoo", "decode failed", e)
         }
     }
     
@@ -104,7 +104,42 @@ class VideoDecoder(private val surface: Surface) {
     
     private fun configureDecoder(data: ByteArray) {
         if (frameWidth <= 0 || frameHeight <= 0) return
-        
+        val wantLowLatency = DecoderTuning.lowLatency(
+            Build.VERSION.SDK_INT,
+            supportsLowLatency()
+        )
+        try {
+            startCodec(data, wantLowLatency)
+        } catch (first: Exception) {
+            if (!wantLowLatency) throw first
+            android.util.Log.w("Duetoo", "low-latency configure failed, retrying", first)
+            rebuildCodec()
+            startCodec(data, false)
+        }
+    }
+
+    private fun supportsLowLatency(): Boolean {
+        if (Build.VERSION.SDK_INT < 30) return false
+        val codec = decoder ?: return false
+        return try {
+            codec.codecInfo
+                .getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+                .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun rebuildCodec() {
+        try {
+            decoder?.release()
+        } catch (_: Exception) {
+        }
+        decoder = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        isConfigured = false
+    }
+
+    private fun startCodec(data: ByteArray, lowLatency: Boolean) {
         val format = MediaFormat.createVideoFormat(
             MediaFormat.MIMETYPE_VIDEO_AVC,
             frameWidth,
@@ -115,7 +150,7 @@ class VideoDecoder(private val surface: Surface) {
             MediaFormat.KEY_COLOR_FORMAT,
             MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
         )
-        if (DecoderTuning.lowLatency(Build.VERSION.SDK_INT)) {
+        if (lowLatency) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
         }
         

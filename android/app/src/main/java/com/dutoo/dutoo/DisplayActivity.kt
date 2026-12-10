@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
@@ -37,6 +38,11 @@ class DisplayActivity : AppCompatActivity() {
     private var videoWidth = 0
     private var videoHeight = 0
     private var fitted = FittedVideo(0, 0, 0, 0)
+    private var appliedFit: FittedVideo? = null
+    private val decoderAttach = DecoderAttach()
+    private var surfaceGeneration = 0
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -68,6 +74,29 @@ class DisplayActivity : AppCompatActivity() {
         }
         
         touchHandler = TouchHandler()
+        videoSurface.holder.addCallback(object : SurfaceHolder.Callback {
+            override fun surfaceCreated(holder: SurfaceHolder) {
+                surfaceGeneration += 1
+            }
+
+            override fun surfaceChanged(
+                holder: SurfaceHolder,
+                format: Int,
+                width: Int,
+                height: Int
+            ) {
+                surfaceWidth = width
+                surfaceHeight = height
+                bindDecoderIfReady()
+            }
+
+            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                surfaceWidth = 0
+                surfaceHeight = 0
+                videoDecoder?.release()
+                videoDecoder = null
+            }
+        })
         
         val root = findViewById<View>(R.id.displayRoot)
         root.setOnTouchListener { _, event ->
@@ -85,14 +114,10 @@ class DisplayActivity : AppCompatActivity() {
                 // Initialize network client
                 networkClient = NetworkClient(host)
                 
-                // Initialize video decoder  
-                videoDecoder = VideoDecoder(videoSurface.holder.surface)
-                
                 val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
                 networkClient?.connect(
                     hello = hello,
                     onConfigured = { config ->
-                        videoDecoder?.prepare(config.widthPx, config.heightPx)
                         runOnUiThread {
                             videoWidth = config.widthPx
                             videoHeight = config.heightPx
@@ -144,14 +169,31 @@ class DisplayActivity : AppCompatActivity() {
     private fun applyFit() {
         val root = findViewById<View>(R.id.displayRoot)
         if (root.width <= 0 || videoWidth <= 0) return
-        fitted = VideoLayout.fit(root.width, root.height, videoWidth, videoHeight)
-        val params = videoSurface.layoutParams as FrameLayout.LayoutParams
-        params.width = fitted.width
-        params.height = fitted.height
-        params.gravity = Gravity.START or Gravity.TOP
-        params.leftMargin = fitted.left
-        params.topMargin = fitted.top
-        videoSurface.layoutParams = params
+        val next = VideoLayout.fit(root.width, root.height, videoWidth, videoHeight)
+        fitted = next
+        val placeChanged = next != appliedFit
+        appliedFit = next
+        decoderAttach.onConfig(next)
+        if (placeChanged) {
+            val params = videoSurface.layoutParams as FrameLayout.LayoutParams
+            params.width = next.width
+            params.height = next.height
+            params.gravity = Gravity.START or Gravity.TOP
+            params.leftMargin = next.left
+            params.topMargin = next.top
+            videoSurface.layoutParams = params
+        }
+        bindDecoderIfReady()
+    }
+
+    private fun bindDecoderIfReady() {
+        val holder = videoSurface.holder
+        if (!holder.surface.isValid) return
+        if (!decoderAttach.onSurface(surfaceGeneration, surfaceWidth, surfaceHeight)) return
+        videoDecoder?.release()
+        val decoder = VideoDecoder(holder.surface)
+        decoder.prepare(videoWidth, videoHeight)
+        videoDecoder = decoder
     }
     
     private fun handleTouch(event: MotionEvent) {

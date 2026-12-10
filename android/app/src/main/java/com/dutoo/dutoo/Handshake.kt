@@ -98,5 +98,12 @@ object AvcProfileMap {
 }
 
 object DecoderTuning {
-    fun lowLatency(sdkInt: Int): Boolean = sdkInt >= 30
+    /**
+     * Huawei's OMX.hisi.video.decoder.avc rejects KEY_LOW_LATENCY and fails
+     * the whole configure. Ask for it only when this decoder advertises the
+     * feature. API 29 and older have no such key.
+     */
+    fun lowLatency(sdkInt: Int, featureSupported: Boolean): Boolean {
+        return sdkInt >= 30 && featureSupported
+    }
 }

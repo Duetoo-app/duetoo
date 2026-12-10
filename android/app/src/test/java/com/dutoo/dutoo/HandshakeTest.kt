@@ -77,8 +77,9 @@ class HandshakeTest {
     }
 
     @Test
-    fun lowLatencyStartsAtApi30() {
-        assertTrue(DecoderTuning.lowLatency(30))
-        assertTrue(!DecoderTuning.lowLatency(29))
+    fun lowLatencyOnlyWhenTheDecoderSupportsIt() {
+        assertTrue(DecoderTuning.lowLatency(30, featureSupported = true))
+        assertTrue(!DecoderTuning.lowLatency(30, featureSupported = false))
+        assertTrue(!DecoderTuning.lowLatency(29, featureSupported = true))
     }
 }
