@@ -17,42 +17,24 @@ rm -rf Duetoo.app
 mkdir -p Duetoo.app/Contents/MacOS
 mkdir -p Duetoo.app/Contents/Resources
 
-# Copy binary
-cp TabletDisplay Duetoo.app/Contents/MacOS/Duetoo
+# Copy binary (SPM product name is Duetoo)
+cp Duetoo Duetoo.app/Contents/MacOS/Duetoo
 
-# Create Info.plist with fixed bundle identifier
-cat > Duetoo.app/Contents/Info.plist << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleExecutable</key>
-    <string>Duetoo</string>
-    <key>CFBundleIdentifier</key>
-    <string>com.dutoo.dutoo</string>
-    <key>CFBundleName</key>
-    <string>Duetoo</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>Duetoo needs local network access to communicate with your tablet.</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_duetoo._tcp</string>
-    </array>
-</dict>
-</plist>
-EOF
+# Single source of truth: repo macos/Info.plist
+cp ../../../macos/Info.plist Duetoo.app/Contents/Info.plist
+
+# Brand resources: app icon + menu bar template (1x/2x)
+cp ../../../macos/Resources/AppIcon.icns Duetoo.app/Contents/Resources/AppIcon.icns
+cp ../../../macos/Resources/MenuBarMarkTemplate.png \
+  Duetoo.app/Contents/Resources/MenuBarMarkTemplate.png
+cp ../../../macos/Resources/MenuBarMarkTemplate@2x.png \
+  "Duetoo.app/Contents/Resources/MenuBarMarkTemplate@2x.png"
+
+# Prefer iconutil-built icns on macOS when available
+if command -v iconutil >/dev/null 2>&1; then
+  iconutil -c icns ../../../macos/Resources/AppIcon.iconset \
+    -o Duetoo.app/Contents/Resources/AppIcon.icns
+fi
 
 echo "🔏 Code signing..."
 # Use Apple Development certificate
@@ -68,5 +50,5 @@ cp -R Duetoo.app /Applications/
 echo "✨ Done! Duetoo.app is ready in /Applications"
 echo ""
 echo "⚠️  If this is the first build with new bundle ID, you may need to:"
-echo "    1. Remove old TabletDisplay entries from Privacy & Security settings"
+echo "    1. Remove old TabletDisplay / Duetoo entries from Privacy & Security settings"
 echo "    2. Re-grant Screen Recording and Accessibility permissions"

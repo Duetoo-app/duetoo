@@ -1,0 +1,95 @@
+import XCTest
+#if canImport(Foundation)
+import Foundation
+#endif
+
+/// Brand / packaging identity checks that run on Linux (no AppKit).
+final class BrandIdentityTests: XCTestCase {
+    private var repoRoot: URL {
+        // Tests/DuetooBrandTests -> Tests -> macos -> repo root
+        URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+    }
+
+    private var macosRoot: URL {
+        repoRoot.appendingPathComponent("macos")
+    }
+
+    func testInfoPlistUsesDuetooIdentityAndBonjour() throws {
+        let plistURL = macosRoot.appendingPathComponent("Info.plist")
+        let data = try Data(contentsOf: plistURL)
+        let plist = try PropertyListSerialization.propertyList(
+            from: data,
+            options: [],
+            format: nil
+        ) as? [String: Any]
+        XCTAssertEqual(plist?["CFBundleName"] as? String, "Duetoo")
+        XCTAssertEqual(plist?["CFBundleExecutable"] as? String, "Duetoo")
+        XCTAssertEqual(plist?["CFBundleIdentifier"] as? String, "com.dutoo.dutoo")
+        XCTAssertEqual(plist?["CFBundleIconFile"] as? String, "AppIcon")
+        let bonjour = plist?["NSBonjourServices"] as? [String]
+        XCTAssertEqual(bonjour, ["_duetoo._tcp"])
+        XCTAssertFalse(
+            (bonjour ?? []).contains("_tabletdisplay._tcp"),
+            "source Info.plist must not advertise _tabletdisplay._tcp"
+        )
+    }
+
+    func testPackageManifestRenamedToDuetoo() throws {
+        let text = try String(
+            contentsOf: macosRoot.appendingPathComponent("Package.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(text.contains("name: \"Duetoo\""))
+        XCTAssertTrue(text.contains(".executable(name: \"Duetoo\""))
+        XCTAssertTrue(text.contains("path: \"Sources/Duetoo\""))
+        XCTAssertFalse(text.contains("TabletDisplay"))
+    }
+
+    func testDeadDiscoveryServiceRemoved() {
+        let dead = macosRoot
+            .appendingPathComponent("Sources/Duetoo/DiscoveryService.swift")
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: dead.path),
+            "DiscoveryService.swift should be removed; NetworkServer advertises _duetoo._tcp"
+        )
+    }
+
+    func testMenuBarTemplateAndAppIconPresent() {
+        let resources = macosRoot.appendingPathComponent("Resources")
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: resources.appendingPathComponent("MenuBarMarkTemplate.png").path
+            )
+        )
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: resources.appendingPathComponent("MenuBarMarkTemplate@2x.png").path
+            )
+        )
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: resources.appendingPathComponent("AppIcon.iconset").path
+            )
+        )
+        XCTAssertTrue(
+            FileManager.default.fileExists(
+                atPath: resources.appendingPathComponent("AppIcon.icns").path
+            )
+        )
+    }
+
+    func testBuildMacAppScriptCopiesIconAndUsesPlist() throws {
+        let script = try String(
+            contentsOf: repoRoot.appendingPathComponent("scripts/build-mac-app.sh"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(script.contains("AppIcon.icns"))
+        XCTAssertTrue(script.contains("CFBundleIconFile") || script.contains("Info.plist"))
+        XCTAssertTrue(script.contains("cp") && script.contains("Duetoo"))
+        XCTAssertFalse(script.contains("cp TabletDisplay "))
+    }
+}

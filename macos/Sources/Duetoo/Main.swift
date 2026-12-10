@@ -2,7 +2,7 @@ import SwiftUI
 import Cocoa
 
 @main
-struct TabletDisplayApp: App {
+struct DuetooApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     
     var body: some Scene {

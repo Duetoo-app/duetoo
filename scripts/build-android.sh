@@ -1,7 +1,7 @@
 #!/bin/bash
 set -e
 
-echo "Building Tablet Display Android App..."
+echo "Building Duetoo Android App..."
 
 cd "$(dirname "$0")/../android"
 
