@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "TabletDisplay"
+rootProject.name = "Duetoo"
 include ':app'
