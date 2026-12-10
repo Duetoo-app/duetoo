@@ -1,7 +1,11 @@
 package com.dutoo.dutoo
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -19,8 +23,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectButton: MaterialButton
     private lateinit var scanQrButton: MaterialButton
     private lateinit var autoDiscoverButton: MaterialButton
+    private lateinit var cableButton: MaterialButton
     private lateinit var progressBar: ProgressBar
     private lateinit var statusLine: TextView
+    private var cableAdb = false
     
     private val discovery by lazy { DiscoveryService(this) }
     
@@ -42,6 +48,7 @@ class MainActivity : AppCompatActivity() {
         connectButton = findViewById(R.id.connectButton)
         scanQrButton = findViewById(R.id.scanQrButton)
         autoDiscoverButton = findViewById(R.id.autoDiscoverButton)
+        cableButton = findViewById(R.id.cableButton)
         progressBar = findViewById(R.id.progressBar)
         statusLine = findViewById(R.id.statusLine)
         
@@ -60,6 +67,18 @@ class MainActivity : AppCompatActivity() {
         
         autoDiscoverButton.setOnClickListener {
             autoDiscover()
+        }
+
+        cableButton.setOnClickListener {
+            if (CableLink.problem(adb = cableAdb, portOpen = true) == CableProblem.DEBUGGING_OFF) {
+                statusLine.text = getString(R.string.cable_debugging)
+                return@setOnClickListener
+            }
+            connectToHost(
+                CableLink.HOST,
+                remember = false,
+                failureMessage = getString(R.string.cable_tunnel)
+            )
         }
         
         // Load saved IP
@@ -80,10 +99,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
     
-    private fun connectToHost(host: String) {
-        // Save IP
-        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-        prefs.edit().putString("last_ip", host).apply()
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter(CableLink.ACTION)
+        val sticky = if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(cableReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(cableReceiver, filter)
+        }
+        applyCable(sticky)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(cableReceiver)
+        super.onStop()
+    }
+
+    private val cableReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            applyCable(intent)
+        }
+    }
+
+    private fun applyCable(intent: Intent?) {
+        val connected = intent?.getBooleanExtra("connected", false) == true
+        val configured = intent?.getBooleanExtra("configured", false) == true
+        val adb = intent?.getBooleanExtra("adb", false) == true
+        cableAdb = adb
+        cableButton.visibility = if (CableLink.visible(connected, configured, adb)) {
+            View.VISIBLE
+        } else {
+            View.GONE
+        }
+    }
+
+    private fun connectToHost(
+        host: String,
+        remember: Boolean = true,
+        failureMessage: String? = null
+    ) {
+        if (remember) {
+            val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+            prefs.edit().putString("last_ip", host).apply()
+        }
         
         // Show progress
         setLoading(true)
@@ -102,11 +160,14 @@ class MainActivity : AppCompatActivity() {
                     setLoading(false)
                 } else {
                     setLoading(false)
-                    statusLine.text = getString(R.string.connection_failed, host)
+                    statusLine.text = failureMessage
+                        ?: getString(R.string.connection_failed, host)
                 }
             } catch (e: Exception) {
                 setLoading(false)
-                statusLine.text = e.message ?: getString(R.string.connection_failed, host)
+                statusLine.text = failureMessage
+                    ?: e.message
+                    ?: getString(R.string.connection_failed, host)
             }
         }
     }
@@ -147,6 +208,7 @@ class MainActivity : AppCompatActivity() {
         connectButton.isEnabled = !loading
         scanQrButton.isEnabled = !loading
         autoDiscoverButton.isEnabled = !loading
+        cableButton.isEnabled = !loading
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }

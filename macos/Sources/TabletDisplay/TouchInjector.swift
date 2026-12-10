@@ -6,6 +6,11 @@ import DuetooCore
 class TouchInjector {
     private var lastPosition: CGPoint = .zero
     private var isDragging = false
+    private let source: CGEventSource? = {
+        let source = CGEventSource(stateID: .hidSystemState)
+        source?.localEventsSuppressionInterval = 0
+        return source
+    }()
     
     func injectTouch(_ event: TouchEvent, displayID: CGDirectDisplayID) {
         // Get display bounds  
@@ -23,8 +28,6 @@ class TouchInjector {
         let clampedX = min(max(x, bounds.minX), bounds.maxX)
         let clampedY = min(max(y, bounds.minY), bounds.maxY)
         let position = CGPoint(x: clampedX, y: clampedY)
-        
-        DuetooLog.log("cursor norm=(\(String(format: "%.3f", event.x)), \(String(format: "%.3f", event.y))) bounds=\(Int(bounds.minX)),\(Int(bounds.minY)) \(Int(bounds.width))x\(Int(bounds.height)) final=(\(Int(clampedX)), \(Int(clampedY)))")
         
         switch event.type {
         case .down:
@@ -46,7 +49,7 @@ class TouchInjector {
     private func handleTouchDown(at position: CGPoint) {
         // Post mouse down event
         guard let event = CGEvent(
-            mouseEventSource: nil,
+            mouseEventSource: source,
             mouseType: .leftMouseDown,
             mouseCursorPosition: position,
             mouseButton: .left
@@ -60,7 +63,7 @@ class TouchInjector {
         if isDragging {
             // Post mouse dragged event
             guard let event = CGEvent(
-                mouseEventSource: nil,
+                mouseEventSource: source,
                 mouseType: .leftMouseDragged,
                 mouseCursorPosition: position,
                 mouseButton: .left
@@ -70,7 +73,7 @@ class TouchInjector {
         } else {
             // Just move the cursor
             guard let event = CGEvent(
-                mouseEventSource: nil,
+                mouseEventSource: source,
                 mouseType: .mouseMoved,
                 mouseCursorPosition: position,
                 mouseButton: .left
@@ -83,7 +86,7 @@ class TouchInjector {
     private func handleTouchUp(at position: CGPoint) {
         // Post mouse up event
         guard let event = CGEvent(
-            mouseEventSource: nil,
+            mouseEventSource: source,
             mouseType: .leftMouseUp,
             mouseCursorPosition: position,
             mouseButton: .left
@@ -97,7 +100,7 @@ class TouchInjector {
         // Post scroll event
         // delta is the scroll amount (positive = up, negative = down)
         let scrollEvent = CGEvent(
-            scrollWheelEvent2Source: nil,
+            scrollWheelEvent2Source: source,
             units: .pixel,
             wheelCount: 1,
             wheel1: Int32(-delta * 50), // Scale and invert for natural scrolling

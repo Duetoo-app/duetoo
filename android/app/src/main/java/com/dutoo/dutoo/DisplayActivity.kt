@@ -40,6 +40,9 @@ class DisplayActivity : AppCompatActivity() {
     private var fitted = FittedVideo(0, 0, 0, 0)
     private var appliedFit: FittedVideo? = null
     private val decoderAttach = DecoderAttach()
+    private val touchCoalescer = TouchCoalescer()
+    private val touchLock = Any()
+    private var touchDraining = false
     private var surfaceGeneration = 0
     private var surfaceWidth = 0
     private var surfaceHeight = 0
@@ -222,10 +225,35 @@ class DisplayActivity : AppCompatActivity() {
             }
         }
         
-        // Send touch event to server
-        touchHandler?.currentEvent?.let { touchEvent ->
-            lifecycleScope.launch {
-                networkClient?.sendTouch(touchEvent)
+        touchHandler?.currentEvent?.let { enqueueTouch(it) }
+    }
+
+    private fun enqueueTouch(event: TouchEvent) {
+        val start = synchronized(touchLock) {
+            touchCoalescer.add(event)
+            if (touchDraining) {
+                false
+            } else {
+                touchDraining = true
+                true
+            }
+        }
+        if (!start) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            while (true) {
+                val batch = synchronized(touchLock) { touchCoalescer.drain() }
+                if (batch.isEmpty()) {
+                    synchronized(touchLock) {
+                        if (touchCoalescer.isEmpty()) {
+                            touchDraining = false
+                            return@launch
+                        }
+                    }
+                    continue
+                }
+                for (next in batch) {
+                    networkClient?.writeTouch(next)
+                }
             }
         }
     }

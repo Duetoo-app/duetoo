@@ -16,6 +16,8 @@
     <string name="waiting_for_stream">Connected. On the Mac, choose Start Streaming.</string>
     <string name="ip_hint">192.168.1.100:7100</string>
     <string name="auto_discover">Auto Discover</string>
-    <string name="use_usb">Connect via USB</string>
+    <string name="use_usb">Connect with cable</string>
+    <string name="cable_debugging">USB debugging is off. Turn it on, allow this Mac, then try the cable again.</string>
+    <string name="cable_tunnel">The cable is connected, but Duetoo on the Mac has not opened the tunnel. Open Duetoo from the menu bar and try again.</string>
     <string name="settings">Settings</string>
 </resources>
