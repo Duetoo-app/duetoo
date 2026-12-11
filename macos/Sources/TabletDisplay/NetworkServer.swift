@@ -7,7 +7,11 @@ class NetworkServer {
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var sessions: [ObjectIdentifier: InboundSession] = [:]
+    private let moves = TouchCoalescer()
+    private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
+    private var reverseTimer: DispatchSourceTimer?
+    private var reverseTask: Process?
     
     var onTouchEvent: ((TouchEvent) -> Void)?
     var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
@@ -22,7 +26,11 @@ class NetworkServer {
     
     func start() {
         do {
-            let params = NWParameters.tcp
+            // noDelay keeps 13-byte touch packets from waiting on Nagle
+            // while video frames fill the other direction of this socket.
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let params = NWParameters(tls: nil, tcp: tcp)
             params.allowLocalEndpointReuse = true
             params.acceptLocalOnly = false // Listen on all interfaces, not just localhost
             params.includePeerToPeer = true // Enable peer-to-peer
@@ -60,14 +68,17 @@ class NetworkServer {
             listener?.start(queue: queue)
             print("Starting server on port \(port)...")
             
-            // Also try to setup USB forwarding via adb
-            setupUSBForwarding()
+            // adb reverse has to be in place before the tablet dials localhost.
+            // Retry so a cable plugged in after launch still gets a tunnel.
+            startReverseRefresh()
         } catch {
             print("Failed to start server: \(error)")
         }
     }
     
     func stop() {
+        reverseTimer?.cancel()
+        reverseTimer = nil
         listener?.cancel()
         listener = nil
         
@@ -146,9 +157,14 @@ class NetworkServer {
         if let negotiated = result.negotiated {
             onNegotiated?(negotiated.0, negotiated.1)
         }
-        for event in result.touches {
-            DuetooLog.log("touch type=\(event.type) x=\(String(format: "%.3f", event.x)) y=\(String(format: "%.3f", event.y))")
-            onTouchEvent?(event)
+        if !result.touches.isEmpty {
+            moves.add(result.touches)
+            injectQueue.async { [weak self] in
+                guard let self = self else { return }
+                for event in self.moves.drain() {
+                    self.onTouchEvent?(event)
+                }
+            }
         }
     }
     
@@ -180,23 +196,32 @@ class NetworkServer {
         }
     }
     
+    private func startReverseRefresh() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 2)
+        timer.setEventHandler { [weak self] in
+            self?.setupUSBForwarding()
+        }
+        reverseTimer = timer
+        timer.resume()
+    }
+
     private func setupUSBForwarding() {
-        // Try to setup adb reverse for USB connectivity (adb may live in several places)
+        if reverseTask?.isRunning == true { return }
         let candidates = [
             NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
             "/opt/homebrew/bin/adb",
             "/usr/local/bin/adb"
         ]
         guard let adbPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            print("adb not found; skipping USB forwarding")
             return
         }
-        let reverseTask = Process()
-        reverseTask.executableURL = URL(fileURLWithPath: adbPath)
-        reverseTask.arguments = ["reverse", "tcp:\(port)", "tcp:\(port)"]
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: adbPath)
+        task.arguments = ["reverse", "tcp:\(port)", "tcp:\(port)"]
         do {
-            try reverseTask.run()
-            print("USB forwarding setup via adb reverse")
+            try task.run()
+            reverseTask = task
         } catch {
             print("Could not setup USB forwarding: \(error)")
         }

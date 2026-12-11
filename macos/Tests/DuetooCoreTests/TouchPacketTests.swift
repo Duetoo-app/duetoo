@@ -27,6 +27,23 @@ final class TouchPacketTests: XCTestCase {
         XCTAssertEqual(second.events[0].x, 1, accuracy: 0.0001)
     }
 
+    func testWaitingMovesCollapseToTheLatest() {
+        let queue = TouchCoalescer()
+        queue.add([
+            TouchEvent(type: .down, x: 0.1, y: 0.1, pressure: 1),
+            TouchEvent(type: .move, x: 0.2, y: 0.2, pressure: 1),
+            TouchEvent(type: .move, x: 0.5, y: 0.4, pressure: 1),
+            TouchEvent(type: .move, x: 0.9, y: 0.8, pressure: 1)
+        ])
+        queue.add([
+            TouchEvent(type: .up, x: 0.9, y: 0.8, pressure: 1)
+        ])
+        let drained = queue.drain()
+        XCTAssertEqual(drained.map(\.type), [.down, .move, .up])
+        XCTAssertEqual(drained[1].x, 0.9, accuracy: 0.0001)
+        XCTAssertTrue(queue.drain().isEmpty)
+    }
+
     func testHelloAndATouchInTheSameBuffer() {
         let hello = HelloMessage(
             version: 1,

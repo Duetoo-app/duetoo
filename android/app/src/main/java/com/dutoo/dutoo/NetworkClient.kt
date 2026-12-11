@@ -36,6 +36,7 @@ class NetworkClient(private val hostAndPort: String) {
         val (host, port) = parseHostPort()
         
         socket = Socket(host, port)
+        socket!!.tcpNoDelay = true
         inputStream = DataInputStream(socket!!.getInputStream())
         outputStream = DataOutputStream(socket!!.getOutputStream())
         
@@ -87,8 +88,8 @@ class NetworkClient(private val hostAndPort: String) {
         }
     }
     
-    suspend fun sendTouch(event: TouchEvent) = withContext(Dispatchers.IO) {
-        if (!isConnected || outputStream == null) return@withContext
+    fun writeTouch(event: TouchEvent) {
+        if (!isConnected || outputStream == null) return
         
         try {
             val buffer = ByteBuffer.allocate(13)
