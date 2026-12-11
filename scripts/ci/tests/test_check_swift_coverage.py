@@ -517,10 +517,17 @@ class PathSegmentMatchTests(unittest.TestCase):
     def test_layer_totals_does_not_use_substring_fallback(self) -> None:
         import importlib.util
 
-        spec = importlib.util.spec_from_file_location("csc", SCRIPT)
+        # Register before exec_module: Python 3.14 dataclasses look up
+        # sys.modules[cls.__module__] while decorating LayerResult.
+        mod_name = "check_swift_coverage_under_test"
+        spec = importlib.util.spec_from_file_location(mod_name, SCRIPT)
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader is not None
-        spec.loader.exec_module(mod)
+        sys.modules[mod_name] = mod
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.modules.pop(mod_name, None)
         hits = {
             "Sources/OtherCore/NotGated.swift": {1: 1, 2: 1},
             "Sources/DuetooCore/Handshake.swift": {1: 1},
