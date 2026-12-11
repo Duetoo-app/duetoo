@@ -32,19 +32,37 @@
             "com.dutoo.dutoo.AvcProfile*",
             "com.dutoo.dutoo.AvcProfileMap*",
             "com.dutoo.dutoo.DecoderTuning*",
-            "com.dutoo.dutoo.TouchCoalescer*",
             "com.dutoo.dutoo.VideoFrameBuffer*",
             "com.dutoo.dutoo.VideoLayout*",
-            "com.dutoo.dutoo.FittedVideo*"
+            "com.dutoo.dutoo.FittedVideo*",
+            "com.dutoo.dutoo.DecoderAttach*",
+            "com.dutoo.dutoo.TouchHandler*",
+            "com.dutoo.dutoo.TouchEvent*",
+            "com.dutoo.dutoo.TouchEventType*",
+            "com.dutoo.dutoo.TouchCoalescer*",
+            "com.dutoo.dutoo.CableLink*",
+            "com.dutoo.dutoo.CableProblem*",
+            "com.dutoo.dutoo.CableReceiverMode*",
+            "com.dutoo.dutoo.UsbCableSignals*",
+            "com.dutoo.dutoo.CableButtonDecision*",
+            "com.dutoo.dutoo.HomeLayoutPolicy*",
+            "com.dutoo.dutoo.AnimationStopFinder*",
+            "com.dutoo.dutoo.AnimationPlayback*"
           ],
           "file_globs": [
             "**/Handshake.kt",
-            "**/TouchCoalescer.kt",
             "**/VideoFrameBuffer.kt",
-            "**/VideoLayout.kt"
+            "**/VideoLayout.kt",
+            "**/DecoderAttach.kt",
+            "**/TouchHandler.kt",
+            "**/TouchCoalescer.kt",
+            "**/CableLink.kt",
+            "**/HomeLayoutPolicy.kt",
+            "**/AnimationStopFinder.kt",
+            "**/AnimationPlayback.kt"
           ],
           "enforce_absolute_90": false,
-          "notes": "Mirrors docs/testing.md protocol/domain files (handshake, framing, touch coalescing). Absolute 90% not enabled yet (T1 file-based gated LINE 83.08% < 85%). Confirm against private docs/testing.md during review — docs repo was not readable from this checkout."
+          "notes": "Android gated domain/protocol set: 10 files from docs/testing.md plus TouchCoalescer.kt (docs/testing.md is not present in Duetoo-app/duetoo on origin/dev; list confirmed from implementer instruction and all 10 files exist on this branch). Remeasured 86.45% — absolute 90% not enabled (< 90%)."
         },
         {
           "name": "app",

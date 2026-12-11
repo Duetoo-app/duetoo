@@ -112,9 +112,15 @@ jobs:
           git fetch --no-tags origin "${{ github.base_ref }}"
           GATED_FILES=$(git diff --name-only "$BASE"...HEAD -- \
             'app/src/main/java/com/dutoo/dutoo/Handshake.kt' \
-            'app/src/main/java/com/dutoo/dutoo/TouchCoalescer.kt' \
             'app/src/main/java/com/dutoo/dutoo/VideoFrameBuffer.kt' \
-            'app/src/main/java/com/dutoo/dutoo/VideoLayout.kt' || true)
+            'app/src/main/java/com/dutoo/dutoo/VideoLayout.kt' \
+            'app/src/main/java/com/dutoo/dutoo/DecoderAttach.kt' \
+            'app/src/main/java/com/dutoo/dutoo/TouchHandler.kt' \
+            'app/src/main/java/com/dutoo/dutoo/TouchCoalescer.kt' \
+            'app/src/main/java/com/dutoo/dutoo/CableLink.kt' \
+            'app/src/main/java/com/dutoo/dutoo/HomeLayoutPolicy.kt' \
+            'app/src/main/java/com/dutoo/dutoo/AnimationStopFinder.kt' \
+            'app/src/main/java/com/dutoo/dutoo/AnimationPlayback.kt' || true)
           {
             echo "### Android diff coverage"
             echo ""
@@ -129,9 +135,15 @@ jobs:
             --fail-under 90 \
             --include \
               '**/Handshake.kt' \
-              '**/TouchCoalescer.kt' \
               '**/VideoFrameBuffer.kt' \
               '**/VideoLayout.kt' \
+              '**/DecoderAttach.kt' \
+              '**/TouchHandler.kt' \
+              '**/TouchCoalescer.kt' \
+              '**/CableLink.kt' \
+              '**/HomeLayoutPolicy.kt' \
+              '**/AnimationStopFinder.kt' \
+              '**/AnimationPlayback.kt' \
             --src-roots app/src/main/java \
             --markdown-report "$REPORT" \
             --diff-range-notation '...'; then

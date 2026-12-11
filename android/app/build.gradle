@@ -91,17 +91,29 @@ tasks.named('detekt').configure {
     }
 }
 
-// Gated protocol / domain classes (mirrors ci/coverage-gates.json).
+// Gated domain/protocol classes (mirrors ci/coverage-gates.json — 10 files).
 def gatedIncludes = [
     'com.dutoo.dutoo.Handshake*',
     'com.dutoo.dutoo.HelloMessage*',
     'com.dutoo.dutoo.AvcProfile*',
     'com.dutoo.dutoo.AvcProfileMap*',
     'com.dutoo.dutoo.DecoderTuning*',
-    'com.dutoo.dutoo.TouchCoalescer*',
     'com.dutoo.dutoo.VideoFrameBuffer*',
     'com.dutoo.dutoo.VideoLayout*',
     'com.dutoo.dutoo.FittedVideo*',
+    'com.dutoo.dutoo.DecoderAttach*',
+    'com.dutoo.dutoo.TouchHandler*',
+    'com.dutoo.dutoo.TouchEvent*',
+    'com.dutoo.dutoo.TouchEventType*',
+    'com.dutoo.dutoo.TouchCoalescer*',
+    'com.dutoo.dutoo.CableLink*',
+    'com.dutoo.dutoo.CableProblem*',
+    'com.dutoo.dutoo.CableReceiverMode*',
+    'com.dutoo.dutoo.UsbCableSignals*',
+    'com.dutoo.dutoo.CableButtonDecision*',
+    'com.dutoo.dutoo.HomeLayoutPolicy*',
+    'com.dutoo.dutoo.AnimationStopFinder*',
+    'com.dutoo.dutoo.AnimationPlayback*',
 ]
 
 koverReport {
@@ -120,8 +132,8 @@ koverReport {
     }
 }
 
-// Verify gated layer never drops below the committed baseline (83.08% − 0.1 pp).
-// Absolute 90% for the whole gated layer is deferred until burn-down (Decision 1).
+// Verify gated layer never drops below the committed baseline − 0.1 pp.
+// Absolute 90% is enabled via ci/coverage-gates.json when baseline ≥ 90%.
 tasks.register('koverGatedVerify') {
     group = 'verification'
     description = 'Fail if gated protocol coverage is below baseline − tolerance'
@@ -161,6 +173,9 @@ tasks.register('koverGatedVerify') {
             throw new GradleException('Gated coverage total is 0 — report or filters are wrong')
         }
         def pct = (covered * 100.0) / total
+        def androidLayer = gatesJson.platforms.android.layers.find { it.name == 'protocol' }
+        def enforceAbs = androidLayer?.enforce_absolute_90 == true
+        def threshold = (gatesJson.threshold_percent as BigDecimal)
         println "Gated protocol LINE coverage: ${String.format('%.2f', pct)}% (${covered}/${total})"
         println "Baseline ${baseline}% − ${tolerance}pp => floor ${floor}%"
         if (pct + 1e-9 < floor.doubleValue()) {
@@ -169,14 +184,20 @@ tasks.register('koverGatedVerify') {
                     "(baseline ${baseline}% minus ${tolerance}pp)"
             )
         }
+        if (enforceAbs && pct + 1e-9 < threshold.doubleValue()) {
+            throw new GradleException(
+                "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < absolute " +
+                    "${threshold}% gate"
+            )
+        }
         // Append job-summary friendly line
         def summary = System.getenv('GITHUB_STEP_SUMMARY')
         if (summary) {
             def f = new File(summary)
             f << "\n### Android gated coverage\n"
-            f << "| Layer | Measured | Baseline | Floor | Status |\n"
-            f << "| --- | ---: | ---: | ---: | --- |\n"
-            f << "| protocol | ${String.format('%.2f', pct)}% (${covered}/${total}) | ${baseline}% | ${floor}% | ok |\n"
+            f << "| Layer | Measured | Baseline | Floor | Absolute 90% | Status |\n"
+            f << "| --- | ---: | ---: | ---: | --- | --- |\n"
+            f << "| protocol | ${String.format('%.2f', pct)}% (${covered}/${total}) | ${baseline}% | ${floor}% | ${enforceAbs} | ok |\n"
         }
     }
 }
