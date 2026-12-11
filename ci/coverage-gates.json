@@ -1,0 +1,58 @@
+{
+  "threshold_percent": 90.0,
+  "tolerance_pp": 0.1,
+  "platforms": {
+    "macos": {
+      "layers": [
+        {
+          "name": "DuetooCore",
+          "role": "gated",
+          "baseline_key": "DuetooCore",
+          "path_prefixes": ["Sources/DuetooCore/"],
+          "enforce_absolute_90": true,
+          "notes": "Mirrors docs/testing.md gated Swift domain/protocol layer. Absolute 90% enabled because T1 measured 96.55% (script/lcov)."
+        },
+        {
+          "name": "Duetoo",
+          "role": "tracked",
+          "path_prefixes": ["Sources/Duetoo/"],
+          "notes": "Hardware/UI AppKit layer — reported, not gated."
+        }
+      ]
+    },
+    "android": {
+      "layers": [
+        {
+          "name": "protocol",
+          "role": "gated",
+          "baseline_key": "protocol",
+          "class_includes": [
+            "com.dutoo.dutoo.Handshake*",
+            "com.dutoo.dutoo.HelloMessage*",
+            "com.dutoo.dutoo.AvcProfile*",
+            "com.dutoo.dutoo.AvcProfileMap*",
+            "com.dutoo.dutoo.DecoderTuning*",
+            "com.dutoo.dutoo.TouchCoalescer*",
+            "com.dutoo.dutoo.VideoFrameBuffer*",
+            "com.dutoo.dutoo.VideoLayout*",
+            "com.dutoo.dutoo.FittedVideo*"
+          ],
+          "file_globs": [
+            "**/Handshake.kt",
+            "**/TouchCoalescer.kt",
+            "**/VideoFrameBuffer.kt",
+            "**/VideoLayout.kt"
+          ],
+          "enforce_absolute_90": false,
+          "notes": "Mirrors docs/testing.md protocol/domain files (handshake, framing, touch coalescing). Absolute 90% not enabled yet (T1 file-based gated LINE 83.08% < 85%). Confirm against private docs/testing.md during review — docs repo was not readable from this checkout."
+        },
+        {
+          "name": "app",
+          "role": "tracked",
+          "class_includes": ["com.dutoo.dutoo.*"],
+          "notes": "Hardware/UI and remaining app classes — reported, not gated."
+        }
+      ]
+    }
+  }
+}

@@ -94,21 +94,38 @@ The APK will be at: `android/app/build/outputs/apk/debug/app-debug.apk`
 
 ## Continuous Integration
 
-For CI/CD, use these commands:
+GitHub Actions workflow: `.github/workflows/ci.yml` (jobs `android`, `macos`, `brand-assets`) on PRs/pushes to `dev` and `main`.
 
-```yaml
-# macOS
-- name: Build macOS app
-  run: |
-    cd macos
-    swift build -c release
-    
-# Android
-- name: Build Android app
-  run: |
-    cd android
-    ./gradlew assembleDebug --no-daemon
+### Local one-liners (parity with CI)
+
+From the repository root:
+
+```bash
+# Script unit tests (Spec 010 T2)
+python3 -m unittest discover -s scripts/ci/tests -v
+
+# Android: unit tests + lint + detekt + Kover gated verify
+(cd android && ./gradlew testDebugUnitTest lintDebug detekt koverXmlReportDebug koverHtmlReportDebug koverGatedVerify)
+
+# macOS: build + tests with coverage + warning ratchet + coverage gate + SwiftLint
+(cd macos && swift build && swift test --enable-code-coverage)
+python3 scripts/ci/check-swift-warnings.py --macos-dir macos --baseline ci/coverage-baseline.json
+PROF=$(find macos/.build -name default.profdata | head -1)
+BIN=$(find macos/.build -path '*DuetooCoreTests.xctest/Contents/MacOS/DuetooCoreTests' | head -1)
+mkdir -p macos/.build/ci
+xcrun llvm-cov export "$BIN" -instr-profile="$PROF" -format=lcov > macos/.build/ci/duetoo.lcov
+python3 scripts/ci/check-swift-coverage.py \
+  --report macos/.build/ci/duetoo.lcov \
+  --gates ci/coverage-gates.json \
+  --baseline ci/coverage-baseline.json
+(cd macos && swiftlint lint --config .swiftlint.yml --baseline .swiftlint.baseline.json --strict Sources)
+
+# Brand assets (needs Pillow, numpy, and rsvg-convert / librsvg)
+python3 -m pip install --user 'Pillow>=10,<12' 'numpy>=1.26,<3'
+python3 brand/verify_assets.py
 ```
+
+Gate config: `ci/coverage-gates.json`. Measured baselines: `ci/coverage-baseline.json`.
 
 ## Troubleshooting
 

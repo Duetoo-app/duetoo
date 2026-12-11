@@ -26,6 +26,8 @@ android/local.properties
 *.so
 *.dylib
 *.dSYM/
+**/__pycache__/
+*.pyc
 
 # brand temp
 brand/derived/*-tmp*.png

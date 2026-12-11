@@ -1,0 +1,3 @@
+# Spec 010 — layer boundary / gate config changes need Mostafa's review.
+/ci/coverage-gates.json @MostafaKhalile
+/ci/coverage-baseline.json @MostafaKhalile

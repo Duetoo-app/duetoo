@@ -1,0 +1,23 @@
+{
+  "measured_at": "2026-12-11T20:45:00+02:00",
+  "measured_on": "Mostafa Mac (Africa/Cairo) — local T1 for Spec 010",
+  "macos": {
+    "DuetooCore": 96.55,
+    "Duetoo_tracked": 0.0,
+    "compiler_warnings_duetoo_core": 0,
+    "swiftlint_sources_total": 208,
+    "swiftlint_sources_errors": 0
+  },
+  "android": {
+    "protocol": 83.08,
+    "app_tracked": 17.72,
+    "lint_issues_total": 23,
+    "lint_errors": 2
+  },
+  "notes": {
+    "macos_DuetooCore": "scripts/ci/check-swift-coverage.py LINE coverage from llvm-cov lcov export for Sources/DuetooCore after `swift test --enable-code-coverage` (252/261 = 96.55%). llvm-cov report showed 257/269 = 95.54% — baseline uses the script's lcov accounting (what CI gates on).",
+    "macos_Duetoo_tracked": "No unit-test instrumentation of Sources/Duetoo; reported as 0 until UI/hardware tests exist.",
+    "android_protocol": "Kover 0.7.6 LINE coverage for classes from Handshake.kt, TouchCoalescer.kt, VideoFrameBuffer.kt, VideoLayout.kt (108/130).",
+    "android_app_tracked": "Remaining classes in the Kover debug unit-test report (149/841 lines among non-gated classes in the full report split used for T1)."
+  }
+}
