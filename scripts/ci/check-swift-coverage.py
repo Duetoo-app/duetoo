@@ -68,7 +68,7 @@ def layer_totals(
     executable_refs: Set[Tuple[str, int]] = set()
     norms = [normalize_path(p) for p in prefixes]
     for path, lines in hits.items():
-        if not any(path_segment_match(path, p) or p in path for p in norms):
+        if not any(path_segment_match(path, p) for p in norms):
             continue
         for num, hit in lines.items():
             total += 1
@@ -232,9 +232,7 @@ def evaluate_layers(
                     for num, hit_count in lines.items():
                         exec_set.add((normalize_path(path), num))
                         for cpath in remapped:
-                            if path_segment_match(path, cpath) or path.endswith(
-                                "/" + cpath
-                            ) or cpath in path:
+                            if path_segment_match(path, cpath):
                                 exec_set.add((cpath, num))
                                 if hit_count > 0:
                                     covered_set.add((cpath, num))

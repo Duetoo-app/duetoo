@@ -110,7 +110,7 @@ python3 -m unittest discover -s scripts/ci/tests -v
 # macOS: build + tests with coverage + warning ratchet + coverage gate + SwiftLint
 (cd macos && swift build && swift test --enable-code-coverage)
 python3 scripts/ci/check-swift-warnings.py \
-  --macos-dir macos --baseline ci/coverage-baseline.json --clean --warnings-as-errors
+  --macos-dir macos --baseline ci/coverage-baseline.json --scratch-path macos/.build-warnings --warnings-as-errors
 COV_JSON=$(cd macos && swift test --show-codecov-path)
 PROF="$(dirname "$COV_JSON")/default.profdata"
 BIN_DIR=$(cd macos && swift build --show-bin-path)

@@ -41,9 +41,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Build DuetooCore with -warnings-as-errors (use when baseline is 0).",
     )
     parser.add_argument(
-        "--clean",
-        action="store_true",
-        help="Force a clean rebuild so warnings cannot be skipped by incremental build.",
+        "--scratch-path",
+        default=None,
+        help=(
+            "SwiftPM scratch path for the warnings build "
+            "(keeps the main .build cache intact)."
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -52,16 +55,9 @@ def main(argv: list[str] | None = None) -> int:
     allowed = int(baseline.get("macos", {}).get("compiler_warnings_duetoo_core", 0))
     use_wae = args.warnings_as_errors or allowed == 0
 
-    if args.clean:
-        subprocess.run(
-            ["swift", "package", "clean"],
-            cwd=str(macos),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
     cmd = ["swift", "build", "--target", "DuetooCore"]
+    if args.scratch_path:
+        cmd.extend(["--scratch-path", args.scratch_path])
     if use_wae:
         cmd.extend(["-Xswiftc", "-warnings-as-errors"])
 

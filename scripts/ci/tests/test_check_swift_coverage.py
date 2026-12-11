@@ -450,6 +450,87 @@ class WarningScriptTests(unittest.TestCase):
         self.assertEqual(help_out.returncode, 0)
         self.assertIn("warnings-as-errors", help_out.stdout)
 
+    def test_scratch_path_flag_exists(self) -> None:
+        help_out = subprocess.run(
+            [sys.executable, str(WARN_SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_out.returncode, 0)
+        self.assertIn("scratch-path", help_out.stdout)
+
+
+class AndroidGatedHelperTests(unittest.TestCase):
+    HELPER = ROOT / "scripts" / "ci" / "android_gated_from_gates.py"
+    GATES = ROOT / "ci" / "coverage-gates.json"
+
+    def _load(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "android_gated_from_gates", self.HELPER
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_diff_cover_include_args_keeps_all_ten_globs(self) -> None:
+        mod = self._load()
+        globs = mod.gated_file_globs(self.GATES)
+        self.assertEqual(len(globs), 10)
+        args = mod.diff_cover_include_args(globs)
+        # Exactly one --include, followed by every glob (diff-cover store+nargs=+)
+        self.assertEqual(args[0], "--include")
+        self.assertEqual(args.count("--include"), 1)
+        self.assertEqual(args[1:], globs)
+        self.assertIn("**/Handshake.kt", args)
+        self.assertIn("**/AnimationPlayback.kt", args)
+
+    def test_diff_cover_include_args_rejects_empty(self) -> None:
+        mod = self._load()
+        with self.assertRaises(ValueError):
+            mod.diff_cover_include_args([])
+
+
+class PathSegmentMatchTests(unittest.TestCase):
+    def test_segment_match_rejects_bare_substring(self) -> None:
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import importlib
+
+        import diff_coverage
+
+        importlib.reload(diff_coverage)
+        # "Core" must not match "DuetooCore" via raw substring
+        self.assertFalse(
+            diff_coverage.path_segment_match(
+                "Sources/DuetooCore/Handshake.swift", "Core"
+            )
+        )
+        self.assertTrue(
+            diff_coverage.path_segment_match(
+                "/abs/macos/Sources/DuetooCore/Handshake.swift",
+                "Sources/DuetooCore/",
+            )
+        )
+
+    def test_layer_totals_does_not_use_substring_fallback(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("csc", SCRIPT)
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        hits = {
+            "Sources/OtherCore/NotGated.swift": {1: 1, 2: 1},
+            "Sources/DuetooCore/Handshake.swift": {1: 1},
+        }
+        covered, total, _, _ = mod.layer_totals(hits, ["Sources/DuetooCore/"])
+        self.assertEqual(total, 1)
+        self.assertEqual(covered, 1)
+        covered2, total2, _, _ = mod.layer_totals(hits, ["Core/"])
+        self.assertEqual(total2, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
