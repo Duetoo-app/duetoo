@@ -4,17 +4,17 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
+import android.hardware.usb.UsbManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.button.MaterialButton
-import android.widget.ProgressBar
-import android.widget.TextView
+import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
@@ -103,10 +103,11 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         val filter = IntentFilter(CableLink.ACTION)
-        val sticky = if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(cableReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(cableReceiver, filter)
+        val sticky = when (CableLink.receiverMode(Build.VERSION.SDK_INT)) {
+            CableReceiverMode.EXPORTED ->
+                registerReceiver(cableReceiver, filter, Context.RECEIVER_EXPORTED)
+            CableReceiverMode.LEGACY ->
+                registerReceiver(cableReceiver, filter)
         }
         applyCable(sticky)
     }
@@ -122,12 +123,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun usbDeviceAttached(): Boolean {
+        val manager = getSystemService(USB_SERVICE) as? UsbManager ?: return false
+        return manager.deviceList.isNotEmpty()
+    }
+
     private fun applyCable(intent: Intent?) {
-        val connected = intent?.getBooleanExtra("connected", false) == true
-        val configured = intent?.getBooleanExtra("configured", false) == true
-        val adb = intent?.getBooleanExtra("adb", false) == true
-        cableAdb = adb
-        cableButton.visibility = if (CableLink.visible(connected, configured, adb)) {
+        val signals = CableLink.signalsFromSticky(
+            stickyPresent = intent != null,
+            connected = intent?.getBooleanExtra("connected", false) == true,
+            configured = intent?.getBooleanExtra("configured", false) == true,
+            adb = intent?.getBooleanExtra("adb", false) == true,
+            usbDeviceAttached = usbDeviceAttached()
+        )
+        val decision = CableLink.decide(signals)
+        cableAdb = decision.assumeAdbEnabled
+        cableButton.visibility = if (decision.buttonVisible) {
             View.VISIBLE
         } else {
             View.GONE
