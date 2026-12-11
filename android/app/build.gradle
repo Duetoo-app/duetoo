@@ -1,6 +1,8 @@
 plugins {
     id 'com.android.application'
     id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlinx.kover'
+    id 'io.gitlab.arturbosch.detekt'
 }
 
 android {
@@ -37,6 +39,15 @@ android {
     buildFeatures {
         viewBinding true
     }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds false
+        baseline file('lint-baseline.xml')
+        htmlOutput file("$buildDir/reports/lint/lint-results-debug.html")
+        xmlOutput file("$buildDir/reports/lint/lint-results-debug.xml")
+        textOutput file("$buildDir/reports/lint/lint-results-debug.txt")
+    }
 }
 
 dependencies {
@@ -44,12 +55,143 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'com.google.android.material:material:1.11.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.1.4'
-    
+
     // Coroutines
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
-    
+
     // Lifecycle
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.7.0'
 
     testImplementation 'junit:junit:4.13.2'
+
+    detektPlugins "io.gitlab.arturbosch.detekt:detekt-formatting:${rootProject.ext.detekt_version}"
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    config.setFrom(files("$rootDir/detekt.yml"))
+    baseline = file("$rootDir/detekt-baseline.xml")
+    source.setFrom(
+        files(
+            "src/main/java",
+            "src/test/java"
+        )
+    )
+    parallel = true
+}
+
+tasks.named('detekt').configure {
+    reports {
+        html.required.set(true)
+        xml.required.set(true)
+        txt.required.set(true)
+        sarif.required.set(false)
+        md.required.set(false)
+    }
+}
+
+koverReport {
+    filters {
+        excludes {
+            classes('*Test*', '*Tests*', '*Binding*')
+        }
+    }
+    defaults {
+        xml {
+            onCheck = false
+        }
+        html {
+            onCheck = false
+        }
+    }
+}
+
+// Single source of truth: ci/coverage-gates.json (no hardcoded gated class list).
+tasks.register('koverGatedVerify') {
+    group = 'verification'
+    description = 'Fail if gated protocol coverage is below baseline − tolerance'
+    dependsOn('koverXmlReportDebug')
+    doLast {
+        def xml = file("$buildDir/reports/kover/reportDebug.xml")
+        if (!xml.exists()) {
+            throw new GradleException("Kover XML missing: ${xml}")
+        }
+        def baselineFile = rootProject.file('../ci/coverage-baseline.json')
+        def gatesFile = rootProject.file('../ci/coverage-gates.json')
+        def baselineJson = new groovy.json.JsonSlurper().parse(baselineFile)
+        def gatesJson = new groovy.json.JsonSlurper().parse(gatesFile)
+        def baseline = (baselineJson.android.protocol as BigDecimal)
+        def tolerance = (gatesJson.tolerance_pp as BigDecimal)
+        def floor = baseline - tolerance
+        def androidLayer = gatesJson.platforms.android.layers.find { it.role == 'gated' }
+        if (androidLayer == null) {
+            throw new GradleException('No gated Android layer in ci/coverage-gates.json')
+        }
+        def gatedIncludes = androidLayer.class_includes as List
+        def enforceAbs = androidLayer.enforce_absolute_90 == true
+        def threshold = (gatesJson.threshold_percent as BigDecimal)
+
+        def root = new XmlSlurper().parse(xml)
+        int covered = 0
+        int missed = 0
+        int trackedCovered = 0
+        int trackedMissed = 0
+        root.package.class.each { cls ->
+            def name = cls.@name.text().replace('/', '.')
+            def match = gatedIncludes.any { pattern ->
+                def regex = '^' + pattern.replace('.', '\\.').replace('*', '.*') + '$'
+                name ==~ regex
+            }
+            def line = cls.counter.find { it.@type.text() == 'LINE' }
+            if (line == null) {
+                return
+            }
+            def c = line.@covered.text() as int
+            def m = line.@missed.text() as int
+            if (match) {
+                covered += c
+                missed += m
+            } else if (!(name.contains('Binding') || name.endsWith('Test'))) {
+                trackedCovered += c
+                trackedMissed += m
+            }
+        }
+        def total = covered + missed
+        def trackedTotal = trackedCovered + trackedMissed
+        def pct = total == 0 ? 0.0 : (covered * 100.0) / total
+        def trackedPct = trackedTotal == 0 ? 0.0 : (trackedCovered * 100.0) / trackedTotal
+        def status = 'ok'
+        def failMsg = null
+        println "Gated protocol LINE coverage: ${String.format('%.2f', pct)}% (${covered}/${total})"
+        println "Tracked app LINE coverage: ${String.format('%.2f', trackedPct)}% (${trackedCovered}/${trackedTotal})"
+        println "Baseline ${baseline}% − ${tolerance}pp => floor ${floor}%"
+        if (total == 0) {
+            status = 'FAIL'
+            failMsg = 'Gated coverage total is 0 — report or filters are wrong'
+        } else if (pct + 1e-9 < floor.doubleValue()) {
+            status = 'FAIL'
+            failMsg = "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < required ${floor}% " +
+                "(baseline ${baseline}% minus ${tolerance}pp)"
+        } else if (enforceAbs && pct + 1e-9 < threshold.doubleValue()) {
+            status = 'FAIL'
+            failMsg = "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < absolute ${threshold}% gate"
+        }
+        // Write summary BEFORE throwing so failing runs still report numbers (FR-010 / AC-7).
+        def summary = System.getenv('GITHUB_STEP_SUMMARY')
+        if (summary) {
+            def f = new File(summary)
+            f << "\n### Android coverage\n"
+            f << "| Layer | Role | Measured | Baseline | Floor | Status |\n"
+            f << "| --- | --- | ---: | ---: | ---: | --- |\n"
+            f << "| protocol | gated | ${String.format('%.2f', pct)}% (${covered}/${total}) | ${baseline}% | ${floor}% | ${status} |\n"
+            f << "| app | tracked | ${String.format('%.2f', trackedPct)}% (${trackedCovered}/${trackedTotal}) | — | — | tracked |\n"
+            if (failMsg != null) {
+                f << "\n**First failing gate:** ${failMsg}\n"
+            }
+        }
+        if (failMsg != null) {
+            throw new GradleException(failMsg)
+        }
+    }
 }

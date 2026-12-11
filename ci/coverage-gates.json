@@ -1,0 +1,76 @@
+{
+  "threshold_percent": 90.0,
+  "tolerance_pp": 0.1,
+  "platforms": {
+    "macos": {
+      "layers": [
+        {
+          "name": "DuetooCore",
+          "role": "gated",
+          "baseline_key": "DuetooCore",
+          "path_prefixes": ["Sources/DuetooCore/"],
+          "enforce_absolute_90": true,
+          "notes": "Mirrors docs/testing.md gated Swift domain/protocol layer. Absolute 90% enabled because T1 measured 96.55% (script/lcov)."
+        },
+        {
+          "name": "Duetoo",
+          "role": "tracked",
+          "path_prefixes": ["Sources/Duetoo/"],
+          "notes": "Hardware/UI AppKit layer — reported, not gated."
+        }
+      ]
+    },
+    "android": {
+      "layers": [
+        {
+          "name": "protocol",
+          "role": "gated",
+          "baseline_key": "protocol",
+          "class_includes": [
+            "com.dutoo.dutoo.Handshake*",
+            "com.dutoo.dutoo.HelloMessage*",
+            "com.dutoo.dutoo.AvcProfile*",
+            "com.dutoo.dutoo.AvcProfileMap*",
+            "com.dutoo.dutoo.DecoderTuning*",
+            "com.dutoo.dutoo.VideoFrameBuffer*",
+            "com.dutoo.dutoo.VideoLayout*",
+            "com.dutoo.dutoo.FittedVideo*",
+            "com.dutoo.dutoo.DecoderAttach*",
+            "com.dutoo.dutoo.TouchHandler*",
+            "com.dutoo.dutoo.TouchEvent*",
+            "com.dutoo.dutoo.TouchEventType*",
+            "com.dutoo.dutoo.TouchCoalescer*",
+            "com.dutoo.dutoo.CableLink*",
+            "com.dutoo.dutoo.CableProblem*",
+            "com.dutoo.dutoo.CableReceiverMode*",
+            "com.dutoo.dutoo.UsbCableSignals*",
+            "com.dutoo.dutoo.CableButtonDecision*",
+            "com.dutoo.dutoo.HomeLayoutPolicy*",
+            "com.dutoo.dutoo.AnimationStopFinder*",
+            "com.dutoo.dutoo.AnimationPlayback*"
+          ],
+          "file_globs": [
+            "**/Handshake.kt",
+            "**/VideoFrameBuffer.kt",
+            "**/VideoLayout.kt",
+            "**/DecoderAttach.kt",
+            "**/TouchHandler.kt",
+            "**/TouchCoalescer.kt",
+            "**/CableLink.kt",
+            "**/HomeLayoutPolicy.kt",
+            "**/AnimationStopFinder.kt",
+            "**/AnimationPlayback.kt"
+          ],
+          "enforce_absolute_90": false,
+          "notes": "Android gated domain/protocol set: 10 files from docs/testing.md plus TouchCoalescer.kt (docs/testing.md is not present in Duetoo-app/duetoo on origin/dev; list confirmed from implementer instruction and all 10 files exist on this branch). Remeasured 86.45% — absolute 90% not enabled (< 90%)."
+        },
+        {
+          "name": "app",
+          "role": "tracked",
+          "class_includes": ["com.dutoo.dutoo.*"],
+          "notes": "Hardware/UI and remaining app classes — reported, not gated."
+        }
+      ]
+    }
+  }
+}

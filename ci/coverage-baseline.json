@@ -1,0 +1,37 @@
+{
+  "measured_at": "2026-12-11T21:50:00+02:00",
+  "measured_on": "Mostafa Mac (Africa/Cairo) — Spec 010 gated-set realignment",
+  "macos": {
+    "DuetooCore": 96.55,
+    "Duetoo_tracked": 0.0,
+    "compiler_warnings_duetoo_core": 0,
+    "swiftlint_sources_total": 208,
+    "swiftlint_sources_errors": 0
+  },
+  "android": {
+    "protocol": 86.45,
+    "app_tracked": 1.92,
+    "lint_issues_total": 16,
+    "lint_errors": 2,
+    "lint_baseline_note": "16 <issue> entries in android/app/lint-baseline.xml (pre-baseline raw lint was 23).",
+    "protocol_per_file": {
+      "Handshake.kt": 76.47,
+      "VideoFrameBuffer.kt": 87.50,
+      "VideoLayout.kt": 94.74,
+      "DecoderAttach.kt": 100.0,
+      "TouchHandler.kt": 40.0,
+      "TouchCoalescer.kt": 90.91,
+      "CableLink.kt": 100.0,
+      "HomeLayoutPolicy.kt": 100.0,
+      "AnimationStopFinder.kt": 100.0,
+      "AnimationPlayback.kt": 100.0
+    }
+  },
+  "notes": {
+    "macos_DuetooCore": "scripts/ci/check-swift-coverage.py LINE coverage from llvm-cov lcov export for Sources/DuetooCore after `swift test --enable-code-coverage` (252/261 = 96.55%). llvm-cov report showed 257/269 = 95.54% — baseline uses the script's lcov accounting (what CI gates on).",
+    "macos_Duetoo_tracked": "No unit-test instrumentation of Sources/Duetoo; reported as 0 until UI/hardware tests exist.",
+    "android_protocol": "Kover 0.7.6 LINE coverage for the 10 gated domain/protocol files (217/251 = 86.45%): Handshake.kt, VideoFrameBuffer.kt, VideoLayout.kt, DecoderAttach.kt, TouchHandler.kt, TouchCoalescer.kt, CableLink.kt, HomeLayoutPolicy.kt, AnimationStopFinder.kt, AnimationPlayback.kt. Absolute 90% not enabled (86.45% < 90%).",
+    "android_app_tracked": "Remaining non-gated classes in the Kover debug unit-test report (11/574 = 1.92%).",
+    "docs_testing_md": "docs/testing.md is not present in Duetoo-app/duetoo on origin/dev; gated file list taken from implementer instruction (docs/testing.md + TouchCoalescer.kt). All 10 files exist on this branch."
+  }
+}

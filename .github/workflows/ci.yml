@@ -1,0 +1,357 @@
+# Spec 010 — CI, lint, and coverage gate on `dev` and `main`.
+# Hardened: pinned action SHAs, contents:read, concurrency cancel, timeouts.
+name: ci
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  SWIFTLINT_VERSION: "0.65.1"
+  SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
+  DIFF_COVER_VERSION: "9.2.0"
+  PILLOW_VERSION: "10.4.0"
+  NUMPY_VERSION: "1.26.4"
+  BASE_REF: ${{ github.base_ref }}
+  EVENT_BEFORE: ${{ github.event.before }}
+
+jobs:
+  script-tests:
+    name: script-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Script unit tests (AC-6)
+        run: python3 -m unittest discover -s scripts/ci/tests -v
+
+  brand-assets:
+    name: brand-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.12"
+
+      - name: Verify brand assets
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y librsvg2-bin
+          python3 -m pip install --user "Pillow==${PILLOW_VERSION}" "numpy==${NUMPY_VERSION}"
+          export PATH="$HOME/.local/bin:$PATH"
+          python3 brand/verify_assets.py
+
+  android:
+    name: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@06832c7b30a0129d7fb559bcc6e43d26f6374244 # v4.3.1
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@06832c7b30a0129d7fb559bcc6e43d26f6374244 # v4.3.1
+        with:
+          cache-read-only: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
+
+      - name: Unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Android Lint
+        working-directory: android
+        run: ./gradlew lintDebug --no-daemon
+
+      - name: detekt
+        working-directory: android
+        run: ./gradlew detekt --no-daemon
+
+      - name: Kover report + gated verify
+        working-directory: android
+        run: ./gradlew koverXmlReportDebug koverHtmlReportDebug koverGatedVerify --no-daemon
+
+      - name: Diff coverage (gated Android files)
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          python3 -m pip install --user "diff-cover==${DIFF_COVER_VERSION}"
+          export PATH="$HOME/.local/bin:$PATH"
+          git fetch --no-tags origin "${BASE_REF}"
+          BASE="origin/${BASE_REF}"
+          GATED_PATHS_FILE=$(mktemp)
+          GATED_INCLUDE_FILE=$(mktemp)
+          python3 scripts/ci/android_gated_from_gates.py --format diff-paths > "$GATED_PATHS_FILE"
+          python3 scripts/ci/android_gated_from_gates.py --format include-args > "$GATED_INCLUDE_FILE"
+          mapfile -t GATED_PATHS < "$GATED_PATHS_FILE"
+          mapfile -t INCLUDE_ARGS < "$GATED_INCLUDE_FILE"
+          GATED_FILES=$(git diff --name-only "$BASE"...HEAD -- "${GATED_PATHS[@]}")
+          {
+            echo "### Android diff coverage"
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -z "${GATED_FILES}" ]; then
+            echo "No gated Android files changed; skipping diff-cover fail gate." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          REPORT=$(mktemp)
+          if ! diff-cover android/app/build/reports/kover/reportDebug.xml \
+            --compare-branch "$BASE" \
+            --fail-under 90 \
+            "${INCLUDE_ARGS[@]}" \
+            --src-roots android/app/src/main/java \
+            --markdown-report "$REPORT" \
+            --diff-range-notation '...'; then
+            cat "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
+            echo "::error::Android gated diff coverage below 90%"
+            exit 1
+          fi
+          cat "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Job summary (Android)
+        if: always()
+        working-directory: android
+        run: |
+          set -euo pipefail
+          {
+            echo "## Android"
+            echo ""
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
+              python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          tests=fail=err=0
+          for f in glob.glob('app/build/test-results/testDebugUnitTest/TEST-*.xml'):
+              r=ET.parse(f).getroot()
+              tests+=int(r.get('tests',0)); fail+=int(r.get('failures',0)); err+=int(r.get('errors',0))
+          print(f"Unit tests: **{tests}** (failures={fail}, errors={err})")
+          PY
+            fi
+            if [ -f app/build/reports/lint/lint-results-debug.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          root=ET.parse('app/build/reports/lint/lint-results-debug.xml').getroot()
+          issues=root.findall('issue')
+          sev=Counter(i.get('severity') for i in issues)
+          print(f"Android Lint issues (post-baseline): **{len(issues)}** ({dict(sev)})")
+          PY
+            fi
+            if [ -f app/build/reports/detekt/detekt.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('app/build/reports/detekt/detekt.xml').getroot()
+          n=len(root.findall('.//error'))
+          print(f"detekt findings (post-baseline): **{n}**")
+          PY
+            elif [ -f build/reports/detekt/detekt.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('build/reports/detekt/detekt.xml').getroot()
+          n=len(root.findall('.//error'))
+          print(f"detekt findings (post-baseline): **{n}**")
+          PY
+            fi
+            echo ""
+            echo "Gated/tracked coverage also written by koverGatedVerify."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Android artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-reports
+          retention-days: 14
+          path: |
+            android/app/build/reports/
+            android/app/build/test-results/
+            android/app/build/reports/detekt/
+            android/build/reports/detekt/
+
+  macos:
+    name: macos
+    runs-on: macos-15
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Show Swift / Xcode
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Cache SwiftPM
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            macos/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('macos/Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-
+
+      - name: Install SwiftLint (pinned portable release)
+        working-directory: .
+        run: |
+          set -euo pipefail
+          URL="https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
+          curl -sL -o /tmp/portable_swiftlint.zip "$URL"
+          ACTUAL_SHA=$(shasum -a 256 /tmp/portable_swiftlint.zip | awk '{print $1}')
+          if [ "$ACTUAL_SHA" != "${SWIFTLINT_SHA256}" ]; then
+            echo "::error::SwiftLint zip SHA-256 mismatch: got $ACTUAL_SHA want ${SWIFTLINT_SHA256}"
+            exit 1
+          fi
+          mkdir -p "$HOME/.local/bin"
+          unzip -o /tmp/portable_swiftlint.zip -d /tmp/swiftlint-bin
+          install -m 755 /tmp/swiftlint-bin/swiftlint "$HOME/.local/bin/swiftlint"
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          ACTUAL=$(swiftlint version)
+          echo "SwiftLint $ACTUAL (want ${SWIFTLINT_VERSION})"
+          if [ "$ACTUAL" != "${SWIFTLINT_VERSION}" ]; then
+            echo "::error::SwiftLint version mismatch: $ACTUAL != ${SWIFTLINT_VERSION}"
+            exit 1
+          fi
+
+      - name: Swift build
+        run: swift build
+
+      - name: DuetooCore warning ratchet
+        working-directory: .
+        run: |
+          python3 scripts/ci/check-swift-warnings.py \
+            --macos-dir macos \
+            --baseline ci/coverage-baseline.json \
+            --scratch-path .build-warnings \
+            --warnings-as-errors \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Swift test with coverage
+        run: swift test --enable-code-coverage
+
+      - name: Export lcov + check coverage gates
+        working-directory: .
+        run: |
+          set -euo pipefail
+          COV_JSON=$(cd macos && swift test --show-codecov-path)
+          PROF="$(dirname "$COV_JSON")/default.profdata"
+          BIN_DIR=$(cd macos && swift build --show-bin-path)
+          BIN=""
+          for candidate in DuetooPackageTests DuetooCoreTests; do
+            CAND="${BIN_DIR}/${candidate}.xctest/Contents/MacOS/${candidate}"
+            if [ -x "$CAND" ]; then
+              BIN="$CAND"
+              break
+            fi
+          done
+          if [ -z "$BIN" ] || [ ! -f "$PROF" ]; then
+            echo "ERROR: coverage artifacts missing (profdata=$PROF bin=$BIN bin_dir=$BIN_DIR)"
+            ls -la "$BIN_DIR" || true
+            exit 2
+          fi
+          echo "Using BIN=$BIN PROF=$PROF"
+          mkdir -p macos/.build/ci
+          xcrun llvm-cov export "$BIN" \
+            -instr-profile="$PROF" \
+            -ignore-filename-regex='Tests/|\.build/' \
+            -format=lcov \
+            > macos/.build/ci/duetoo.lcov
+
+          CHANGED_ARGS=()
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch --no-tags origin "${BASE_REF}"
+            python3 scripts/ci/git-changed-lines.py \
+              --repo . \
+              --base "origin/${BASE_REF}" \
+              --path macos/Sources/DuetooCore \
+              --out macos/.build/ci/changed-core.json
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path('macos/.build/ci/changed-core.json')
+          data=json.loads(p.read_text())
+          out={}
+          for k,v in data.items():
+              nk=k
+              if k.startswith('macos/'):
+                  nk=k[len('macos/'):]
+              out[nk]=v
+          p.write_text(json.dumps(out, indent=2)+'\n')
+          PY
+            CHANGED_ARGS=(--changed-lines macos/.build/ci/changed-core.json)
+          fi
+
+          python3 scripts/ci/check-swift-coverage.py \
+            --report macos/.build/ci/duetoo.lcov \
+            --gates ci/coverage-gates.json \
+            --baseline ci/coverage-baseline.json \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
+            "${CHANGED_ARGS[@]+"${CHANGED_ARGS[@]}"}"
+
+      - name: SwiftLint (baseline + new findings fail)
+        run: |
+          set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
+          set +e
+          OUT=$(swiftlint lint --config .swiftlint.yml --baseline .swiftlint.baseline.json --strict Sources 2>&1)
+          CODE=$?
+          set -e
+          printf '%s\n' "$OUT" | tee ../swiftlint-out.txt
+          {
+            echo "### SwiftLint"
+            echo ""
+            echo '```'
+            echo "$OUT" | tail -5
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $CODE
+
+      - name: Upload macOS artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos-reports
+          retention-days: 14
+          path: |
+            macos/.build/ci/
+            macos/.build/debug/codecov/
+            macos/.build/out/Products/Debug/codecov/
+            swiftlint-out.txt
