@@ -11,16 +11,32 @@ on:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
   SWIFTLINT_VERSION: "0.65.1"
+  SWIFTLINT_SHA256: "c1e429b0599cf1b516f369a2d9ec04eaf0e436f3c12b637df8851fa52ff694d0"
   DIFF_COVER_VERSION: "9.2.0"
+  PILLOW_VERSION: "10.4.0"
+  NUMPY_VERSION: "1.26.4"
+  BASE_REF: ${{ github.base_ref }}
+  EVENT_BEFORE: ${{ github.event.before }}
 
 jobs:
+  script-tests:
+    name: script-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Script unit tests (AC-6)
+        run: python3 -m unittest discover -s scripts/ci/tests -v
+
   brand-assets:
     name: brand-assets
     runs-on: ubuntu-latest
@@ -29,35 +45,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - name: Detect changed paths
-        id: changes
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
-            BASE="origin/${{ github.base_ref }}"
-          else
-            BASE="${{ github.event.before }}"
-            if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then
-              echo "run_brand=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-          if git diff --name-only "$BASE"...HEAD | grep -E '^(brand/|scripts/)' >/dev/null; then
-            echo "run_brand=true" >> "$GITHUB_OUTPUT"
-          else
-            # Still run — cheap; keeps required checks green for docs-only PRs
-            echo "run_brand=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Verify brand assets
-        if: steps.changes.outputs.run_brand == 'true'
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y librsvg2-bin
-          python3 -m pip install --user 'Pillow>=10,<12' 'numpy>=1.26,<3'
+          python3 -m pip install --user "Pillow==${PILLOW_VERSION}" "numpy==${NUMPY_VERSION}"
           export PATH="$HOME/.local/bin:$PATH"
           python3 brand/verify_assets.py
 
@@ -103,24 +96,15 @@ jobs:
 
       - name: Diff coverage (gated Android files)
         if: github.event_name == 'pull_request'
-        working-directory: android
         run: |
           set -euo pipefail
           python3 -m pip install --user "diff-cover==${DIFF_COVER_VERSION}"
           export PATH="$HOME/.local/bin:$PATH"
-          BASE="origin/${{ github.base_ref }}"
-          git fetch --no-tags origin "${{ github.base_ref }}"
-          GATED_FILES=$(git diff --name-only "$BASE"...HEAD -- \
-            'app/src/main/java/com/dutoo/dutoo/Handshake.kt' \
-            'app/src/main/java/com/dutoo/dutoo/VideoFrameBuffer.kt' \
-            'app/src/main/java/com/dutoo/dutoo/VideoLayout.kt' \
-            'app/src/main/java/com/dutoo/dutoo/DecoderAttach.kt' \
-            'app/src/main/java/com/dutoo/dutoo/TouchHandler.kt' \
-            'app/src/main/java/com/dutoo/dutoo/TouchCoalescer.kt' \
-            'app/src/main/java/com/dutoo/dutoo/CableLink.kt' \
-            'app/src/main/java/com/dutoo/dutoo/HomeLayoutPolicy.kt' \
-            'app/src/main/java/com/dutoo/dutoo/AnimationStopFinder.kt' \
-            'app/src/main/java/com/dutoo/dutoo/AnimationPlayback.kt' || true)
+          git fetch --no-tags origin "${BASE_REF}"
+          BASE="origin/${BASE_REF}"
+          mapfile -t GATED_PATHS < <(python3 scripts/ci/android_gated_from_gates.py --format diff-paths)
+          mapfile -t GATED_GLOBS < <(python3 scripts/ci/android_gated_from_gates.py --format globs)
+          GATED_FILES=$(git diff --name-only "$BASE"...HEAD -- "${GATED_PATHS[@]}")
           {
             echo "### Android diff coverage"
             echo ""
@@ -129,22 +113,16 @@ jobs:
             echo "No gated Android files changed; skipping diff-cover fail gate." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          INCLUDE_ARGS=()
+          for g in "${GATED_GLOBS[@]}"; do
+            INCLUDE_ARGS+=(--include "$g")
+          done
           REPORT=$(mktemp)
-          if ! diff-cover app/build/reports/kover/reportDebug.xml \
+          if ! diff-cover android/app/build/reports/kover/reportDebug.xml \
             --compare-branch "$BASE" \
             --fail-under 90 \
-            --include \
-              '**/Handshake.kt' \
-              '**/VideoFrameBuffer.kt' \
-              '**/VideoLayout.kt' \
-              '**/DecoderAttach.kt' \
-              '**/TouchHandler.kt' \
-              '**/TouchCoalescer.kt' \
-              '**/CableLink.kt' \
-              '**/HomeLayoutPolicy.kt' \
-              '**/AnimationStopFinder.kt' \
-              '**/AnimationPlayback.kt' \
-            --src-roots app/src/main/java \
+            "${INCLUDE_ARGS[@]}" \
+            --src-roots android/app/src/main/java \
             --markdown-report "$REPORT" \
             --diff-range-notation '...'; then
             cat "$REPORT" >> "$GITHUB_STEP_SUMMARY" || true
@@ -161,7 +139,7 @@ jobs:
           {
             echo "## Android"
             echo ""
-            if [ -f app/build/test-results/testDebugUnitTest ]; then
+            if [ -d app/build/test-results/testDebugUnitTest ]; then
               python3 - <<'PY'
           import glob, xml.etree.ElementTree as ET
           tests=fail=err=0
@@ -171,8 +149,33 @@ jobs:
           print(f"Unit tests: **{tests}** (failures={fail}, errors={err})")
           PY
             fi
+            if [ -f app/build/reports/lint/lint-results-debug.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from collections import Counter
+          root=ET.parse('app/build/reports/lint/lint-results-debug.xml').getroot()
+          issues=root.findall('issue')
+          sev=Counter(i.get('severity') for i in issues)
+          print(f"Android Lint issues (post-baseline): **{len(issues)}** ({dict(sev)})")
+          PY
+            fi
+            if [ -f app/build/reports/detekt/detekt.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('app/build/reports/detekt/detekt.xml').getroot()
+          n=len(root.findall('.//error'))
+          print(f"detekt findings (post-baseline): **{n}**")
+          PY
+            elif [ -f build/reports/detekt/detekt.xml ]; then
+              python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          root=ET.parse('build/reports/detekt/detekt.xml').getroot()
+          n=len(root.findall('.//error'))
+          print(f"detekt findings (post-baseline): **{n}**")
+          PY
+            fi
             echo ""
-            echo "Lint / detekt reports uploaded as artifacts."
+            echo "Gated/tracked coverage also written by koverGatedVerify."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Android artifacts
@@ -205,15 +208,37 @@ jobs:
           swift --version
           xcodebuild -version
 
-      - name: Install SwiftLint (pinned)
+      - name: Cache SwiftPM
+        uses: actions/cache@1bd1e32a3bdc45362d1e726936510720a7c30a57 # v4.2.0
+        with:
+          path: |
+            macos/.build
+            ~/Library/Caches/org.swift.swiftpm
+          key: swiftpm-${{ runner.os }}-${{ hashFiles('macos/Package.swift') }}
+          restore-keys: |
+            swiftpm-${{ runner.os }}-
+
+      - name: Install SwiftLint (pinned portable release)
         working-directory: .
         run: |
           set -euo pipefail
-          brew list swiftlint >/dev/null 2>&1 || brew install swiftlint
+          URL="https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
+          curl -sL -o /tmp/portable_swiftlint.zip "$URL"
+          ACTUAL_SHA=$(shasum -a 256 /tmp/portable_swiftlint.zip | awk '{print $1}')
+          if [ "$ACTUAL_SHA" != "${SWIFTLINT_SHA256}" ]; then
+            echo "::error::SwiftLint zip SHA-256 mismatch: got $ACTUAL_SHA want ${SWIFTLINT_SHA256}"
+            exit 1
+          fi
+          mkdir -p "$HOME/.local/bin"
+          unzip -o /tmp/portable_swiftlint.zip -d /tmp/swiftlint-bin
+          install -m 755 /tmp/swiftlint-bin/swiftlint "$HOME/.local/bin/swiftlint"
+          export PATH="$HOME/.local/bin:$PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           ACTUAL=$(swiftlint version)
           echo "SwiftLint $ACTUAL (want ${SWIFTLINT_VERSION})"
           if [ "$ACTUAL" != "${SWIFTLINT_VERSION}" ]; then
-            echo "::warning::SwiftLint version $ACTUAL != pinned ${SWIFTLINT_VERSION}; continuing with installed version so CI is not blocked by brew drift. Update SWIFTLINT_VERSION when intentionally bumping."
+            echo "::error::SwiftLint version mismatch: $ACTUAL != ${SWIFTLINT_VERSION}"
+            exit 1
           fi
 
       - name: Swift build
@@ -221,7 +246,13 @@ jobs:
 
       - name: DuetooCore warning ratchet
         working-directory: .
-        run: python3 scripts/ci/check-swift-warnings.py --macos-dir macos --baseline ci/coverage-baseline.json
+        run: |
+          python3 scripts/ci/check-swift-warnings.py \
+            --macos-dir macos \
+            --baseline ci/coverage-baseline.json \
+            --clean \
+            --warnings-as-errors \
+            --summary-out "$GITHUB_STEP_SUMMARY"
 
       - name: Swift test with coverage
         run: swift test --enable-code-coverage
@@ -230,25 +261,38 @@ jobs:
         working-directory: .
         run: |
           set -euo pipefail
-          PROF=$(find macos/.build -name 'default.profdata' | head -1)
-          BIN=$(find macos/.build -path '*DuetooCoreTests.xctest/Contents/MacOS/DuetooCoreTests' | head -1)
-          if [ -z "$PROF" ] || [ -z "$BIN" ]; then
-            echo "ERROR: coverage artifacts missing (profdata=$PROF bin=$BIN)"
+          COV_JSON=$(cd macos && swift test --show-codecov-path)
+          PROF="$(dirname "$COV_JSON")/default.profdata"
+          BIN_DIR=$(cd macos && swift build --show-bin-path)
+          BIN=""
+          for candidate in DuetooPackageTests DuetooCoreTests; do
+            CAND="${BIN_DIR}/${candidate}.xctest/Contents/MacOS/${candidate}"
+            if [ -x "$CAND" ]; then
+              BIN="$CAND"
+              break
+            fi
+          done
+          if [ -z "$BIN" ] || [ ! -f "$PROF" ]; then
+            echo "ERROR: coverage artifacts missing (profdata=$PROF bin=$BIN bin_dir=$BIN_DIR)"
+            ls -la "$BIN_DIR" || true
             exit 2
           fi
+          echo "Using BIN=$BIN PROF=$PROF"
           mkdir -p macos/.build/ci
-          xcrun llvm-cov export "$BIN" -instr-profile="$PROF" -format=lcov \
+          xcrun llvm-cov export "$BIN" \
+            -instr-profile="$PROF" \
+            -ignore-filename-regex='Tests/|\.build/' \
+            -format=lcov \
             > macos/.build/ci/duetoo.lcov
 
           CHANGED_ARGS=()
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            git fetch --no-tags origin "${{ github.base_ref }}"
+            git fetch --no-tags origin "${BASE_REF}"
             python3 scripts/ci/git-changed-lines.py \
               --repo . \
-              --base "origin/${{ github.base_ref }}" \
+              --base "origin/${BASE_REF}" \
               --path macos/Sources/DuetooCore \
               --out macos/.build/ci/changed-core.json
-            # Remap paths to Sources/... as in lcov
             python3 - <<'PY'
           import json
           from pathlib import Path
@@ -269,18 +313,26 @@ jobs:
             --report macos/.build/ci/duetoo.lcov \
             --gates ci/coverage-gates.json \
             --baseline ci/coverage-baseline.json \
+            --summary-out "$GITHUB_STEP_SUMMARY" \
             "${CHANGED_ARGS[@]+"${CHANGED_ARGS[@]}"}"
 
       - name: SwiftLint (baseline + new findings fail)
         run: |
           set -euo pipefail
-          swiftlint lint --config .swiftlint.yml --baseline .swiftlint.baseline.json --strict Sources \
-            | tee ../swiftlint-out.txt
+          export PATH="$HOME/.local/bin:$PATH"
+          set +e
+          OUT=$(swiftlint lint --config .swiftlint.yml --baseline .swiftlint.baseline.json --strict Sources 2>&1)
+          CODE=$?
+          set -e
+          printf '%s\n' "$OUT" | tee ../swiftlint-out.txt
           {
             echo "### SwiftLint"
             echo ""
-            echo "Baseline-aware run completed (new findings fail via --strict)."
+            echo '```'
+            echo "$OUT" | tail -5
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          exit $CODE
 
       - name: Upload macOS artifacts
         if: always()
@@ -290,5 +342,6 @@ jobs:
           retention-days: 14
           path: |
             macos/.build/ci/
+            macos/.build/debug/codecov/
             macos/.build/out/Products/Debug/codecov/
             swiftlint-out.txt

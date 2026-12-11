@@ -1,0 +1,7 @@
+Building for debugging...
+/Users/mac/dev/macos/Sources/DuetooCore/Handshake.swift:42:13: warning: immutable value 'flags' was never used; consider replacing with '_' or removing it
+    let flags = 0
+        ^
+/Users/mac/dev/macos/Sources/DuetooCore/Handshake.swift:42:13: warning: immutable value 'flags' was never used; consider replacing with '_' or removing it
+    |             `- warning: immutable value 'flags' was never used; consider replacing with '_' or removing it
+Build complete! (0.40s)

@@ -91,31 +91,6 @@ tasks.named('detekt').configure {
     }
 }
 
-// Gated domain/protocol classes (mirrors ci/coverage-gates.json — 10 files).
-def gatedIncludes = [
-    'com.dutoo.dutoo.Handshake*',
-    'com.dutoo.dutoo.HelloMessage*',
-    'com.dutoo.dutoo.AvcProfile*',
-    'com.dutoo.dutoo.AvcProfileMap*',
-    'com.dutoo.dutoo.DecoderTuning*',
-    'com.dutoo.dutoo.VideoFrameBuffer*',
-    'com.dutoo.dutoo.VideoLayout*',
-    'com.dutoo.dutoo.FittedVideo*',
-    'com.dutoo.dutoo.DecoderAttach*',
-    'com.dutoo.dutoo.TouchHandler*',
-    'com.dutoo.dutoo.TouchEvent*',
-    'com.dutoo.dutoo.TouchEventType*',
-    'com.dutoo.dutoo.TouchCoalescer*',
-    'com.dutoo.dutoo.CableLink*',
-    'com.dutoo.dutoo.CableProblem*',
-    'com.dutoo.dutoo.CableReceiverMode*',
-    'com.dutoo.dutoo.UsbCableSignals*',
-    'com.dutoo.dutoo.CableButtonDecision*',
-    'com.dutoo.dutoo.HomeLayoutPolicy*',
-    'com.dutoo.dutoo.AnimationStopFinder*',
-    'com.dutoo.dutoo.AnimationPlayback*',
-]
-
 koverReport {
     filters {
         excludes {
@@ -132,8 +107,7 @@ koverReport {
     }
 }
 
-// Verify gated layer never drops below the committed baseline − 0.1 pp.
-// Absolute 90% is enabled via ci/coverage-gates.json when baseline ≥ 90%.
+// Single source of truth: ci/coverage-gates.json (no hardcoded gated class list).
 tasks.register('koverGatedVerify') {
     group = 'verification'
     description = 'Fail if gated protocol coverage is below baseline − tolerance'
@@ -150,54 +124,74 @@ tasks.register('koverGatedVerify') {
         def baseline = (baselineJson.android.protocol as BigDecimal)
         def tolerance = (gatesJson.tolerance_pp as BigDecimal)
         def floor = baseline - tolerance
+        def androidLayer = gatesJson.platforms.android.layers.find { it.role == 'gated' }
+        if (androidLayer == null) {
+            throw new GradleException('No gated Android layer in ci/coverage-gates.json')
+        }
+        def gatedIncludes = androidLayer.class_includes as List
+        def enforceAbs = androidLayer.enforce_absolute_90 == true
+        def threshold = (gatesJson.threshold_percent as BigDecimal)
 
         def root = new XmlSlurper().parse(xml)
         int covered = 0
         int missed = 0
+        int trackedCovered = 0
+        int trackedMissed = 0
         root.package.class.each { cls ->
             def name = cls.@name.text().replace('/', '.')
             def match = gatedIncludes.any { pattern ->
                 def regex = '^' + pattern.replace('.', '\\.').replace('*', '.*') + '$'
                 name ==~ regex
             }
+            def line = cls.counter.find { it.@type.text() == 'LINE' }
+            if (line == null) {
+                return
+            }
+            def c = line.@covered.text() as int
+            def m = line.@missed.text() as int
             if (match) {
-                def line = cls.counter.find { it.@type.text() == 'LINE' }
-                if (line != null) {
-                    covered += line.@covered.text() as int
-                    missed += line.@missed.text() as int
-                }
+                covered += c
+                missed += m
+            } else if (!(name.contains('Binding') || name.endsWith('Test'))) {
+                trackedCovered += c
+                trackedMissed += m
             }
         }
         def total = covered + missed
-        if (total == 0) {
-            throw new GradleException('Gated coverage total is 0 — report or filters are wrong')
-        }
-        def pct = (covered * 100.0) / total
-        def androidLayer = gatesJson.platforms.android.layers.find { it.name == 'protocol' }
-        def enforceAbs = androidLayer?.enforce_absolute_90 == true
-        def threshold = (gatesJson.threshold_percent as BigDecimal)
+        def trackedTotal = trackedCovered + trackedMissed
+        def pct = total == 0 ? 0.0 : (covered * 100.0) / total
+        def trackedPct = trackedTotal == 0 ? 0.0 : (trackedCovered * 100.0) / trackedTotal
+        def status = 'ok'
+        def failMsg = null
         println "Gated protocol LINE coverage: ${String.format('%.2f', pct)}% (${covered}/${total})"
+        println "Tracked app LINE coverage: ${String.format('%.2f', trackedPct)}% (${trackedCovered}/${trackedTotal})"
         println "Baseline ${baseline}% − ${tolerance}pp => floor ${floor}%"
-        if (pct + 1e-9 < floor.doubleValue()) {
-            throw new GradleException(
-                "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < required ${floor}% " +
-                    "(baseline ${baseline}% minus ${tolerance}pp)"
-            )
+        if (total == 0) {
+            status = 'FAIL'
+            failMsg = 'Gated coverage total is 0 — report or filters are wrong'
+        } else if (pct + 1e-9 < floor.doubleValue()) {
+            status = 'FAIL'
+            failMsg = "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < required ${floor}% " +
+                "(baseline ${baseline}% minus ${tolerance}pp)"
+        } else if (enforceAbs && pct + 1e-9 < threshold.doubleValue()) {
+            status = 'FAIL'
+            failMsg = "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < absolute ${threshold}% gate"
         }
-        if (enforceAbs && pct + 1e-9 < threshold.doubleValue()) {
-            throw new GradleException(
-                "GATE FAIL protocol: measured ${String.format('%.2f', pct)}% < absolute " +
-                    "${threshold}% gate"
-            )
-        }
-        // Append job-summary friendly line
+        // Write summary BEFORE throwing so failing runs still report numbers (FR-010 / AC-7).
         def summary = System.getenv('GITHUB_STEP_SUMMARY')
         if (summary) {
             def f = new File(summary)
-            f << "\n### Android gated coverage\n"
-            f << "| Layer | Measured | Baseline | Floor | Absolute 90% | Status |\n"
-            f << "| --- | ---: | ---: | ---: | --- | --- |\n"
-            f << "| protocol | ${String.format('%.2f', pct)}% (${covered}/${total}) | ${baseline}% | ${floor}% | ${enforceAbs} | ok |\n"
+            f << "\n### Android coverage\n"
+            f << "| Layer | Role | Measured | Baseline | Floor | Status |\n"
+            f << "| --- | --- | ---: | ---: | ---: | --- |\n"
+            f << "| protocol | gated | ${String.format('%.2f', pct)}% (${covered}/${total}) | ${baseline}% | ${floor}% | ${status} |\n"
+            f << "| app | tracked | ${String.format('%.2f', trackedPct)}% (${trackedCovered}/${trackedTotal}) | — | — | tracked |\n"
+            if (failMsg != null) {
+                f << "\n**First failing gate:** ${failMsg}\n"
+            }
+        }
+        if (failMsg != null) {
+            throw new GradleException(failMsg)
         }
     }
 }

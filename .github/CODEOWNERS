@@ -1,3 +1,12 @@
-# Spec 010 — layer boundary / gate config changes need Mostafa's review.
+# Spec 010 — CI / gate / lint ownership (Mostafa review required).
+/.github/ @Mostafa-Aboheaba
 /ci/coverage-gates.json @Mostafa-Aboheaba
 /ci/coverage-baseline.json @Mostafa-Aboheaba
+/scripts/ci/ @Mostafa-Aboheaba
+/android/app/build.gradle @Mostafa-Aboheaba
+/android/build.gradle @Mostafa-Aboheaba
+/android/detekt.yml @Mostafa-Aboheaba
+/android/detekt-baseline.xml @Mostafa-Aboheaba
+/android/app/lint-baseline.xml @Mostafa-Aboheaba
+/macos/.swiftlint.yml @Mostafa-Aboheaba
+/macos/.swiftlint.baseline.json @Mostafa-Aboheaba

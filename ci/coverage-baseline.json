@@ -11,8 +11,9 @@
   "android": {
     "protocol": 86.45,
     "app_tracked": 1.92,
-    "lint_issues_total": 23,
+    "lint_issues_total": 16,
     "lint_errors": 2,
+    "lint_baseline_note": "16 <issue> entries in android/app/lint-baseline.xml (pre-baseline raw lint was 23).",
     "protocol_per_file": {
       "Handshake.kt": 76.47,
       "VideoFrameBuffer.kt": 87.50,

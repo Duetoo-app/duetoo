@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/ci/check-swift-coverage.py (T2 — written before impl)."""
+"""Unit tests for Spec 010 coverage / warning / diff scripts (TDD)."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "scripts" / "ci" / "check-swift-coverage.py"
+WARN_SCRIPT = ROOT / "scripts" / "ci" / "check-swift-warnings.py"
+GIT_CHANGED = ROOT / "scripts" / "ci" / "git-changed-lines.py"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
@@ -30,7 +32,7 @@ def _write_json(path: Path, data: object) -> None:
 
 def _gates(
     *,
-    baseline_name: str = "duetoo_core",
+    baseline_name: str = "DuetooCore",
     threshold: float = 90.0,
     tolerance: float = 0.1,
     enforce_absolute_90: bool = False,
@@ -72,15 +74,14 @@ class CheckSwiftCoverageTests(unittest.TestCase):
         self.report = FIXTURES / "swift_core_ok.lcov"
         self.report_low = FIXTURES / "swift_core_low.lcov"
         self.report_tracked_only = FIXTURES / "swift_tracked_only.lcov"
+        self.report_gated_empty = FIXTURES / "swift_gated_empty.lcov"
+        self.report_diff_60 = FIXTURES / "swift_diff_60.lcov"
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def test_script_exists(self) -> None:
-        self.assertTrue(
-            SCRIPT.is_file(),
-            f"expected {SCRIPT} to exist (T2 red until implemented)",
-        )
+        self.assertTrue(SCRIPT.is_file())
 
     def test_layer_above_baseline_passes(self) -> None:
         _write_json(self.gates_path, _gates())
@@ -100,7 +101,6 @@ class CheckSwiftCoverageTests(unittest.TestCase):
 
     def test_layer_below_baseline_minus_tolerance_fails(self) -> None:
         _write_json(self.gates_path, _gates())
-        # Fixture measures ~50%; baseline 60 with 0.1 tol => fail
         _write_json(self.baseline_path, _baseline(60.0))
         result = _run(
             [
@@ -117,21 +117,53 @@ class CheckSwiftCoverageTests(unittest.TestCase):
         self.assertIn("DuetooCore", combined)
         self.assertRegex(combined, r"(?i)baseline|required")
 
+    def test_exact_baseline_minus_tolerance_boundary_passes(self) -> None:
+        # report_low is 5/20 = 25.0%; floor = 25.0 - 0.1 = 24.9 → pass ratchet
+        _write_json(self.gates_path, _gates(enforce_absolute_90=False))
+        _write_json(self.baseline_path, _baseline(25.0))
+        result = _run(
+            [
+                "--report",
+                str(self.report_low),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+            ]
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_above_baseline_but_below_absolute_90_fails(self) -> None:
+        _write_json(self.gates_path, _gates(enforce_absolute_90=True))
+        _write_json(self.baseline_path, _baseline(20.0))
+        result = _run(
+            [
+                "--report",
+                str(self.report_low),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+            ]
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout + result.stderr, r"(?i)absolute|90")
+
     def test_new_lines_under_90_fail(self) -> None:
         _write_json(self.gates_path, _gates())
         _write_json(self.baseline_path, _baseline(40.0))
         changed = self.dir / "changed.json"
-        # 10 changed lines, only 6 covered => 60%
+        # 10 executable DA lines, 6 covered => 60%
         _write_json(
             changed,
             {
-                "Sources/DuetooCore/Handshake.swift": [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+                "Sources/DuetooCore/Handshake.swift": list(range(10, 20)),
             },
         )
         result = _run(
             [
                 "--report",
-                str(self.report_low),
+                str(self.report_diff_60),
                 "--gates",
                 str(self.gates_path),
                 "--baseline",
@@ -144,6 +176,51 @@ class CheckSwiftCoverageTests(unittest.TestCase):
         combined = result.stdout + result.stderr
         self.assertRegex(combined, r"(?i)diff|changed|90")
         self.assertRegex(combined, r"(?i)uncovered|not covered")
+        self.assertRegex(combined, r"60\.0+%")
+
+    def test_diff_coverage_at_least_90_passes(self) -> None:
+        _write_json(self.gates_path, _gates())
+        _write_json(self.baseline_path, _baseline(40.0))
+        changed = self.dir / "changed.json"
+        # 10 lines, first 9 covered in fixture → craft covered set via ok report
+        # Use report with all covered lines 1-10
+        _write_json(
+            changed,
+            {"Sources/DuetooCore/Handshake.swift": list(range(1, 10))},
+        )
+        result = _run(
+            [
+                "--report",
+                str(self.report),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+                "--changed-lines",
+                str(changed),
+            ]
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?i)diff coverage")
+
+    def test_empty_diff_passes(self) -> None:
+        _write_json(self.gates_path, _gates())
+        _write_json(self.baseline_path, _baseline(80.0))
+        changed = self.dir / "changed.json"
+        _write_json(changed, {})
+        result = _run(
+            [
+                "--report",
+                str(self.report),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+                "--changed-lines",
+                str(changed),
+            ]
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_tracked_layer_never_fails(self) -> None:
         _write_json(self.gates_path, _gates())
@@ -158,12 +235,48 @@ class CheckSwiftCoverageTests(unittest.TestCase):
                 str(self.baseline_path),
             ]
         )
-        # Missing gated coverage is OK when report only has tracked? Spec (e) says
-        # missing report fails; but tracked-only with empty gated totals should
-        # still report tracked and not fail solely because tracked is low.
-        # Use a report that includes gated at baseline and tracked at 0.
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("tracked", result.stdout.lower())
+
+    def test_tracked_layer_zero_lines_prints_na(self) -> None:
+        _write_json(self.gates_path, _gates())
+        _write_json(self.baseline_path, _baseline(80.0))
+        # report has gated lines but no Sources/Duetoo entries with DA? use ok which has Duetoo 0/2
+        # Create report with gated only
+        report = self.dir / "gated_only.lcov"
+        report.write_text(
+            "TN:\nSF:Sources/DuetooCore/Handshake.swift\nDA:1,1\nLF:1\nLH:1\nend_of_record\n",
+            encoding="utf-8",
+        )
+        result = _run(
+            [
+                "--report",
+                str(report),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+            ]
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"(?i)n/a")
+
+    def test_gated_layer_zero_lines_exits_2(self) -> None:
+        _write_json(self.gates_path, _gates())
+        _write_json(self.baseline_path, _baseline(80.0))
+        result = _run(
+            [
+                "--report",
+                str(self.report_gated_empty),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+            ]
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        combined = result.stdout + result.stderr
+        self.assertRegex(combined, r"(?i)0 lines|empty|no coverage|missing")
 
     def test_missing_report_fails_loudly(self) -> None:
         _write_json(self.gates_path, _gates())
@@ -185,7 +298,6 @@ class CheckSwiftCoverageTests(unittest.TestCase):
 
     def test_new_gated_file_without_baseline_held_to_90(self) -> None:
         _write_json(self.gates_path, _gates(enforce_absolute_90=False))
-        # No baseline entry for DuetooCore => treat as new, require 90%
         _write_json(self.baseline_path, {"macos": {}})
         result = _run(
             [
@@ -198,32 +310,145 @@ class CheckSwiftCoverageTests(unittest.TestCase):
             ]
         )
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        combined = result.stdout + result.stderr
-        self.assertIn("90", combined)
+        self.assertIn("90", result.stdout + result.stderr)
+
+    def test_summary_appends_not_overwrites(self) -> None:
+        _write_json(self.gates_path, _gates())
+        _write_json(self.baseline_path, _baseline(80.0))
+        summary = self.dir / "summary.md"
+        summary.write_text("## Existing\n\nkeep me\n", encoding="utf-8")
+        result = _run(
+            [
+                "--report",
+                str(self.report),
+                "--gates",
+                str(self.gates_path),
+                "--baseline",
+                str(self.baseline_path),
+                "--summary-out",
+                str(summary),
+            ]
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = summary.read_text(encoding="utf-8")
+        self.assertIn("keep me", text)
+        self.assertIn("Swift coverage", text)
 
 
 class DiffCoverageHelperTests(unittest.TestCase):
-    """Tests for scripts/ci/diff_coverage.py helper."""
-
     HELPER = ROOT / "scripts" / "ci" / "diff_coverage.py"
 
     def test_helper_exists(self) -> None:
         self.assertTrue(self.HELPER.is_file())
 
     def test_diff_cover_percent_under_threshold_fails(self) -> None:
-        # 6 of 10 covered
-        covered = {( "Sources/DuetooCore/Handshake.swift", n) for n in range(10, 16)}
-        changed = {
-            "Sources/DuetooCore/Handshake.swift": list(range(10, 20)),
-        }
-        # Import after existence — will fail until implemented
+        covered = {("Sources/DuetooCore/Handshake.swift", n) for n in range(10, 16)}
+        executable = {("Sources/DuetooCore/Handshake.swift", n) for n in range(10, 20)}
+        changed = {"Sources/DuetooCore/Handshake.swift": list(range(10, 20))}
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import diff_coverage  # type: ignore
+        import importlib
 
-        pct, uncovered = diff_coverage.diff_line_coverage(changed, covered)
+        import diff_coverage
+
+        importlib.reload(diff_coverage)
+        pct, uncovered = diff_coverage.diff_line_coverage(
+            changed, covered, executable_lines=executable
+        )
         self.assertAlmostEqual(pct, 60.0)
         self.assertEqual(len(uncovered), 4)
         self.assertFalse(diff_coverage.passes_threshold(pct, 90.0))
+
+    def test_non_executable_changed_lines_ignored(self) -> None:
+        # Changed includes comment/blank lines 11,13,15 that have no DA records
+        covered = {
+            ("Sources/DuetooCore/Handshake.swift", 10),
+            ("Sources/DuetooCore/Handshake.swift", 12),
+        }
+        executable = {
+            ("Sources/DuetooCore/Handshake.swift", 10),
+            ("Sources/DuetooCore/Handshake.swift", 12),
+            ("Sources/DuetooCore/Handshake.swift", 14),
+            ("Sources/DuetooCore/Handshake.swift", 16),
+        }
+        changed = {
+            "Sources/DuetooCore/Handshake.swift": [10, 11, 12, 13, 14, 15, 16],
+        }
+        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+        import importlib
+
+        import diff_coverage
+
+        importlib.reload(diff_coverage)
+        pct, uncovered = diff_coverage.diff_line_coverage(
+            changed, covered, executable_lines=executable
+        )
+        # Only 10,12,14,16 count → 2/4 = 50%
+        self.assertAlmostEqual(pct, 50.0)
+        self.assertEqual(
+            uncovered,
+            [
+                ("Sources/DuetooCore/Handshake.swift", 14),
+                ("Sources/DuetooCore/Handshake.swift", 16),
+            ],
+        )
+
+
+class GitChangedLinesTests(unittest.TestCase):
+    def test_parser_handles_quoted_paths_and_hunks(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "git_changed_lines", GIT_CHANGED
+        )
+        gcl = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(gcl)
+        diff = """\
+diff --git a/macos/Sources/DuetooCore/Handshake.swift b/macos/Sources/DuetooCore/Handshake.swift
+--- a/macos/Sources/DuetooCore/Handshake.swift
++++ b/macos/Sources/DuetooCore/Handshake.swift
+@@ -10,0 +11,3 @@
++line a
++line b
++line c
+diff --git "a/macos/Sources/DuetooCore/Weird Name.swift" "b/macos/Sources/DuetooCore/Weird Name.swift"
+--- "a/macos/Sources/DuetooCore/Weird Name.swift"
++++ "b/macos/Sources/DuetooCore/Weird Name.swift"
+@@ -1 +1,2 @@
++added
+"""
+        parsed = gcl.parse_unified_diff(diff)
+        self.assertEqual(
+            parsed["macos/Sources/DuetooCore/Handshake.swift"], [11, 12, 13]
+        )
+        self.assertIn("macos/Sources/DuetooCore/Weird Name.swift", parsed)
+        self.assertEqual(parsed["macos/Sources/DuetooCore/Weird Name.swift"], [1, 2])
+
+
+class WarningScriptTests(unittest.TestCase):
+    def test_count_core_warnings_fixture(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "check_swift_warnings", WARN_SCRIPT
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        clean = (FIXTURES / "swift_warnings_clean.log").read_text(encoding="utf-8")
+        dirty = (FIXTURES / "swift_warnings_dirty.log").read_text(encoding="utf-8")
+        self.assertEqual(mod.count_core_warnings(clean), 0)
+        self.assertEqual(mod.count_core_warnings(dirty), 1)
+
+    def test_warnings_as_errors_mode_flag_exists(self) -> None:
+        # Script must expose --warnings-as-errors when baseline is 0
+        help_out = subprocess.run(
+            [sys.executable, str(WARN_SCRIPT), "--help"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(help_out.returncode, 0)
+        self.assertIn("warnings-as-errors", help_out.stdout)
 
 
 if __name__ == "__main__":
