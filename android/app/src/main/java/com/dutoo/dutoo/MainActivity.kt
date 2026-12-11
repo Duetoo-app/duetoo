@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         
         initViews()
+        BrandLockupPlayer.bind(findViewById(R.id.logoImage))
         handleIntent(intent)
     }
     

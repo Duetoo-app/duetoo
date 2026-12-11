@@ -1,5 +1,5 @@
 #!/bin/bash
-# Quick Start Script for Tablet Display
+# Quick Start Script for Duetoo
 # Run this on your Mac to build and install everything
 
 set -e
@@ -8,7 +8,7 @@ TABLET_ID="TZXW09"
 PROJECT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "================================================"
-echo "Tablet Display - Quick Start"
+echo "Duetoo - Quick Start"
 echo "================================================"
 echo ""
 
@@ -40,9 +40,9 @@ echo "================================================"
 cd "$PROJECT_DIR/macos"
 swift build -c release
 
-if [ -d ".build/release/TabletDisplay.app" ]; then
+if [ -d ".build/release/Duetoo.app" ]; then
     echo "✅ macOS app built successfully"
-    echo "   Location: $PROJECT_DIR/macos/.build/release/TabletDisplay.app"
+    echo "   Location: $PROJECT_DIR/macos/.build/release/Duetoo.app"
 else
     # Try using the build script
     "$PROJECT_DIR/scripts/build-macos.sh"
@@ -105,7 +105,7 @@ echo "================================================"
 echo "Launching macOS app..."
 echo "================================================"
 cd "$PROJECT_DIR/macos"
-open .build/release/TabletDisplay.app
+open .build/release/Duetoo.app
 
 echo ""
 echo "================================================"
@@ -121,7 +121,7 @@ echo ""
 echo "2. Click the display icon in menu bar"
 echo "   Select 'Start Streaming'"
 echo ""
-echo "3. On tablet, launch Tablet Display app"
+echo "3. On tablet, launch Duetoo app"
 echo "   Enter the IP shown in Mac menu bar"
 echo ""
 echo "4. Enjoy your second screen!"

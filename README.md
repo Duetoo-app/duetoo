@@ -1,4 +1,8 @@
-# Tablet Display - Open Source Second Screen
+# Duetoo
+
+![Duetoo lockup](brand/derived/readme-lockup-1160.png)
+
+Open-source wireless second screen for your tablet.
 
 [العربية](#النسخة-العربية) | [English](#english-version)
 
@@ -42,11 +46,11 @@ swift build -c release
 ../scripts/build-macos.sh
 ```
 
-The app will be created at `macos/.build/release/TabletDisplay.app`
+The app will be created at `macos/.build/release/Duetoo.app`
 
 **Run the app:**
 ```bash
-open macos/.build/release/TabletDisplay.app
+open macos/.build/release/Duetoo.app
 ```
 
 #### 2. Grant Permissions
@@ -54,10 +58,10 @@ open macos/.build/release/TabletDisplay.app
 The app requires two permissions:
 
 1. **System Settings > Privacy & Security > Screen Recording**
-   - Add TabletDisplay and enable it
+   - Add Duetoo and enable it
 
 2. **System Settings > Privacy & Security > Accessibility**
-   - Add TabletDisplay and enable it
+   - Add Duetoo and enable it
 
 ⚠️ You must restart the app after granting permissions.
 
@@ -98,8 +102,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 #### Method 1: Wi-Fi (Recommended)
 
 1. Make sure both Mac and tablet are on the **same Wi-Fi network**
-2. On Mac: Launch TabletDisplay, click menu bar icon, select **"Start Streaming"**
-3. On tablet: Launch Tablet Display app
+2. On Mac: Launch Duetoo, click menu bar icon, select **"Start Streaming"**
+3. On tablet: Launch Duetoo app
 4. The Mac's IP address will be shown in the Mac menu (e.g., `192.168.1.100:7100`)
 5. Enter that IP in the tablet app and tap **Connect**
 
@@ -280,11 +284,11 @@ swift build -c release
 ../scripts/build-macos.sh
 ```
 
-سيتم إنشاء التطبيق في `macos/.build/release/TabletDisplay.app`
+سيتم إنشاء التطبيق في `macos/.build/release/Duetoo.app`
 
 **تشغيل التطبيق:**
 ```bash
-open macos/.build/release/TabletDisplay.app
+open macos/.build/release/Duetoo.app
 ```
 
 #### 2. منح الأذونات
@@ -292,10 +296,10 @@ open macos/.build/release/TabletDisplay.app
 يتطلب التطبيق إذنين:
 
 1. **الإعدادات > الخصوصية والأمان > تسجيل الشاشة**
-   - أضف TabletDisplay وفعّله
+   - أضف Duetoo وفعّله
 
 2. **الإعدادات > الخصوصية والأمان > إمكانية الوصول**
-   - أضف TabletDisplay وفعّله
+   - أضف Duetoo وفعّله
 
 ⚠️ يجب إعادة تشغيل التطبيق بعد منح الأذونات.
 
@@ -336,8 +340,8 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 #### الطريقة 1: Wi-Fi (موصى بها)
 
 1. تأكد من أن كلاً من Mac والتابلت على **نفس شبكة Wi-Fi**
-2. على Mac: شغّل TabletDisplay، انقر على أيقونة شريط القوائم، اختر **"Start Streaming"**
-3. على التابلت: شغّل تطبيق Tablet Display
+2. على Mac: شغّل Duetoo، انقر على أيقونة شريط القوائم، اختر **"Start Streaming"**
+3. على التابلت: شغّل تطبيق Duetoo
 4. سيظهر عنوان IP الخاص بجهاز Mac في قائمة Mac (مثل `192.168.1.100:7100`)
 5. أدخل هذا IP في تطبيق التابلت وانقر **Connect**
 

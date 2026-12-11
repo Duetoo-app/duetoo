@@ -24,14 +24,14 @@ cd macos
 swift build -c release
 ```
 
-The app bundle will be at: `macos/.build/release/TabletDisplay.app`
+The app bundle will be at: `macos/.build/release/Duetoo.app`
 
 **Or use the build script:**
 ```bash
 ./scripts/build-macos.sh
 ```
 
-This creates a proper .app bundle with Info.plist at `macos/.build/release/TabletDisplay.app`
+This creates a proper .app bundle with Info.plist at `macos/.build/release/Duetoo.app`
 
 ### Android App
 

@@ -5,15 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>TabletDisplay</string>
+    <string>Duetoo</string>
     <key>CFBundleIdentifier</key>
-    <string>com.opensource.tabletdisplay</string>
+    <string>com.dutoo.dutoo</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Tablet Display</string>
+    <string>Duetoo</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
     <key>CFBundleVersion</key>
@@ -35,10 +37,10 @@
     <key>NSScreenCaptureDescription</key>
     <string>This app needs screen recording permission to capture the virtual display and stream it to your tablet.</string>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>This app needs local network access to stream video to your tablet over Wi-Fi.</string>
+    <string>Duetoo needs local network access to communicate with your tablet.</string>
     <key>NSBonjourServices</key>
     <array>
-        <string>_tabletdisplay._tcp</string>
+        <string>_duetoo._tcp</string>
     </array>
 </dict>
 </plist>

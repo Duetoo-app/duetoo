@@ -12,6 +12,9 @@
     <color name="ink_line">#343846</color>
     <color name="text_primary">#F4F1EA</color>
     <color name="text_muted">#A8A59C</color>
+    <color name="cream">#F4F1EA</color>
+    <color name="sand">#F0C88C</color>
     <color name="copper">#E7A15A</color>
+    <color name="bronze">#D4843E</color>
     <color name="on_copper">#1A1208</color>
 </resources>

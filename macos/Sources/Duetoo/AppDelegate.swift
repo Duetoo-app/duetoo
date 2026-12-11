@@ -8,7 +8,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var virtualDisplayManager: VirtualDisplayManager?
     private var screenCaptureManager: ScreenCaptureManager?
     private var networkServer: NetworkServer?
-    private var discoveryService: DiscoveryService?
     private var touchInjector: TouchInjector?
     
     private var isStreaming = false
@@ -65,11 +64,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         
         if let button = statusItem?.button {
-            button.image = NSImage(
-                systemSymbolName: "rectangle.connected.to.line.below",
-                accessibilityDescription: "Duetoo"
-            )
-            button.image?.isTemplate = true
+            let image = Self.loadMenuBarTemplate()
+            image?.isTemplate = true
+            button.image = image
+            button.toolTip = "Duetoo"
         }
         
         updateMenu()
@@ -272,10 +270,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func quit() {
         stopStreaming()
         networkServer?.stop()
-        discoveryService?.stop()
         NSApplication.shared.terminate(nil)
     }
     
+
+    private static func loadMenuBarTemplate() -> NSImage? {
+        if let image = NSImage(named: "MenuBarMarkTemplate") {
+            return image
+        }
+        #if SWIFT_PACKAGE
+        if let url = Bundle.module.url(
+            forResource: "MenuBarMarkTemplate",
+            withExtension: "png"
+        ), let image = NSImage(contentsOf: url) {
+            return image
+        }
+        #endif
+        if let url = Bundle.main.url(
+            forResource: "MenuBarMarkTemplate",
+            withExtension: "png"
+        ), let image = NSImage(contentsOf: url) {
+            return image
+        }
+        return nil
+    }
+
     private func checkPermissions() -> Bool {
         // Check Screen Recording permission
         guard CGPreflightScreenCaptureAccess() else {
