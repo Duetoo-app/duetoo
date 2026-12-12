@@ -216,6 +216,9 @@ final class HostSessionTests: XCTestCase {
         )
         XCTAssertEqual(wrong.result, .wrongCode(remaining: 2))
 
+        // Release the pending claim before starting a second pairing.
+        _ = session.reject(now: now)
+
         // Arabic-Indic correct code still accepts.
         let session2 = pairedPending()
         let sas = vectors.derived.sas
@@ -747,22 +750,21 @@ final class HostSessionTests: XCTestCase {
         let needMore = session.receive(Data([0x44, 0x41]), now: now)
         XCTAssertEqual(needMore, .empty)
 
-        let junk = makeSession()
-        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
-        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
-        _ = junk.receive(helloV2(), now: now)
-        _ = junk.receive(vectors.frames.IDENT.hexData, now: now)
-        let malformed = junk.receive(
+        // Non-magic bytes on the same offered session → HERR + close.
+        let malformed = session.receive(
             Data([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]),
             now: now
         )
         XCTAssertTrue(malformed.closeConnection)
 
+        // Fresh offered session for wrong frame type (not REVEAL).
+        policy.openWindow(now: now)
         let badReveal = makeSession()
         crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
         crypto.enqueueRandom(vectors.ids.nonceH.hexData)
         _ = badReveal.receive(helloV2(), now: now)
         _ = badReveal.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertEqual(badReveal.state, .offered)
         let frame = AuthFrames.encode(
             AuthFrames.Frame(type: .ident, payload: Data(repeating: 1, count: 8))
         )
