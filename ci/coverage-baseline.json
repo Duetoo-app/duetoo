@@ -1,6 +1,6 @@
 {
-  "measured_at": "2026-12-12T14:00:00+02:00",
-  "measured_on": "Mostafa Mac (Africa/Cairo) — Spec 012 pairing / HostSession gated-set expansion",
+  "measured_at": "2026-12-12T14:10:00+02:00",
+  "measured_on": "Mostafa Mac (Africa/Cairo) \u2014 Spec 012 pairing / HostSession gated-set expansion",
   "macos": {
     "DuetooCore": 93.35,
     "Duetoo_tracked": 0.0,
@@ -9,14 +9,14 @@
     "swiftlint_sources_errors": 0
   },
   "android": {
-    "protocol": 86.45,
+    "protocol": 92.51,
     "app_tracked": 1.92,
     "lint_issues_total": 16,
     "lint_errors": 2,
     "lint_baseline_note": "16 <issue> entries in android/app/lint-baseline.xml (pre-baseline raw lint was 23).",
     "protocol_per_file": {
       "Handshake.kt": 76.47,
-      "VideoFrameBuffer.kt": 87.50,
+      "VideoFrameBuffer.kt": 87.5,
       "VideoLayout.kt": 94.74,
       "DecoderAttach.kt": 100.0,
       "TouchHandler.kt": 40.0,
@@ -30,7 +30,7 @@
   "notes": {
     "macos_DuetooCore": "scripts/ci/check-swift-coverage.py LINE coverage from llvm-cov lcov export for Sources/DuetooCore after `swift test --enable-code-coverage` following Spec 012 AuthFrames/HostSession/Pairing* expansion (93.35%). Absolute 90% and diff 90% both green; baseline re-anchored from Spec 010's 96.55% (smaller pre-012 surface).",
     "macos_Duetoo_tracked": "No unit-test instrumentation of Sources/Duetoo; reported as 0 until UI/hardware tests exist.",
-    "android_protocol": "Kover 0.7.6 LINE coverage for the gated domain/protocol files. Absolute 90% not enabled (< 90%). Spec 012 extended class_includes/file_globs; per-file map below still lists Spec 010 ten-file set until Kover re-measure updates it.",
+    "android_protocol": "Kover 0.7.6 LINE coverage for gated protocol classes after Spec 012 AuthFrames/ClientAuthMachine expansion: 716/774 = 92.51%. Absolute 90% not enabled (baseline ratchet only).",
     "android_app_tracked": "Remaining non-gated classes in the Kover debug unit-test report (11/574 = 1.92%).",
     "docs_testing_md": "docs/testing.md is not present in Duetoo-app/duetoo on origin/dev; gated file list taken from implementer instruction (docs/testing.md + TouchCoalescer.kt)."
   }
