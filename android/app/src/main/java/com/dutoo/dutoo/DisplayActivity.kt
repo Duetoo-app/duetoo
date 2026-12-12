@@ -2,6 +2,7 @@ package com.dutoo.dutoo
 
 import android.annotation.SuppressLint
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.MotionEvent
@@ -15,7 +16,6 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission

@@ -45,4 +45,26 @@ class HostStreamParserTest {
         val err = result.handshake as HandshakeReply.Error
         assertEquals(3, err.code)
     }
+
+    @Test
+    fun parsesHackConfigAndIgnoresUnknownMagic() {
+        val parser = HostStreamParser()
+        val hack = byteArrayOf(
+            0x48, 0x41, 0x43, 0x4B,
+            0x00, 0x01,
+            0x05, 0x00.toByte(),
+            0x02, 0xD0.toByte(),
+            0x64,
+            0x1F,
+            0x3C
+        )
+        val ok = parser.append(hack)
+        val config = ok.handshake as HandshakeReply.Config
+        assertEquals(1280, config.widthPx)
+        assertEquals(720, config.heightPx)
+
+        val junk = parser.append(byteArrayOf(0x00, 0x01, 0x02, 0x03))
+        assertTrue(junk.controlFrames.isEmpty())
+        assertTrue(junk.videoFrames.isEmpty())
+    }
 }

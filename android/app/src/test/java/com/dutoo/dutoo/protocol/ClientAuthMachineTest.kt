@@ -70,10 +70,10 @@ class ClientAuthMachineTest {
         val v = load()
         val keys = v.getJSONObject("keys")
         val derived = v.getJSONObject("derived")
-        val T = hex(derived.getString("transcript"))
-        val K = hex(derived.getString("sessionKeyK"))
-        val mac = PairingCrypto.acceptMac(K, T, permission, trusted)
-        val hostMsg = PairingCrypto.HOST_SIG + T +
+        val transcript = hex(derived.getString("transcript"))
+        val sessionKey = hex(derived.getString("sessionKeyK"))
+        val mac = PairingCrypto.acceptMac(sessionKey, transcript, permission, trusted)
+        val hostMsg = PairingCrypto.HOST_SIG + transcript +
             byteArrayOf(permission.toByte(), if (trusted) 1 else 0)
         val hostSig = PairingCrypto.sign(hex(keys.getString("hostPriv")), hostMsg)
         return mac + hostSig + byteArrayOf(

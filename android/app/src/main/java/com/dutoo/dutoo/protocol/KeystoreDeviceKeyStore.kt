@@ -29,7 +29,9 @@ class KeystoreDeviceKeyStore(
     )
     private val alias = "duetoo.device.v2"
     private val lock = Any()
-    @Volatile private var keyReady = false
+
+    @Volatile
+    private var keyReady = false
 
     override fun deviceId(): ByteArray {
         ensureKey()
