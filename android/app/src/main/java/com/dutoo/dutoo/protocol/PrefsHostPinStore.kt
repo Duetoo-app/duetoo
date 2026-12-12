@@ -59,13 +59,17 @@ class PrefsHostPinStore(
     }
 
     override fun list(): List<SavedHost> {
-        val out = mutableListOf<SavedHost>()
-        for ((key, raw) in prefs.all) {
-            if (key !is String || raw !is String) continue
-            val id = key.decodeHex() ?: continue
-            parseSavedHost(id, raw)?.let { out.add(it) }
+        return prefs.all.mapNotNull { (key, raw) ->
+            savedHostFromPrefsEntry(key, raw)
         }
-        return out
+    }
+
+    private fun savedHostFromPrefsEntry(key: Any?, raw: Any?): SavedHost? {
+        if (key !is String || raw !is String) {
+            return null
+        }
+        val id = key.decodeHex() ?: return null
+        return parseSavedHost(id, raw)
     }
 
     override fun forget(hostId: ByteArray) {
@@ -89,8 +93,6 @@ class PrefsHostPinStore(
         val victim = hosts.minByOrNull { it.second }?.first ?: return
         prefs.edit().remove(victim).apply()
     }
-
-    private fun ByteArray.hexKey() = joinToString("") { "%02x".format(it) }
 
     private fun parseSavedHost(hostId: ByteArray, raw: String): SavedHost? {
         return try {

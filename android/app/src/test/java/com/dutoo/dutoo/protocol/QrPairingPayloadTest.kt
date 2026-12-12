@@ -2,6 +2,8 @@ package com.dutoo.dutoo.protocol
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -50,16 +52,62 @@ class QrPairingPayloadTest {
     @Test
     fun parseErrorCasesFromFixture() {
         val errors = load().getJSONObject("errors")
-        assertTrue(
+        val wrongVersion =
             QrPairingPayload.parse(errors.getString("wrongVersion")).exceptionOrNull()
-                is QrPairingPayload.ParseError.UnsupportedVersion
-        )
+        assertTrue(wrongVersion is QrPairingPayload.ParseError.UnsupportedVersion)
         val missing = QrPairingPayload.parse(errors.getString("missingToken")).exceptionOrNull()
         assertTrue(missing is QrPairingPayload.ParseError.MissingOrInvalidField)
-        assertTrue(
+        val notPair =
             QrPairingPayload.parse(errors.getString("notPairScheme")).exceptionOrNull()
-                is QrPairingPayload.ParseError.NotDuetooPair
+        assertTrue(notPair is QrPairingPayload.ParseError.NotDuetooPair)
+    }
+
+    @Test
+    fun parseAcceptsDuetooPairHostWithoutDirectQueryPrefix() {
+        val fixture = load()
+        val ipv4 = fixture.getJSONObject("uri").getString("ipv4")
+        val withHost = ipv4.replace("duetoo://pair?", "duetoo://pair/extra?")
+        assertEquals(
+            fixture.getJSONObject("parse").getJSONObject("ipv4").getString("address"),
+            QrPairingPayload.parse(withHost).getOrThrow().address
         )
+    }
+
+    @Test
+    fun parseRejectsMissingQueryAndInvalidFields() {
+        val noQuery = QrPairingPayload.parse("duetoo://pair").exceptionOrNull()
+        assertTrue(noQuery is QrPairingPayload.ParseError.MissingOrInvalidField)
+        val fixture = load()
+        val base = fixture.getJSONObject("uri").getString("ipv4")
+        val badPort = QrPairingPayload.parse(base.replace("p=7100", "p=0")).exceptionOrNull()
+        assertTrue(badPort is QrPairingPayload.ParseError.MissingOrInvalidField)
+        val badId = QrPairingPayload.parse(base.replace("id=1112", "id=aa")).exceptionOrNull()
+        assertTrue(badId is QrPairingPayload.ParseError.MissingOrInvalidField)
+        val badToken = QrPairingPayload.parse(base.replace("t=ASNF", "t=***")).exceptionOrNull()
+        assertTrue(badToken is QrPairingPayload.ParseError.MissingOrInvalidField)
+    }
+
+    @Test
+    fun payloadEqualityHashCodeAndHexHelpers() {
+        val fixture = load()
+        val uri = fixture.getJSONObject("uri").getString("ipv4")
+        val first = QrPairingPayload.parse(uri).getOrThrow()
+        val second = QrPairingPayload.parse(uri).getOrThrow()
+        assertEquals(first, second)
+        assertEquals(first.hashCode(), second.hashCode())
+        assertNotEquals(first, first.copy(port = first.port + 1))
+        assertNull("nothex".decodeHex())
+        assertNull("a".decodeHex())
+        val built = QrPairingPayload.buildUri(
+            QrPairingUriParams(
+                address = "2001:db8::1",
+                hostId = first.hostId,
+                fingerprint = first.fingerprint,
+                qid = first.qid,
+                token = first.token
+            )
+        )
+        assertTrue(built.contains("a=[2001:db8::1]"))
     }
 
     @Test
@@ -69,13 +117,15 @@ class QrPairingPayloadTest {
         val qr = fixture.getJSONObject("qr")
         val derived = fixture.getJSONObject("derived")
         val built = QrPairingPayload.buildUri(
-            address = "192.168.1.5",
-            port = 7100,
-            hostId = hex(keys.getString("hostId")),
-            fingerprint = hex(derived.getString("fp")),
-            qid = hex(qr.getString("qid")),
-            token = hex(qr.getString("qrToken")),
-            ttlSec = 90
+            QrPairingUriParams(
+                address = "192.168.1.5",
+                port = 7100,
+                hostId = hex(keys.getString("hostId")),
+                fingerprint = hex(derived.getString("fp")),
+                qid = hex(qr.getString("qid")),
+                token = hex(qr.getString("qrToken")),
+                ttlSec = 90
+            )
         )
         assertEquals(fixture.getJSONObject("uri").getString("ipv4"), built)
     }

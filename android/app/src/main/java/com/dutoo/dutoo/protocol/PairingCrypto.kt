@@ -19,6 +19,7 @@ import javax.crypto.KeyAgreement
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+@Suppress("TooManyFunctions")
 object PairingCrypto {
     val COMMIT_LABEL = "DUETOO-v2/commit".toByteArray()
     val TRANSCRIPT_LABEL = "DUETOO-v2/transcript".toByteArray()

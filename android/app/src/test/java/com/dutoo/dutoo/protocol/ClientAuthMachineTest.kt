@@ -513,5 +513,14 @@ class ClientAuthMachineTest {
         assertEquals(700L, PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
     }
 
+    @Test
+    fun pairingClientCopyIsHostAgnostic() {
+        assertTrue(PairingClientCopy.waitingForHost("").contains("host"))
+        assertTrue(PairingClientCopy.waitingForHost("Desk").contains("Desk"))
+        assertTrue(PairingClientCopy.enterCodeOn("").contains("host"))
+        assertEquals(PairingClientCopy.NOT_PINNED_HOST, "This is not the host you paired with")
+        assertEquals(PairingClientCopy.NOT_QR_HOST, "This is not the host from the QR code")
+    }
+
     private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 }

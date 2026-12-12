@@ -2,6 +2,17 @@ package com.dutoo.dutoo.protocol
 
 import java.util.Base64
 
+/** Fields for building a `duetoo://pair?…` URI (Spec 012 Rev 2 FR-086). */
+data class QrPairingUriParams(
+    val address: String,
+    val hostId: ByteArray,
+    val fingerprint: ByteArray,
+    val qid: ByteArray,
+    val token: ByteArray,
+    val port: Int = 7100,
+    val ttlSec: Int = 90
+)
+
 /** Parsed `duetoo://pair?…` URI (Spec 012 Rev 2 FR-086). */
 data class QrPairingPayload(
     val version: Int,
@@ -20,15 +31,14 @@ data class QrPairingPayload(
     }
 
     companion object {
-        fun buildUri(
-            address: String,
-            port: Int = 7100,
-            hostId: ByteArray,
-            fingerprint: ByteArray,
-            qid: ByteArray,
-            token: ByteArray,
-            ttlSec: Int = 90
-        ): String {
+        fun buildUri(params: QrPairingUriParams): String {
+            val address = params.address
+            val port = params.port
+            val hostId = params.hostId
+            val fingerprint = params.fingerprint
+            val qid = params.qid
+            val token = params.token
+            val ttlSec = params.ttlSec
             val a = if (address.contains(":") && !address.startsWith("[")) {
                 "[$address]"
             } else {
@@ -57,9 +67,14 @@ data class QrPairingPayload(
         }
 
         private fun parseQuery(uri: String): Result<QrPairingPayload> {
+            val map = extractQueryMap(uri) ?: return invalid("query")
+            return assembleFromQuery(map)
+        }
+
+        private fun extractQueryMap(uri: String): Map<String, String>? {
             val qIndex = uri.indexOf('?')
             if (qIndex < 0) {
-                return Result.failure(ParseError.MissingOrInvalidField("query"))
+                return null
             }
             val query = uri.substring(qIndex + 1)
             val map = mutableMapOf<String, String>()
@@ -69,46 +84,30 @@ data class QrPairingPayload(
                     map[kv[0]] = kv[1]
                 }
             }
-            val vStr = map["v"] ?: return Result.failure(ParseError.MissingOrInvalidField("v"))
-            val version = vStr.toIntOrNull()
-                ?: return Result.failure(ParseError.MissingOrInvalidField("v"))
+            return map
+        }
+
+        private fun invalid(field: String): Result<QrPairingPayload> =
+            Result.failure(ParseError.MissingOrInvalidField(field))
+
+        @Suppress("ReturnCount")
+        private fun assembleFromQuery(map: Map<String, String>): Result<QrPairingPayload> {
+            val version = map["v"]?.toIntOrNull() ?: return invalid("v")
             if (version != 2) {
                 return Result.failure(ParseError.UnsupportedVersion)
             }
-            val address = map["a"]?.takeIf { it.isNotEmpty() }
-                ?: return Result.failure(ParseError.MissingOrInvalidField("a"))
-            val pStr = map["p"] ?: return Result.failure(ParseError.MissingOrInvalidField("p"))
-            val port = pStr.toIntOrNull()
-                ?: return Result.failure(ParseError.MissingOrInvalidField("p"))
-            if (port <= 0 || port >= 65536) {
-                return Result.failure(ParseError.MissingOrInvalidField("p"))
-            }
-            val hostId = map["id"]?.decodeHex()
-                ?: return Result.failure(ParseError.MissingOrInvalidField("id"))
-            if (hostId.size != 16) {
-                return Result.failure(ParseError.MissingOrInvalidField("id"))
-            }
-            val fp = map["fp"]?.decodeHex()
-                ?: return Result.failure(ParseError.MissingOrInvalidField("fp"))
-            if (fp.size != 16) {
-                return Result.failure(ParseError.MissingOrInvalidField("fp"))
-            }
-            val qid = map["qid"]?.decodeHex()
-                ?: return Result.failure(ParseError.MissingOrInvalidField("qid"))
-            if (qid.size != 8) {
-                return Result.failure(ParseError.MissingOrInvalidField("qid"))
-            }
-            val tB64 = map["t"] ?: return Result.failure(ParseError.MissingOrInvalidField("t"))
-            val token = decodeBase64Url(tB64)
-                ?: return Result.failure(ParseError.MissingOrInvalidField("t"))
-            if (token.size != 16) {
-                return Result.failure(ParseError.MissingOrInvalidField("t"))
-            }
+            val addressRaw = map["a"]?.takeIf { it.isNotEmpty() } ?: return invalid("a")
+            val port = map["p"]?.toIntOrNull()?.takeIf { it in 1 until 65536 } ?: return invalid("p")
+            val hostId = map["id"]?.decodeHex()?.takeIf { it.size == 16 } ?: return invalid("id")
+            val fp = map["fp"]?.decodeHex()?.takeIf { it.size == 16 } ?: return invalid("fp")
+            val qid = map["qid"]?.decodeHex()?.takeIf { it.size == 8 } ?: return invalid("qid")
+            val token = map["t"]?.let { decodeBase64Url(it) }?.takeIf { it.size == 16 }
+                ?: return invalid("t")
             val ttlSec = map["e"]?.toIntOrNull() ?: 90
-            val cleanedAddress = if (address.startsWith("[") && address.endsWith("]")) {
-                address.substring(1, address.length - 1)
+            val cleanedAddress = if (addressRaw.startsWith("[") && addressRaw.endsWith("]")) {
+                addressRaw.substring(1, addressRaw.length - 1)
             } else {
-                address
+                addressRaw
             }
             return Result.success(
                 QrPairingPayload(

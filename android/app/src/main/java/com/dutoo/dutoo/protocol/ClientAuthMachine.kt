@@ -78,6 +78,7 @@ data class ClientAuthOutput(
 /**
  * Tablet-side pairing / trusted-reconnect state machine (pure).
  */
+@Suppress("LongParameterList")
 class ClientAuthMachine(
     private val keys: DeviceKeyStore,
     private val pins: HostPinStore,
