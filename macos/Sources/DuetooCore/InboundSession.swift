@@ -17,6 +17,10 @@ public final class InboundSession {
 
     public init() {}
 
+    /// True after a HELLO was accepted (ACK). Unready sockets never count
+    /// toward "last receiver left" teardown.
+    public var isReady: Bool { streaming }
+
     public func receive(_ data: Data) -> InboundResult {
         buffer.append(data)
         var reply: Data?

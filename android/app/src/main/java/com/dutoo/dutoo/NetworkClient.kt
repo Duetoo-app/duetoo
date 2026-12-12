@@ -119,17 +119,19 @@ class NetworkClient(private val hostAndPort: String) {
         }
     }
     
+    @Synchronized
     fun disconnect() {
         isConnected = false
-        
+
         try {
+            // Closing streams unblocks a blocked read() in connect().
             inputStream?.close()
             outputStream?.close()
             socket?.close()
-        } catch (e: Exception) {
-            // Ignore close errors
+        } catch (_: Exception) {
+            // Ignore close errors — disconnect is idempotent.
         }
-        
+
         socket = null
         inputStream = null
         outputStream = null

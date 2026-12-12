@@ -2,6 +2,7 @@ import Cocoa
 import SwiftUI
 import VideoToolbox
 import DuetooCore
+import Darwin
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
@@ -9,37 +10,45 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var screenCaptureManager: ScreenCaptureManager?
     private var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
-    
+
     private var isStreaming = false
     private var lastHello: HelloMessage?
     private var chosenProfile: ChosenProfile = .baseline(level: 31)
-    
+    private var lifecycle = StreamLifecycle()
+    private var isTerminating = false
+    private var signalSources: [DispatchSourceSignal] = []
+    /// Serializes teardown so menu stop / disconnect / quit stay idempotent.
+    private var teardownTask: Task<Void, Never>?
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
-        setupManagers()
-        
-        // Start network server immediately (includes Bonjour advertising)
-        networkServer = NetworkServer(port: 7100)
-        networkServer?.onNegotiated = { [weak self] hello, reply in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if case .ack = reply {
-                    self.lastHello = hello
-                    self.chosenProfile = Handshake.choose(hello.profiles)
-                    self.updateMenu()
-                    DuetooLog.log("Handshake \(hello.widthPx)x\(hello.heightPx) profile \(self.chosenProfile.profile)")
-                } else {
-                    DuetooLog.log("Handshake rejected")
-                }
-            }
-        }
-        networkServer?.start()
+        virtualDisplayManager = VirtualDisplayManager()
+        touchInjector = TouchInjector()
+        installSignalHandlers()
+        startNetworkServer()
         observeTestCommands()
         DuetooLog.log("Duetoo launched, listening on 7100")
     }
-    
-    /// Lets a local test post `com.dutoo.startStreaming` / `com.dutoo.stopStreaming`
-    /// without clicking the menu bar. Delivered only on this Mac.
+
+    func applicationShouldTerminate(
+        _ sender: NSApplication
+    ) -> NSApplication.TerminateReply {
+        if isTerminating {
+            return .terminateNow
+        }
+        isTerminating = true
+        teardownTask?.cancel()
+        let effects = lifecycle.handle(.hostTerminating)
+        Task { @MainActor in
+            await self.applyEffects(effects, restartListener: false)
+            self.networkServer?.stop()
+            self.networkServer = nil
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
+    /// Lets a local test post start/stop without clicking the menu bar.
     private func observeTestCommands() {
         let center = DistributedNotificationCenter.default()
         center.addObserver(
@@ -57,185 +66,220 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.stopStreaming()
         }
     }
-    
+
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(
             withLength: NSStatusItem.variableLength
         )
-        
         if let button = statusItem?.button {
-            let image = Self.loadMenuBarTemplate()
+            let image = HostSupport.loadMenuBarTemplate()
             image?.isTemplate = true
             button.image = image
             button.toolTip = "Duetoo"
         }
-        
         updateMenu()
     }
-    
+
     private func updateMenu() {
-        let menu = NSMenu()
-        
-        if isStreaming {
-            menu.addItem(
-                NSMenuItem(
-                    title: "Stop Streaming",
-                    action: #selector(stopStreaming),
-                    keyEquivalent: ""
-                )
+        statusItem?.menu = StatusMenuBuilder.build(
+            isStreaming: isStreaming,
+            plan: currentPlan(),
+            actions: StatusMenuActions(
+                stopStreaming: #selector(stopStreaming),
+                startMatched: #selector(startStreamingMatched),
+                startHiDPI: #selector(startStreamingHiDPI),
+                showQRCode: #selector(showQRCode),
+                showAbout: #selector(showAbout),
+                quit: #selector(quit)
             )
-            
-            if let ip = getLocalIPAddress() {
-                let ipItem = NSMenuItem(
-                    title: "IP: \(ip):7100",
-                    action: nil,
-                    keyEquivalent: ""
-                )
-                ipItem.isEnabled = false
-                menu.addItem(ipItem)
+        )
+    }
+
+    private func startNetworkServer() {
+        let server = NetworkServer(port: 7100)
+        wireNetworkServer(server)
+        server.start()
+        networkServer = server
+    }
+
+    private func wireNetworkServer(_ server: NetworkServer) {
+        server.onNegotiated = { [weak self] hello, reply in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                if case .ack = reply {
+                    self.lastHello = hello
+                    self.chosenProfile = Handshake.choose(hello.profiles)
+                    self.updateMenu()
+                    DuetooLog.log(
+                        "Handshake \(hello.widthPx)x\(hello.heightPx) " +
+                        "profile \(self.chosenProfile.profile)"
+                    )
+                } else {
+                    DuetooLog.log("Handshake rejected")
+                }
             }
-            
-            menu.addItem(
-                NSMenuItem(
-                    title: "Show QR Code",
-                    action: #selector(showQRCode),
-                    keyEquivalent: ""
-                )
-            )
-        } else {
-            let plan = currentPlan()
-            menu.addItem(
-                NSMenuItem(
-                    title: "Start Streaming (\(plan.pixelWidth)x\(plan.pixelHeight))",
-                    action: #selector(startStreamingMatched),
-                    keyEquivalent: ""
-                )
-            )
-            
-            menu.addItem(
-                NSMenuItem(
-                    title: "Start Streaming (1280x800 HiDPI)",
-                    action: #selector(startStreamingHiDPI),
-                    keyEquivalent: ""
-                )
-            )
         }
-        
-        menu.addItem(NSMenuItem.separator())
-        
-        menu.addItem(
-            NSMenuItem(
-                title: "About",
-                action: #selector(showAbout),
-                keyEquivalent: ""
-            )
-        )
-        
-        menu.addItem(
-            NSMenuItem(
-                title: "Quit",
-                action: #selector(quit),
-                keyEquivalent: "q"
-            )
-        )
-        
-        statusItem?.menu = menu
+        server.onReceiverReady = { [weak self] id in
+            DispatchQueue.main.async {
+                self?.routeLifecycle(.receiverReady(id))
+            }
+        }
+        server.onReceiverDisconnected = { [weak self] id in
+            DispatchQueue.main.async {
+                self?.routeLifecycle(.receiverClosed(id))
+            }
+        }
     }
-    
-    private func setupManagers() {
-        virtualDisplayManager = VirtualDisplayManager()
-        touchInjector = TouchInjector()
+
+    private func installSignalHandlers() {
+        signal(SIGTERM, SIG_IGN)
+        signal(SIGINT, SIG_IGN)
+        for sig in [SIGTERM, SIGINT] {
+            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
+            source.setEventHandler { [weak self] in
+                self?.quit()
+            }
+            source.resume()
+            signalSources.append(source)
+        }
     }
-    
+
     @objc private func startStreamingMatched() {
         let plan = currentPlan()
-        startStreaming(width: plan.logicalWidth, height: plan.logicalHeight, scale: plan.scale)
+        startStreaming(
+            width: plan.logicalWidth,
+            height: plan.logicalHeight,
+            scale: plan.scale
+        )
     }
-    
+
     private func currentPlan() -> DisplayPlan {
         guard let hello = lastHello else { return .fallback }
         return DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
     }
-    
+
     @objc private func startStreamingHiDPI() {
         startStreaming(width: 1280, height: 800, scale: 2)
     }
-    
+
     private func startStreaming(width: Int, height: Int, scale: Int) {
         guard !isStreaming else { return }
-        
-        // Check permissions
-        guard checkPermissions() else {
-            showPermissionAlert()
+        guard HostSupport.checkPermissions() else {
+            HostSupport.showPermissionAlert()
             return
         }
-        
-        // Create virtual display
         guard let displayID = virtualDisplayManager?.createDisplay(
             width: width,
             height: height,
             scale: scale
         ) else {
-            showErrorAlert("Failed to create virtual display")
+            HostSupport.showErrorAlert("Failed to create virtual display")
             return
         }
-        
-        // Setup screen capture with the profile the tablet said it can decode.
+
         screenCaptureManager = ScreenCaptureManager(
             displayID: displayID,
             profileLevel: chosenProfile.videoToolboxLevel,
             frameRate: 60
         )
-        
-        // Set up touch injection callback on existing network server
         networkServer?.onTouchEvent = { [weak self] event in
             self?.touchInjector?.injectTouch(event, displayID: displayID)
         }
-        
-        // Connect capture to network
         screenCaptureManager?.onVideoFrame = { [weak self] data in
             self?.networkServer?.broadcast(videoData: data)
         }
-        
-        // Discovery service already started at launch
-        
-        // Start capture
+
         do {
             try screenCaptureManager?.startCapture()
-            // Network server already running from launch
-            
+            _ = lifecycle.handle(.startRequested)
             isStreaming = true
             updateMenu()
-            
-            DuetooLog.log("Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)")
+            DuetooLog.log(
+                "Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)"
+            )
         } catch {
-            showErrorAlert("Failed to start capture: \(error)")
+            HostSupport.showErrorAlert("Failed to start capture: \(error)")
             virtualDisplayManager?.removeDisplay()
         }
     }
-    
+
     @objc private func stopStreaming() {
+        routeLifecycle(.stopRequested)
+    }
+
+    private func routeLifecycle(_ event: StreamLifecycle.Event) {
+        let effects = lifecycle.handle(event)
+        guard !effects.isEmpty else { return }
+        let restart = effects.contains(.keepListening)
+            && effects.contains(.closeReceiverSockets)
+        let allowExit = effects.contains(.allowExit)
+        teardownTask?.cancel()
+        teardownTask = Task { @MainActor in
+            await self.applyEffects(effects, restartListener: restart && !allowExit)
+        }
+    }
+
+    @MainActor
+    private func applyEffects(
+        _ effects: [StreamLifecycle.Effect],
+        restartListener: Bool
+    ) async {
+        for effect in effects {
+            switch effect {
+            case .stopCapture:
+                await applyStopCapture()
+            case .removeVirtualDisplay:
+                applyRemoveVirtualDisplay()
+            case .closeReceiverSockets:
+                await applyCloseReceiverSockets(restartListener: restartListener)
+            case .keepListening:
+                applyKeepListening()
+            case .allowExit:
+                break
+            }
+        }
+    }
+
+    @MainActor
+    private func applyStopCapture() async {
+        guard isStreaming || screenCaptureManager != nil else { return }
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
         updateMenu()
-        
-        Task { @MainActor in
-            await capture?.stopCapture()
-            self.virtualDisplayManager?.removeDisplay()
-            self.networkServer?.onTouchEvent = nil
-            // Drop the tablet socket so its reader exits and the activity closes.
-            self.networkServer?.stop()
+        await capture?.stopCapture()
+        DuetooLog.log("Streaming stopped, display removed")
+    }
+
+    @MainActor
+    private func applyRemoveVirtualDisplay() {
+        virtualDisplayManager?.removeDisplay()
+        networkServer?.onTouchEvent = nil
+    }
+
+    @MainActor
+    private func applyCloseReceiverSockets(restartListener: Bool) async {
+        if restartListener {
+            networkServer?.stop()
+            networkServer = nil
             try? await Task.sleep(nanoseconds: 400_000_000)
-            self.networkServer = NetworkServer(port: 7100)
-            self.networkServer?.start()
-            DuetooLog.log("Streaming stopped, display removed, connections closed")
+            if !Task.isCancelled && !isTerminating {
+                startNetworkServer()
+            }
+        } else {
+            networkServer?.disconnectAllClients()
         }
     }
-    
+
+    @MainActor
+    private func applyKeepListening() {
+        if networkServer == nil && !isTerminating {
+            startNetworkServer()
+        }
+    }
+
     @objc private func showQRCode() {
-        guard let ip = getLocalIPAddress() else { return }
-        
+        guard let ip = HostSupport.localIPAddress() else { return }
         let qrWindow = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 300, height: 350),
             styleMask: [.titled, .closable],
@@ -244,181 +288,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         qrWindow.title = "Connection QR Code"
         qrWindow.center()
-        
-        let hostView = NSHostingView(
+        qrWindow.contentView = NSHostingView(
             rootView: QRCodeView(url: "duetoo://\(ip):7100")
         )
-        qrWindow.contentView = hostView
         qrWindow.makeKeyAndOrderFront(nil)
     }
-    
+
     @objc private func showAbout() {
         let alert = NSAlert()
         alert.messageText = "Duetoo"
         alert.informativeText = """
         Open-source wireless second screen for your tablet.
-        
+
         Turn your Huawei MatePad into a beautiful display for your Mac.
-        
+
         Version 1.0.0
         """
         alert.alertStyle = .informational
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
-    
+
     @objc private func quit() {
-        stopStreaming()
-        networkServer?.stop()
+        // Teardown runs in applicationShouldTerminate before exit.
         NSApplication.shared.terminate(nil)
-    }
-    
-
-    private static func loadMenuBarTemplate() -> NSImage? {
-        if let image = NSImage(named: "MenuBarMarkTemplate") {
-            return image
-        }
-        #if SWIFT_PACKAGE
-        if let url = Bundle.module.url(
-            forResource: "MenuBarMarkTemplate",
-            withExtension: "png"
-        ), let image = NSImage(contentsOf: url) {
-            return image
-        }
-        #endif
-        if let url = Bundle.main.url(
-            forResource: "MenuBarMarkTemplate",
-            withExtension: "png"
-        ), let image = NSImage(contentsOf: url) {
-            return image
-        }
-        return nil
-    }
-
-    private func checkPermissions() -> Bool {
-        // Check Screen Recording permission
-        guard CGPreflightScreenCaptureAccess() else {
-            return false
-        }
-        
-        // Check Accessibility permission
-        let options: NSDictionary = [
-            kAXTrustedCheckOptionPrompt.takeRetainedValue() as String: false
-        ]
-        guard AXIsProcessTrustedWithOptions(options) else {
-            return false
-        }
-        
-        return true
-    }
-    
-    private func showPermissionAlert() {
-        let alert = NSAlert()
-        alert.messageText = "Permissions Required"
-        alert.informativeText = """
-        This app requires the following permissions:
-        
-        1. Screen Recording - to capture the virtual display
-        2. Accessibility - to inject touch events
-        
-        Please grant these permissions in System Settings > Privacy & Security.
-        """
-        alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
-        
-        if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(
-                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy")!
-            )
-        }
-    }
-    
-    private func showErrorAlert(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = "Error"
-        alert.informativeText = message
-        alert.alertStyle = .critical
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-    
-    private func getLocalIPAddress() -> String? {
-        var address: String?
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        
-        guard getifaddrs(&ifaddr) == 0 else { return nil }
-        defer { freeifaddrs(ifaddr) }
-        
-        var ptr = ifaddr
-        while ptr != nil {
-            defer { ptr = ptr?.pointee.ifa_next }
-            
-            guard let interface = ptr?.pointee else { continue }
-            let addrFamily = interface.ifa_addr.pointee.sa_family
-            
-            if addrFamily == UInt8(AF_INET) {
-                let name = String(cString: interface.ifa_name)
-                if name == "en0" || name == "en1" {
-                    var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-                    getnameinfo(
-                        interface.ifa_addr,
-                        socklen_t(interface.ifa_addr.pointee.sa_len),
-                        &hostname,
-                        socklen_t(hostname.count),
-                        nil,
-                        0,
-                        NI_NUMERICHOST
-                    )
-                    address = String(cString: hostname)
-                    break
-                }
-            }
-        }
-        
-        return address
-    }
-}
-
-struct QRCodeView: View {
-    let url: String
-    
-    var body: some View {
-        VStack(spacing: 20) {
-            if let qrImage = generateQRCode(from: url) {
-                Image(nsImage: qrImage)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 250, height: 250)
-            }
-            
-            Text(url)
-                .font(.caption)
-                .foregroundColor(.secondary)
-                .textSelection(.enabled)
-        }
-        .padding()
-    }
-    
-    private func generateQRCode(from string: String) -> NSImage? {
-        let data = string.data(using: .utf8)
-        
-        guard let filter = CIFilter(name: "CIQRCodeGenerator") else {
-            return nil
-        }
-        
-        filter.setValue(data, forKey: "inputMessage")
-        filter.setValue("H", forKey: "inputCorrectionLevel")
-        
-        guard let ciImage = filter.outputImage else { return nil }
-        
-        let transform = CGAffineTransform(scaleX: 10, y: 10)
-        let scaledImage = ciImage.transformed(by: transform)
-        
-        let rep = NSCIImageRep(ciImage: scaledImage)
-        let nsImage = NSImage(size: rep.size)
-        nsImage.addRepresentation(rep)
-        
-        return nsImage
     }
 }

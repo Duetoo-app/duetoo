@@ -277,10 +277,36 @@ class DisplayActivity : AppCompatActivity() {
         )
     }
     
+    override fun onStop() {
+        super.onStop()
+        closeSocketIfLeaving(
+            isDestroyed = false,
+            isTaskRemoved = false
+        )
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        networkClient?.disconnect()
+        closeSocketIfLeaving(
+            isDestroyed = true,
+            isTaskRemoved = false
+        )
         videoDecoder?.release()
+    }
+
+    private fun closeSocketIfLeaving(
+        isDestroyed: Boolean,
+        isTaskRemoved: Boolean
+    ) {
+        if (ReceiverExitPolicy.shouldCloseSocket(
+                isFinishing = isFinishing,
+                isDestroyed = isDestroyed,
+                isTaskRemoved = isTaskRemoved,
+                isChangingConfigurations = isChangingConfigurations
+            )
+        ) {
+            networkClient?.disconnect()
+        }
     }
     
     override fun onWindowFocusChanged(hasFocus: Boolean) {
