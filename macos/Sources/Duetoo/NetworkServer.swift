@@ -1,17 +1,30 @@
+// swiftlint:disable file_length type_body_length function_body_length cyclomatic_complexity
+// Spec 012 queue-serialized server — length from session routing + Spec 011 lifecycle.
 import Foundation
 import Network
 import DuetooCore
+import DuetooCrypto
 
 enum ReceiverDisconnectReason {
     case closed
     case timedOut
 }
 
+struct PairingPanelRequest: Equatable {
+    var deviceId: Data
+    var name: String
+    var address: String
+    var transport: DeviceTransport
+    var deadlineNanos: UInt64
+    var sessionKey: ObjectIdentifier
+}
+
+/// Owns sockets + HostSession state on a single serial queue (Spec 011/012).
 class NetworkServer {
     private let port: UInt16
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private var sessions: [ObjectIdentifier: InboundSession] = [:]
+    private var sessions: [ObjectIdentifier: HostSession] = [:]
     private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private var timedOutKeys: Set<ObjectIdentifier> = []
@@ -24,21 +37,44 @@ class NetworkServer {
     private let sendWatchdog: SendAckWatchdog
     private let monotonic: () -> UInt64
 
+    private let crypto: PairingCryptoProvider
+    private let store: TrustedDeviceStore
+    private let policy: PairingPolicy
+    private let budget: ConnectionBudget
+    private var identity: HostIdentity
+    private(set) var keychainAvailable: Bool
+    private var tickTimer: DispatchSourceTimer?
+
     var onTouchEvent: ((TouchEvent) -> Void)?
     var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
     var onReceiverDisconnected: ((ReceiverID, ReceiverDisconnectReason) -> Void)?
     var onReceiverReady: ((ReceiverID) -> Void)?
+    var onDeviceListChanged: (() -> Void)?
+    var onPairingRequest: ((PairingPanelRequest) -> Void)?
+    var onSecurityNotice: ((String) -> Void)?
+    var onReleaseMouse: (() -> Void)?
 
     init(
         port: UInt16,
         sendWatchdog: SendAckWatchdog = SendAckWatchdog(),
         monotonic: @escaping () -> UInt64 = {
             DispatchTime.now().uptimeNanoseconds
-        }
+        },
+        crypto: PairingCryptoProvider = CryptoKitPairingProvider(),
+        store: TrustedDeviceStore? = nil,
+        hostName: String = HostSupport.computerName()
     ) {
         self.port = port
         self.sendWatchdog = sendWatchdog
         self.monotonic = monotonic
+        self.crypto = crypto
+        let keychainStore = store ?? KeychainTrustedDeviceStore()
+        self.store = keychainStore
+        self.policy = PairingPolicy()
+        self.budget = ConnectionBudget()
+        let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
+        self.identity = loaded.0
+        self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
         queue.setSpecific(key: queueKey, value: 1)
     }
 
@@ -49,7 +85,13 @@ class NetworkServer {
 
     func disconnectAllClients() {
         onQueue {
-            Array(self.connections.values).forEach { $0.cancel() }
+            for (key, connection) in Array(self.connections) {
+                if let session = self.sessions[key] {
+                    let out = session.disconnect(reason: .macQuitting)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+                connection.cancel()
+            }
         }
     }
 
@@ -58,6 +100,123 @@ class NetworkServer {
             self?.broadcastOnQueue(videoData)
         }
     }
+
+    func openPairingWindow() {
+        onQueue {
+            self.policy.openWindow(now: self.monotonic())
+            self.notifyDeviceList()
+        }
+    }
+
+    func closePairingWindow() {
+        onQueue {
+            self.policy.closeWindow()
+            self.notifyDeviceList()
+        }
+    }
+
+    func pairingWindowRemainingSeconds() -> UInt64 {
+        var remaining: UInt64 = 0
+        onQueue {
+            remaining = self.policy.windowSnapshot(now: self.monotonic()).remainingSeconds
+        }
+        return remaining
+    }
+
+    func submitPairingCode(
+        sessionKey: ObjectIdentifier,
+        code: String,
+        permission: DevicePermission,
+        remember: Bool
+    ) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.submitCode(
+                code,
+                permission: permission,
+                remember: remember && self.keychainAvailable,
+                now: self.monotonic()
+            )
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.notifyDeviceList()
+        }
+    }
+
+    func rejectPairing(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.reject(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.notifyDeviceList()
+        }
+    }
+
+    func setPermission(deviceId: Data, permission: DevicePermission) {
+        onQueue {
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.setPermission(permission)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+            }
+            try? self.store.updatePermission(deviceId: deviceId, permission: permission)
+            self.notifyDeviceList()
+        }
+    }
+
+    func disconnectDevice(deviceId: Data) {
+        onQueue {
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.disconnect(reason: .disconnectedByMac)
+                    self.applyOutput(out, key: key, connection: connection)
+                    connection.cancel()
+                }
+            }
+            self.notifyDeviceList()
+        }
+    }
+
+    func forgetDevice(deviceId: Data) {
+        onQueue {
+            try? self.store.delete(deviceId: deviceId)
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.disconnect(reason: .trustRevoked)
+                    self.applyOutput(out, key: key, connection: connection)
+                    connection.cancel()
+                }
+            }
+            self.notifyDeviceList()
+        }
+    }
+
+    func deviceRows() -> [DeviceRow] {
+        var rows: [DeviceRow] = []
+        onQueue {
+            let connected: [ConnectedDeviceSnapshot] = self.sessions.values.compactMap { session in
+                guard let deviceId = session.deviceId, session.state != .closed else {
+                    return nil
+                }
+                guard session.isPendingApproval || session.isReady else { return nil }
+                return ConnectedDeviceSnapshot(
+                    deviceId: deviceId,
+                    name: session.deviceName,
+                    address: session.remoteAddress,
+                    transport: session.transport,
+                    permission: session.permission,
+                    isPending: session.isPendingApproval
+                )
+            }
+            let trusted = (try? self.store.list()) ?? []
+            rows = DeviceListPresenter.rows(connected: connected, trusted: trusted)
+        }
+        return rows
+    }
+
+    // MARK: - Queue helpers
 
     private func onQueue(_ work: @escaping () -> Void) {
         if DispatchQueue.getSpecific(key: queueKey) != nil {
@@ -95,6 +254,15 @@ class NetworkServer {
             keeper.start()
             reverseKeeper = keeper
             startSendWatchdog()
+            startTickTimer()
+            if !keychainAvailable {
+                let notice = onSecurityNotice
+                DispatchQueue.main.async {
+                    notice?(
+                        "Can't save trusted devices (Keychain unavailable)"
+                    )
+                }
+            }
         } catch {
             print("Failed to start server: \(error)")
         }
@@ -105,6 +273,8 @@ class NetworkServer {
         reverseKeeper = nil
         watchdogTimer?.cancel()
         watchdogTimer = nil
+        tickTimer?.cancel()
+        tickTimer = nil
         listener?.cancel()
         listener = nil
         connections.values.forEach { $0.cancel() }
@@ -123,8 +293,28 @@ class NetworkServer {
             switch state {
             case .ready:
                 let key = ObjectIdentifier(connection)
+                let address = self.endpointAddress(connection.endpoint)
+                guard self.budget.tryAdmit(address: address) else {
+                    print("Connection budget exceeded for \(address)")
+                    connection.cancel()
+                    return
+                }
+                let transport = DeviceTransport.infer(fromAddress: address)
+                let session = HostSession(
+                    remoteAddress: address,
+                    transport: transport,
+                    sessionToken: key,
+                    identity: self.identity,
+                    crypto: self.crypto,
+                    store: self.store,
+                    policy: self.policy,
+                    now: self.monotonic(),
+                    releaseUnauth: { [weak self] addr in
+                        self?.budget.release(address: addr)
+                    }
+                )
                 self.connections[key] = connection
-                self.sessions[key] = InboundSession()
+                self.sessions[key] = session
                 self.receiverIDs[key] = UUID().uuidString
                 self.startReceiving(connection)
             case .failed(let error):
@@ -166,7 +356,9 @@ class NetworkServer {
         let effective: ReceiverDisconnectReason =
             timedOutKeys.contains(key) ? .timedOut : reason
         connections.removeValue(forKey: key)
-        sessions.removeValue(forKey: key)
+        if let session = sessions.removeValue(forKey: key) {
+            policy.clearPending(session: session.sessionToken)
+        }
         receiverIDs.removeValue(forKey: key)
         pendingSendStarted.removeValue(forKey: key)
         timedOutKeys.remove(key)
@@ -174,17 +366,28 @@ class NetworkServer {
             let callback = onReceiverDisconnected
             DispatchQueue.main.async { callback?(receiverID, effective) }
         }
+        notifyDeviceList()
     }
 
     private func handleReceivedData(_ data: Data, on connection: NWConnection) {
         let key = ObjectIdentifier(connection)
         guard let session = sessions[key] else { return }
         let becameReady = !session.isReady
-        let result = session.receive(data)
-        if let reply = result.reply {
-            connection.send(content: reply, completion: .contentProcessed { [weak self, weak connection] error in
+        let result = session.receive(data, now: monotonic())
+        applyOutput(result, key: key, connection: connection, becameReady: becameReady)
+    }
+
+    private func applyOutput(
+        _ result: HostSessionOutput,
+        key: ObjectIdentifier,
+        connection: NWConnection,
+        becameReady: Bool = false
+    ) {
+        let session = sessions[key]
+        for frame in result.framesToSend {
+            connection.send(content: frame, completion: .contentProcessed { [weak self, weak connection] error in
                 if let error = error {
-                    print("Handshake send error: \(error)")
+                    print("Send error: \(error)")
                     connection?.cancel()
                     if let self, let connection {
                         self.queue.async { self.drop(connection, reason: .closed) }
@@ -192,21 +395,47 @@ class NetworkServer {
                 }
             })
         }
-        if let negotiated = result.negotiated {
-            let negotiatedCallback = onNegotiated
-            DispatchQueue.main.async {
-                negotiatedCallback?(negotiated.0, negotiated.1)
-            }
-            if case .ack = negotiated.1, becameReady, session.isReady,
-               let receiverID = receiverIDs[key] {
-                let ready = onReceiverReady
-                DispatchQueue.main.async { ready?(receiverID) }
+        for event in result.events {
+            switch event {
+            case .authenticated(let hello, let reply, _, _, _, _):
+                let negotiatedCallback = onNegotiated
+                DispatchQueue.main.async {
+                    negotiatedCallback?(hello, reply)
+                }
+                if case .ack = reply,
+                   becameReady || (session?.isReady == true),
+                   let receiverID = receiverIDs[key] {
+                    let ready = onReceiverReady
+                    DispatchQueue.main.async { ready?(receiverID) }
+                }
+                notifyDeviceList()
+            case .needsPairingPanel(
+                let deviceId, let name, let address, let transport, _, let deadline
+            ):
+                let request = PairingPanelRequest(
+                    deviceId: deviceId,
+                    name: name,
+                    address: address,
+                    transport: transport,
+                    deadlineNanos: deadline,
+                    sessionKey: key
+                )
+                let callback = onPairingRequest
+                DispatchQueue.main.async { callback?(request) }
+                notifyDeviceList()
+            case .permissionChanged:
+                notifyDeviceList()
+            case .shouldReleaseMouse:
+                let release = onReleaseMouse
+                DispatchQueue.main.async { release?() }
+            case .securityLog(let message):
+                DuetooLog.log(message)
+            case .closed:
+                notifyDeviceList()
             }
         }
         if !result.touches.isEmpty {
             moves.add(result.touches)
-            // Snapshot on the network queue so a concurrent nil from main
-            // cannot race the inject hop.
             let touch = onTouchEvent
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
@@ -216,11 +445,14 @@ class NetworkServer {
                 }
             }
         }
+        if result.closeConnection {
+            connection.cancel()
+        }
     }
 
     private func broadcastOnQueue(_ videoData: Data) {
         var packet = Data()
-        let magic: UInt32 = 0x56494446
+        let magic: UInt32 = 0x5649_4446
         withUnsafeBytes(of: magic.bigEndian) { packet.append(contentsOf: $0) }
         let size = UInt32(videoData.count)
         withUnsafeBytes(of: size.bigEndian) { packet.append(contentsOf: $0) }
@@ -228,6 +460,9 @@ class NetworkServer {
 
         let now = monotonic()
         for (key, connection) in Array(connections) {
+            guard let session = sessions[key], session.canReceiveVideo else {
+                continue
+            }
             if let started = pendingSendStarted[key],
                sendWatchdog.isTimedOut(startedAt: started, now: now) {
                 cancelForSendTimeout(key: key, connection: connection)
@@ -263,6 +498,26 @@ class NetworkServer {
         timer.resume()
     }
 
+    private func startTickTimer() {
+        tickTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = self.monotonic()
+            for (key, session) in Array(self.sessions) {
+                guard let connection = self.connections[key] else { continue }
+                let out = session.tick(now: now)
+                if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+            }
+            _ = self.policy.windowSnapshot(now: now)
+        }
+        tickTimer = timer
+        timer.resume()
+    }
+
     private func checkPendingSends() {
         let now = monotonic()
         for (key, started) in pendingSendStarted {
@@ -278,4 +533,23 @@ class NetworkServer {
         pendingSendStarted.removeValue(forKey: key)
         connection.cancel()
     }
+
+    private func notifyDeviceList() {
+        let callback = onDeviceListChanged
+        DispatchQueue.main.async { callback?() }
+    }
+
+    private func endpointAddress(_ endpoint: NWEndpoint) -> String {
+        if case .hostPort(let host, _) = endpoint {
+            return "\(host)"
+        }
+        return "\(endpoint)"
+    }
 }
+
+extension HostSupport {
+    static func computerName() -> String {
+        Host.current().localizedName ?? "Mac"
+    }
+}
+// swiftlint:enable file_length type_body_length function_body_length cyclomatic_complexity

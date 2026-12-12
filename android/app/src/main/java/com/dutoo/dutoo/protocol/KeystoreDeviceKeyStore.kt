@@ -1,0 +1,104 @@
+package com.dutoo.dutoo.protocol
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+
+/**
+ * Non-exportable ECDSA P-256 device key in Android Keystore (Spec 012 FR-020).
+ * Falls back to [SoftDeviceKeyStore] only when Keystore is unavailable (tests / broken devices).
+ */
+class KeystoreDeviceKeyStore(
+    context: Context,
+    private val prefsName: String = "duetoo_device_v2"
+) : DeviceKeyStore {
+    private val prefs = context.applicationContext.getSharedPreferences(
+        prefsName,
+        Context.MODE_PRIVATE
+    )
+    private val alias = "duetoo.device.v2"
+    private val softFallback: SoftDeviceKeyStore?
+
+    init {
+        softFallback = try {
+            ensureKey()
+            null
+        } catch (_: Exception) {
+            SoftDeviceKeyStore(deviceId = loadOrCreateDeviceId())
+        }
+    }
+
+    override fun deviceId(): ByteArray =
+        softFallback?.deviceId() ?: loadOrCreateDeviceId()
+
+    override fun publicKey(): ByteArray {
+        softFallback?.let { return it.publicKey() }
+        val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
+        val entry = ks.getCertificate(alias).publicKey as ECPublicKey
+        val x = entry.w.affineX.toByteArray().toFixed(32)
+        val y = entry.w.affineY.toByteArray().toFixed(32)
+        return byteArrayOf(0x04) + x + y
+    }
+
+    override fun sign(message: ByteArray): ByteArray {
+        softFallback?.let { return it.sign(message) }
+        val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
+        val key = ks.getKey(alias, null)
+        val sig = Signature.getInstance("SHA256withECDSA")
+        sig.initSign(key as java.security.PrivateKey)
+        sig.update(message)
+        return PairingCrypto.derToRaw(sig.sign())
+    }
+
+    private fun ensureKey() {
+        val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
+        if (ks.containsAlias(alias)) return
+        val kpg = KeyPairGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_EC,
+            "AndroidKeyStore"
+        )
+        val builder = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+        )
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(false)
+        try {
+            builder.setIsStrongBoxBacked(true)
+        } catch (_: Exception) {
+            // MatePad may lack StrongBox — fall through to TEE/software.
+        }
+        kpg.initialize(builder.build())
+        kpg.generateKeyPair()
+        loadOrCreateDeviceId()
+    }
+
+    private fun loadOrCreateDeviceId(): ByteArray {
+        val existing = prefs.getString("device_id_hex", null)
+        if (existing != null) {
+            return existing.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        }
+        val id = PairingCrypto.randomBytes(16)
+        prefs.edit().putString(
+            "device_id_hex",
+            id.joinToString("") { "%02x".format(it) }
+        ).apply()
+        return id
+    }
+
+    private fun ByteArray.toFixed(size: Int): ByteArray {
+        var bytes = this
+        if (bytes.size > size && bytes[0] == 0.toByte()) {
+            bytes = bytes.copyOfRange(1, bytes.size)
+        }
+        if (bytes.size == size) return bytes
+        if (bytes.size > size) return bytes.copyOfRange(bytes.size - size, bytes.size)
+        return ByteArray(size - bytes.size) + bytes
+    }
+}

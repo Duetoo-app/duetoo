@@ -1,0 +1,362 @@
+import XCTest
+@testable import DuetooCore
+import DuetooCrypto
+
+final class HostSessionTests: XCTestCase {
+    private var crypto: ScriptedCrypto!
+    private var store: InMemoryTrustedDeviceStore!
+    private var policy: PairingPolicy!
+    private var identity: HostIdentity!
+    private var vectors: PairingVectors!
+    private var now: UInt64 = 1_000_000_000
+
+    override func setUpWithError() throws {
+        vectors = try PairingVectorLoader.load()
+        crypto = ScriptedCrypto()
+        store = InMemoryTrustedDeviceStore()
+        policy = PairingPolicy()
+        identity = HostIdentity(
+            hostId: vectors.ids.hostId.hexData,
+            privateKey: vectors.keys.hostPriv.hexData,
+            publicKey: vectors.keys.hostPub.hexData,
+            hostName: vectors.ids.hostName
+        )
+    }
+
+    func test_unauthenticatedSocketNeverYieldsVideoOrTouches() {
+        let session = makeSession()
+        XCTAssertFalse(session.canReceiveVideo)
+        let touch = makeTouchPacket()
+        let out = session.receive(touch, now: now)
+        XCTAssertTrue(out.touches.isEmpty)
+        XCTAssertFalse(session.canReceiveVideo)
+    }
+
+    func test_v1HelloGetsHerr0002() {
+        let session = makeSession()
+        let hello = Handshake.encodeHello(HelloMessage(
+            version: 1,
+            widthPx: 1920,
+            heightPx: 1080,
+            densityDpi: 160,
+            profiles: [AvcProfile(profile: 100, level: 40)]
+        ))
+        let out = session.receive(hello, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.first.map { [UInt8]($0) },
+            herrBytes(code: 2)
+        )
+        XCTAssertNil(session.hello)
+        XCTAssertFalse(session.isReady)
+    }
+
+    func test_unknownDeviceWithoutWindowGetsHerr0003() {
+        let session = makeSession()
+        var out = session.receive(helloV2(), now: now)
+        out.merge(session.receive(vectors.frames.IDENT.hexData, now: now))
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 3)
+        )
+    }
+
+    func test_busyWhenAnotherPending() {
+        policy.openWindow(now: now)
+        let keepFirst = NSObject()
+        let keepSecond = NSObject()
+        let first = makeSession(token: ObjectIdentifier(keepFirst))
+        _ = first.receive(helloV2(), now: now)
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = first.receive(vectors.frames.IDENT.hexData, now: now)
+
+        let second = makeSession(token: ObjectIdentifier(keepSecond))
+        var out = second.receive(helloV2(), now: now)
+        // Different device IDENT
+        var ident = vectors.payloads.IDENT.hexData
+        // flip first deviceId byte
+        ident[0] = 0xAA
+        // rebuild frame
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .ident, payload: ident)
+        )
+        out.merge(second.receive(frame, now: now))
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 8)
+        )
+        _ = keepFirst
+        _ = keepSecond
+    }
+
+    func test_correctCodeAccepts() throws {
+        let session = pairedPending()
+        let sas = vectors.derived.sas
+        let out = session.submitCode(
+            PairingCrypto.formatSAS(sas),
+            permission: .viewOnly,
+            remember: true,
+            now: now
+        )
+        XCTAssertTrue(session.canReceiveVideo)
+        XCTAssertTrue(session.isReady)
+        XCTAssertTrue(
+            out.events.contains(where: {
+                if case .authenticated = $0 { return true }
+                return false
+            })
+        )
+        XCTAssertEqual(try store.get(deviceId: vectors.ids.deviceId.hexData)?.permission, .viewOnly)
+    }
+
+    func test_wrongCodeThreeTimesLocksOut() {
+        let session = pairedPending()
+        _ = session.submitCode("000000", permission: .viewOnly, remember: false, now: now)
+        _ = session.submitCode("000001", permission: .viewOnly, remember: false, now: now)
+        let out = session.submitCode(
+            "000002",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 6)
+        )
+        XCTAssertTrue(policy.isBlocked(key: "10.0.0.5", now: now))
+    }
+
+    func test_codeExpiresAt60s() {
+        let session = pairedPending()
+        let later = now + 61_000_000_000
+        let out = session.tick(now: later)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 5)
+        )
+    }
+
+    func test_trustedReconnectHappyPath() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        var out = session.receive(helloV2(), now: now)
+        out.merge(session.receive(vectors.frames.IDENT.hexData, now: now))
+        XCTAssertEqual(session.state, .challenged)
+        // Build a fresh valid PROOF against challenge nonce
+        let proof = try makeProof(for: session)
+        out.merge(session.receive(proof, now: now))
+        XCTAssertTrue(session.canReceiveVideo)
+        XCTAssertEqual(session.permission, .control)
+    }
+
+    func test_trustedWrongKeyFails() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        // Wrong signature
+        let bad = AuthFrames.encode(
+            AuthFrames.Frame(type: .proof, payload: Data(repeating: 1, count: 64))
+        )
+        let out = session.receive(bad, now: now)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    func test_viewOnlyDropsTouchBytesButKeepsFraming() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        let out = session.receive(makeTouchPacket(), now: now)
+        XCTAssertTrue(out.touches.isEmpty)
+        XCTAssertTrue(session.canReceiveVideo)
+    }
+
+    func test_permissionChangeAppliesToNextPacket() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        let change = session.setPermission(.control)
+        XCTAssertTrue(
+            change.events.contains(where: {
+                if case .permissionChanged(.control) = $0 { return true }
+                return false
+            })
+        )
+        let out = session.receive(makeTouchPacket(), now: now)
+        XCTAssertEqual(out.touches.count, 1)
+        let down = session.setPermission(.viewOnly)
+        XCTAssertTrue(
+            down.events.contains(where: {
+                if case .shouldReleaseMouse = $0 { return true }
+                return false
+            })
+        )
+    }
+
+    func test_revokeEndsSession() throws {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .control,
+            remember: true,
+            now: now
+        )
+        XCTAssertNotNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
+        let out = session.forgetAndDisconnect(now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
+    }
+
+    func test_preAuthByteBudget() {
+        let session = makeSession()
+        let junk = Data(repeating: 0xAB, count: 2049)
+        let out = session.receive(junk, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_onlyAuthenticatedBecomesReadyReceiver() {
+        let session = makeSession()
+        XCTAssertFalse(session.isReady)
+        policy.openWindow(now: now)
+        _ = pairedPending(session: session)
+        XCTAssertFalse(session.isReady)
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertTrue(session.isReady)
+    }
+
+    func test_commitMismatchRejected() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        var reveal = vectors.payloads.REVEAL.hexData
+        reveal[10] ^= 0xFF // corrupt ephC so commit fails
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .reveal, payload: reveal)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    // MARK: - Helpers
+
+    private func makeSession(
+        token: ObjectIdentifier = ObjectIdentifier(NSObject())
+    ) -> HostSession {
+        HostSession(
+            remoteAddress: "10.0.0.5",
+            transport: .wifi,
+            sessionToken: token,
+            identity: identity,
+            crypto: crypto,
+            store: store,
+            policy: policy,
+            now: now
+        )
+    }
+
+    private func helloV2() -> Data {
+        Handshake.encodeHello(HelloMessage(
+            version: 2,
+            widthPx: 2560,
+            heightPx: 1600,
+            densityDpi: 280,
+            profiles: [AvcProfile(profile: 100, level: 40)]
+        ))
+    }
+
+    private func pairedPending(session: HostSession? = nil) -> HostSession {
+        policy.openWindow(now: now)
+        let session = session ?? makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        // REVEAL from vectors uses matching ephC/sig for the vector offer.
+        // Our offer used scripted ephH + nonceH from vectors, so transcript matches.
+        _ = session.receive(vectors.frames.REVEAL.hexData, now: now)
+        XCTAssertEqual(session.state, .pendingApproval)
+        return session
+    }
+
+    private func makeProof(for session: HostSession) throws -> Data {
+        // Sign with device key over nonces from vectors (scripted).
+        let message = PairingCrypto.deviceReauthMessage(
+            nonceC: vectors.ids.nonceC.hexData,
+            nonceH: vectors.ids.nonceH.hexData,
+            deviceId: vectors.ids.deviceId.hexData,
+            hostId: vectors.ids.hostId.hexData
+        )
+        let sig = try crypto.sign(
+            privateKey: vectors.keys.devicePriv.hexData,
+            message: message
+        )
+        return AuthFrames.encode(
+            AuthFrames.Frame(type: .proof, payload: sig)
+        )
+    }
+
+    private func makeTouchPacket() -> Data {
+        var data = Data([0x00]) // down
+        func appendFloat(_ value: Float) {
+            var be = value.bitPattern.bigEndian
+            data.append(Data(bytes: &be, count: 4))
+        }
+        appendFloat(0.5)
+        appendFloat(0.5)
+        appendFloat(1.0)
+        return data
+    }
+
+    private func herrBytes(code: UInt16) -> [UInt8] {
+        [UInt8](Handshake.encodeReply(.error(code: code)))
+    }
+}
+
+private extension HostSessionOutput {
+    mutating func merge(_ other: HostSessionOutput) {
+        framesToSend.append(contentsOf: other.framesToSend)
+        events.append(contentsOf: other.events)
+        touches.append(contentsOf: other.touches)
+        closeConnection = closeConnection || other.closeConnection
+    }
+}

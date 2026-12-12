@@ -1,7 +1,9 @@
+// swiftlint:disable type_body_length
 import Cocoa
 import VideoToolbox
 import DuetooCore
 
+// Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var virtualDisplayManager: VirtualDisplayManager?
@@ -18,6 +20,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     private var sessionGeneration = 0
+    private var pairingPanel: PairingPanelController?
+    private var keychainNotice: String?
+    private var menuRefreshTimer: Timer?
 
     private var isTerminating: Bool { quitController.isTerminating }
 
@@ -114,16 +119,25 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateMenu() {
+        let rows = networkServer?.deviceRows() ?? []
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
         statusItem?.menu = StatusMenuBuilder.build(
-            isStreaming: isStreaming,
-            plan: currentPlan(),
+            model: StatusMenuModel(
+                isStreaming: isStreaming,
+                plan: currentPlan(),
+                deviceRows: rows,
+                pairingWindowSeconds: remaining,
+                keychainNotice: keychainNotice
+            ),
             actions: StatusMenuActions(
                 stopStreaming: #selector(stopStreaming),
                 startMatched: #selector(startStreamingMatched),
                 startHiDPI: #selector(startStreamingHiDPI),
                 showQRCode: #selector(showQRCode),
                 showAbout: #selector(showAbout),
-                quit: #selector(quit)
+                quit: #selector(quit),
+                pairNewDevice: #selector(pairNewDevice),
+                deviceAction: #selector(deviceMenuAction(_:))
             )
         )
     }
@@ -137,6 +151,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func wireNetworkServer(_ server: NetworkServer) {
         // NetworkServer already hops callbacks to main.
+        if !server.keychainAvailable {
+            keychainNotice = "Can't save trusted devices (Keychain unavailable)"
+        }
         server.onNegotiated = { [weak self] hello, reply in
             guard let self = self else { return }
             if case .ack = reply {
@@ -162,6 +179,94 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.routeLifecycle(.receiverClosed(id))
             }
         }
+        server.onDeviceListChanged = { [weak self] in
+            self?.updateMenu()
+        }
+        server.onPairingRequest = { [weak self] request in
+            self?.presentPairingPanel(request)
+        }
+        server.onSecurityNotice = { [weak self] message in
+            self?.keychainNotice = message
+            self?.updateMenu()
+        }
+        server.onReleaseMouse = { [weak self] in
+            self?.touchInjector?.releaseIfDragging()
+        }
+        menuRefreshTimer?.invalidate()
+        menuRefreshTimer = Timer.scheduledTimer(
+            withTimeInterval: 1,
+            repeats: true
+        ) { [weak self] _ in
+            guard let self, (self.networkServer?.pairingWindowRemainingSeconds() ?? 0) > 0
+            else { return }
+            self.updateMenu()
+        }
+    }
+
+    @objc private func pairNewDevice() {
+        networkServer?.openPairingWindow()
+        updateMenu()
+        HostSupport.showInfoAlert(
+            title: "Pairing window open",
+            message: "Connect the tablet within 2 minutes. It will show a code to type here."
+        )
+    }
+
+    private func presentPairingPanel(_ request: PairingPanelRequest) {
+        pairingPanel?.close()
+        let panel = PairingPanelController(
+            request: request,
+            onSubmit: { [weak self] key, code, permission, remember in
+                self?.networkServer?.submitPairingCode(
+                    sessionKey: key,
+                    code: code,
+                    permission: permission,
+                    remember: remember
+                )
+                self?.pairingPanel?.close()
+                self?.pairingPanel = nil
+                self?.updateMenu()
+            },
+            onReject: { [weak self] key in
+                self?.networkServer?.rejectPairing(sessionKey: key)
+                self?.pairingPanel = nil
+                self?.updateMenu()
+            }
+        )
+        pairingPanel = panel
+        panel.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func deviceMenuAction(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? DeviceMenuCommand else {
+            return
+        }
+        switch command.action {
+        case .setViewOnly:
+            networkServer?.setPermission(
+                deviceId: command.deviceId,
+                permission: .viewOnly
+            )
+            touchInjector?.releaseIfDragging()
+        case .setControl:
+            networkServer?.setPermission(
+                deviceId: command.deviceId,
+                permission: .control
+            )
+        case .disconnect:
+            networkServer?.disconnectDevice(deviceId: command.deviceId)
+            touchInjector?.releaseIfDragging()
+        case .forget:
+            networkServer?.forgetDevice(deviceId: command.deviceId)
+            touchInjector?.releaseIfDragging()
+        case .enterCode:
+            break
+        case .reject:
+            // Pending reject is handled via panel / forget of pending session.
+            break
+        }
+        updateMenu()
     }
 
     @objc private func startStreamingMatched() {
@@ -334,3 +439,4 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 }
+// swiftlint:enable type_body_length
