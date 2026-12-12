@@ -1,6 +1,12 @@
 import Cocoa
 import DuetooCore
 
+enum StatusMenuItemTag {
+    /// Tags the "Pair New Device…" item for in-place countdown updates.
+    static let pairNewDevice = 710_012
+    static let pauseIncoming = 710_013
+}
+
 struct StatusMenuActions {
     let stopStreaming: Selector
     let startMatched: Selector
@@ -8,20 +14,54 @@ struct StatusMenuActions {
     let showQRCode: Selector
     let showAbout: Selector
     let quit: Selector
+    let pairNewDevice: Selector
+    let pauseIncomingRequests: Selector
+    let deviceAction: Selector
+}
+
+struct StatusMenuModel {
+    var isStreaming: Bool
+    var plan: DisplayPlan
+    var deviceRows: [DeviceRow]
+    var pairingWindowSeconds: UInt64
+    var keychainNotice: String?
+    var incomingRequestsPaused: Bool = false
 }
 
 enum StatusMenuBuilder {
     static func build(
-        isStreaming: Bool,
-        plan: DisplayPlan,
+        model: StatusMenuModel,
         actions: StatusMenuActions
     ) -> NSMenu {
+        let isStreaming = model.isStreaming
+        let plan = model.plan
+        let deviceRows = model.deviceRows
+        let pairingWindowSeconds = model.pairingWindowSeconds
+        let keychainNotice = model.keychainNotice
+        let incomingPaused = model.incomingRequestsPaused
         let menu = NSMenu()
         if isStreaming {
             appendStreamingItems(menu, actions: actions)
         } else {
             appendIdleItems(menu, plan: plan, actions: actions)
         }
+        menu.addItem(NSMenuItem.separator())
+        appendDevices(
+            menu,
+            rows: deviceRows,
+            pairingWindowSeconds: pairingWindowSeconds,
+            keychainNotice: keychainNotice,
+            actions: actions
+        )
+        menu.addItem(NSMenuItem.separator())
+        let pauseItem = NSMenuItem(
+            title: "Pause incoming requests",
+            action: actions.pauseIncomingRequests,
+            keyEquivalent: ""
+        )
+        pauseItem.tag = StatusMenuItemTag.pauseIncoming
+        pauseItem.state = incomingPaused ? .on : .off
+        menu.addItem(pauseItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(
             NSMenuItem(title: "About", action: actions.showAbout, keyEquivalent: "")
@@ -81,4 +121,102 @@ enum StatusMenuBuilder {
             )
         )
     }
+
+    private static func appendDevices(
+        _ menu: NSMenu,
+        rows: [DeviceRow],
+        pairingWindowSeconds: UInt64,
+        keychainNotice: String?,
+        actions: StatusMenuActions
+    ) {
+        let header = NSMenuItem(title: "Devices", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        menu.addItem(header)
+
+        if let keychainNotice {
+            let notice = NSMenuItem(
+                title: keychainNotice,
+                action: nil,
+                keyEquivalent: ""
+            )
+            notice.isEnabled = false
+            menu.addItem(notice)
+        }
+
+        if rows.isEmpty {
+            let empty = NSMenuItem(
+                title: "No devices yet. Choose Pair New Device…",
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            menu.addItem(empty)
+        } else {
+            for row in rows {
+                let item = NSMenuItem(
+                    title: "\(bullet(for: row)) \(row.name)    \(row.subtitle)",
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                item.submenu = deviceSubmenu(row: row, actions: actions)
+                menu.addItem(item)
+            }
+        }
+
+        let pairItem = NSMenuItem(
+            title: PairingMenuTitles.pairNewDevice(
+                remainingSeconds: pairingWindowSeconds
+            ),
+            action: actions.pairNewDevice,
+            keyEquivalent: ""
+        )
+        pairItem.tag = StatusMenuItemTag.pairNewDevice
+        menu.addItem(pairItem)
+    }
+
+    private static func bullet(for row: DeviceRow) -> String {
+        switch row.status {
+        case .connected: return "●"
+        case .trusted: return "○"
+        case .pendingApproval: return "◌"
+        }
+    }
+
+    private static func deviceSubmenu(
+        row: DeviceRow,
+        actions: StatusMenuActions
+    ) -> NSMenu {
+        let submenu = NSMenu()
+        for action in row.actions {
+            let title: String
+            switch action {
+            case .setViewOnly: title = "View only"
+            case .setControl: title = "Allow control"
+            case .disconnect: title = "Disconnect"
+            case .forget: title = "Forget Device…"
+            case .enterCode: title = "Enter Code…"
+            case .reject: title = "Reject"
+            }
+            let item = NSMenuItem(
+                title: title,
+                action: actions.deviceAction,
+                keyEquivalent: ""
+            )
+            item.representedObject = DeviceMenuCommand(
+                deviceId: row.deviceId,
+                action: action
+            )
+            if (action == .setViewOnly && row.permission == .viewOnly)
+                || (action == .setControl && row.permission == .control) {
+                item.state = .on
+            }
+            submenu.addItem(item)
+        }
+        return submenu
+    }
+}
+
+struct DeviceMenuCommand {
+    var deviceId: Data
+    var action: DeviceRowAction
 }

@@ -1,0 +1,54 @@
+{
+  "version": 2,
+  "labels": {
+    "qrKey": "DUETOO-v2/qr-key",
+    "qrProof": "DUETOO-v2/qr-proof",
+    "hostFp": "DUETOO-v2/host-fp"
+  },
+  "keys": {
+    "hostPub": "047cf27b188d034f7e8a52380304b51ac3c08969e277f21b35a60b48fc4766997807775510db8ed040293d9ac69f7430dbba7dade63ce982299e04b79d227873d1",
+    "deviceId": "0102030405060708090a0b0c0d0e0f10",
+    "hostId": "1112131415161718191a1b1c1d1e1f20",
+    "nonceC": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+    "nonceH": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+    "transcript": "ffedd75fc2a3b0ac819a7fd8499173fe8ba8e9f8086cde5e0ecac617f678aa24"
+  },
+  "qr": {
+    "qid": "aaaaaaaaaaaaaaaa",
+    "qrToken": "0123456789abcdef0123456789abcdef",
+    "qrTokenBase64Url": "ASNFZ4mrze8BI0VniavN7w",
+    "ttlSec": 90
+  },
+  "derived": {
+    "qrKey": "dec9b8437be87aed540d72c1c734b1c52185a0ef9391d5a561fdcd1737ad32a6",
+    "proof": "0432a58a8d0466becea97f7778dc37ddaa1efc6a347a88e54932b4b97b89cd07",
+    "fp": "b238a9498841928c8bcaf247f171809b"
+  },
+  "payloads": {
+    "QR_PROOF": "aaaaaaaaaaaaaaaa0432a58a8d0466becea97f7778dc37ddaa1efc6a347a88e54932b4b97b89cd07"
+  },
+  "frames": {
+    "QR_PROOF": "44415554040028aaaaaaaaaaaaaaaa0432a58a8d0466becea97f7778dc37ddaa1efc6a347a88e54932b4b97b89cd07"
+  },
+  "uri": {
+    "ipv4": "duetoo://pair?v=2&a=192.168.1.5&p=7100&id=1112131415161718191a1b1c1d1e1f20&fp=b238a9498841928c8bcaf247f171809b&qid=aaaaaaaaaaaaaaaa&t=ASNFZ4mrze8BI0VniavN7w&e=90",
+    "ipv6": "duetoo://pair?v=2&a=[2001:db8::1]&p=7100&id=1112131415161718191a1b1c1d1e1f20&fp=b238a9498841928c8bcaf247f171809b&qid=aaaaaaaaaaaaaaaa&t=ASNFZ4mrze8BI0VniavN7w&e=90"
+  },
+  "parse": {
+    "ipv4": {
+      "version": 2,
+      "address": "192.168.1.5",
+      "port": 7100,
+      "hostId": "1112131415161718191a1b1c1d1e1f20",
+      "fp": "b238a9498841928c8bcaf247f171809b",
+      "qid": "aaaaaaaaaaaaaaaa",
+      "token": "0123456789abcdef0123456789abcdef",
+      "ttlSec": 90
+    }
+  },
+  "errors": {
+    "wrongVersion": "duetoo://pair?v=1&a=1.2.3.4&p=7100&id=1112131415161718191a1b1c1d1e1f20&fp=b238a9498841928c8bcaf247f171809b&qid=aaaaaaaaaaaaaaaa&t=ASNFZ4mrze8BI0VniavN7w&e=90",
+    "missingToken": "duetoo://pair?v=2&a=192.168.1.5&p=7100&id=1112131415161718191a1b1c1d1e1f20&fp=b238a9498841928c8bcaf247f171809b&qid=aaaaaaaaaaaaaaaa&e=90",
+    "notPairScheme": "duetoo://192.168.1.5:7100"
+  }
+}

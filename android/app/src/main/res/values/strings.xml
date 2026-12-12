@@ -1,23 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Duetoo</string>
-    <string name="tagline">Your Mac, on the glass in your hands. One desk, two surfaces.</string>
-    <string name="same_network_hint">Keep this tablet on the same Wi-Fi as the Mac, then open Duetoo from the menu bar.</string>
-    <string name="connect_title">Find your Mac</string>
-    <string name="connect_subtitle">Use the address from the Mac menu, or let Duetoo look for it.</string>
+    <string name="tagline">Your host desktop, on the glass in your hands. One desk, two surfaces.</string>
+    <string name="same_network_hint">Keep this tablet on the same Wi-Fi as the host, then open Duetoo on the host.</string>
+    <string name="connect_title">Find a host</string>
+    <string name="connect_subtitle">Use the address from the host, or let Duetoo look for it.</string>
     <string name="connect">Connect</string>
     <string name="disconnect">Disconnect</string>
-    <string name="enter_ip">Enter Mac IP Address</string>
+    <string name="enter_ip">Enter host IP address</string>
     <string name="scan_qr">Scan QR Code</string>
+    <string name="qr_scan_hint">Scan the QR code shown on the host</string>
+    <string name="qr_camera_permission_rationale">Camera access is needed to scan the host pairing code. You can still connect by typing the address or entering the 6-digit code.</string>
+    <string name="qr_open_settings">Open settings</string>
+    <string name="qr_camera_unavailable">Camera unavailable</string>
+    <string name="qr_pair_confirm_title">Connect with QR?</string>
     <string name="connecting">Connecting…</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
-    <string name="connection_failed">Can’t reach %1$s. Open Duetoo on the Mac and stay on the same Wi-Fi.</string>
-    <string name="waiting_for_stream">Connected. On the Mac, choose Start Streaming.</string>
+    <string name="connection_failed">Can’t reach %1$s. Open Duetoo on the host and stay on the same Wi-Fi.</string>
+    <string name="waiting_for_stream">Connected — waiting for host to start streaming</string>
     <string name="ip_hint">192.168.1.100:7100</string>
     <string name="auto_discover">Auto Discover</string>
     <string name="use_usb">Connect with cable</string>
-    <string name="cable_debugging">USB debugging is off. Turn it on, allow this Mac, then try the cable again.</string>
-    <string name="cable_tunnel">The cable is connected, but Duetoo on the Mac has not opened the tunnel. Open Duetoo from the menu bar and try again.</string>
+    <string name="cable_debugging">USB debugging is off. Turn it on, allow this host, then try the cable again.</string>
+    <string name="cable_tunnel">The cable is connected, but Duetoo on the host has not opened the tunnel. Open Duetoo on the host and try again.</string>
     <string name="settings">Settings</string>
+    <string name="view_only">View only</string>
+    <string name="view_only_hint">View only — allow control from the host</string>
+    <string name="pairing_enter_code">Enter this code on the host</string>
+    <string name="pairing_waiting">Waiting for the host…</string>
+    <string name="saved_hosts_title">Saved hosts</string>
+    <string name="saved_hosts_empty">No saved hosts yet. Connect to a host to see it here.</string>
+    <string name="saved_host_forget">Forget</string>
+    <string name="saved_host_reconnect">Reconnect</string>
+    <string name="saved_host_forget_confirm">Forget %1$s? You\'ll need to pair again next time.</string>
+    <string name="saved_host_forgot">Forgot %1$s</string>
 </resources>
