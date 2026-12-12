@@ -1,6 +1,6 @@
 import Foundation
 
-/// All pairing / pre-auth budgets in one value (FR-050).
+/// All pairing / pre-auth budgets in one value (FR-050 / §5.4).
 public struct PairingLimits: Equatable, Sendable {
     public var pairingWindowSeconds: UInt64
     public var pendingRequestSeconds: UInt64
@@ -18,6 +18,18 @@ public struct PairingLimits: Equatable, Sendable {
     public var maxTrustedDevices: Int
     public var maxDeviceNameBytes: Int
     public var maxDautPayload: Int
+    // Revision 2
+    public var incomingPromptTimeoutSeconds: UInt64
+    public var incomingQueueMax: Int
+    public var incomingQueueWaitSeconds: UInt64
+    public var incomingDeclineCooldownSeconds: UInt64
+    public var incomingPromptRateMax: Int
+    public var incomingPromptRateWindowSeconds: UInt64
+    public var qrTokenSeconds: UInt64
+    public var qrProofFailuresPerWindow: Int
+    public var qrProofFailureWindowSeconds: UInt64
+    public var qrProofBlockSeconds: UInt64
+    public var waitingForStreamOverlayMillis: UInt64
 
     public init(
         pairingWindowSeconds: UInt64 = 120,
@@ -35,7 +47,18 @@ public struct PairingLimits: Equatable, Sendable {
         maxPendingPairingRequests: Int = 1,
         maxTrustedDevices: Int = 32,
         maxDeviceNameBytes: Int = 32,
-        maxDautPayload: Int = 512
+        maxDautPayload: Int = 512,
+        incomingPromptTimeoutSeconds: UInt64 = 30,
+        incomingQueueMax: Int = 3,
+        incomingQueueWaitSeconds: UInt64 = 90,
+        incomingDeclineCooldownSeconds: UInt64 = 60,
+        incomingPromptRateMax: Int = 6,
+        incomingPromptRateWindowSeconds: UInt64 = 60,
+        qrTokenSeconds: UInt64 = 90,
+        qrProofFailuresPerWindow: Int = 5,
+        qrProofFailureWindowSeconds: UInt64 = 60,
+        qrProofBlockSeconds: UInt64 = 5 * 60,
+        waitingForStreamOverlayMillis: UInt64 = 700
     ) {
         self.pairingWindowSeconds = pairingWindowSeconds
         self.pendingRequestSeconds = pendingRequestSeconds
@@ -53,6 +76,17 @@ public struct PairingLimits: Equatable, Sendable {
         self.maxTrustedDevices = maxTrustedDevices
         self.maxDeviceNameBytes = maxDeviceNameBytes
         self.maxDautPayload = maxDautPayload
+        self.incomingPromptTimeoutSeconds = incomingPromptTimeoutSeconds
+        self.incomingQueueMax = incomingQueueMax
+        self.incomingQueueWaitSeconds = incomingQueueWaitSeconds
+        self.incomingDeclineCooldownSeconds = incomingDeclineCooldownSeconds
+        self.incomingPromptRateMax = incomingPromptRateMax
+        self.incomingPromptRateWindowSeconds = incomingPromptRateWindowSeconds
+        self.qrTokenSeconds = qrTokenSeconds
+        self.qrProofFailuresPerWindow = qrProofFailuresPerWindow
+        self.qrProofFailureWindowSeconds = qrProofFailureWindowSeconds
+        self.qrProofBlockSeconds = qrProofBlockSeconds
+        self.waitingForStreamOverlayMillis = waitingForStreamOverlayMillis
     }
 
     public static let `default` = PairingLimits()

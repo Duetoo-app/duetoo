@@ -11,6 +11,7 @@ public enum AuthFrames {
         case ident = 0x01
         case reveal = 0x02
         case proof = 0x03
+        case qrProof = 0x04
         case abort = 0x0F
         case offer = 0x11
         case accept = 0x12
@@ -30,6 +31,8 @@ public enum AuthFrames {
         case authFailed = 0x0007
         case busy = 0x0008
         case rateLimited = 0x0009
+        case qrInvalid = 0x000A
+        case qrExpired = 0x000B
     }
 
     public enum SessionEndReason: UInt8, Equatable, Sendable {
@@ -317,6 +320,30 @@ public enum AuthFrames {
         public static func decode(_ payload: Data) -> Proof? {
             guard payload.count == 64 else { return nil }
             return Proof(sig: payload)
+        }
+    }
+
+    /// QR_PROOF payload: qid[8] ‖ proof[32] (exactly 40 bytes).
+    public struct QrProof: Equatable, Sendable {
+        public var qid: Data
+        public var proof: Data
+
+        public init(qid: Data, proof: Data) {
+            self.qid = qid
+            self.proof = proof
+        }
+
+        public func encode() -> Data? {
+            guard qid.count == 8, proof.count == 32 else { return nil }
+            return qid + proof
+        }
+
+        public static func decode(_ payload: Data) -> QrProof? {
+            guard payload.count == 40 else { return nil }
+            return QrProof(
+                qid: payload.prefix(8),
+                proof: payload.suffix(32)
+            )
         }
     }
 

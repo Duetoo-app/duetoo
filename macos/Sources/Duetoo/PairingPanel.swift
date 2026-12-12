@@ -1,195 +1,590 @@
-// swiftlint:disable function_body_length
+// swiftlint:disable file_length type_body_length
 import AppKit
 import DuetooCore
+import SwiftUI
 
-/// Floating panel: type the tablet SAS, pick permission, Remember.
+@MainActor
+final class PairingPanelViewModel: ObservableObject {
+    @Published var model: PairingPanelModel
+    let openReason: PairingPanelOpenReason
+    var hasPendingSession: Bool
+
+    init(
+        model: PairingPanelModel,
+        openReason: PairingPanelOpenReason,
+        hasPendingSession: Bool
+    ) {
+        self.model = model
+        self.openReason = openReason
+        self.hasPendingSession = hasPendingSession
+    }
+
+    func showWrongCode(triesLeft: Int) {
+        model.applyWrongCode(remaining: triesLeft)
+    }
+
+    func showInvalidInput() {
+        model.applyInvalidInput()
+    }
+
+    func updateCountdown(remainingSeconds: UInt64) {
+        model.updateCountdown(remainingSeconds: remainingSeconds)
+    }
+
+    func updateQrCountdown(remainingSeconds: UInt64) {
+        model.updateQrCountdown(remainingSeconds: remainingSeconds)
+    }
+}
+
+struct PairingPanelView: View {
+    @ObservedObject var viewModel: PairingPanelViewModel
+    @FocusState private var codeFocused: Bool
+    var onPair: () -> Void
+    var onDecline: () -> Void
+    var onClose: () -> Void
+    var onNewQRCode: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            tabBar
+            if viewModel.model.tab == .enterCode {
+                enterCodeTab
+            } else {
+                scanQRTab
+            }
+            permissionPill
+            toggles
+            footerButtons
+        }
+        .padding(20)
+        .frame(width: 460)
+        .background(BrandTheme.ink)
+        .onAppear {
+            if viewModel.model.tab == .enterCode {
+                codeFocused = true
+            }
+        }
+        .onExitCommand { onDecline() }
+    }
+
+    private var header: some View {
+        HStack(alignment: .center) {
+            if let mark = BrandAssets.loadMark() {
+                Image(nsImage: mark)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 32, height: 32)
+                    .accessibilityHidden(true)
+            }
+            Spacer()
+            Text("Pair a device")
+                .font(BrandTheme.titleFont())
+                .foregroundStyle(BrandTheme.cream)
+        }
+    }
+
+    private var tabBar: some View {
+        HStack(spacing: 0) {
+            tabButton("Enter code", tab: .enterCode)
+            tabButton("Scan QR Code", tab: .scanQR)
+        }
+        .padding(4)
+        .background(BrandTheme.inkRaised)
+        .clipShape(RoundedRectangle(cornerRadius: BrandTheme.controlRadius))
+    }
+
+    private func tabButton(_ title: String, tab: PairingPanelTab) -> some View {
+        let selected = viewModel.model.tab == tab
+        return Button {
+            viewModel.model.tab = tab
+        } label: {
+            Text(title)
+                .font(BrandTheme.bodyFont().weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.cream)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+                .background(selected ? BrandTheme.copper : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: BrandTheme.controlRadius - 4))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var enterCodeTab: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            deviceHeader
+            Text("Enter the 6-digit code shown on it")
+                .font(BrandTheme.bodyFont())
+                .foregroundStyle(BrandTheme.muted)
+            otpRow
+            if let error = viewModel.model.errorText {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(BrandTheme.sand)
+                    Text(error)
+                        .font(BrandTheme.secondaryFont())
+                        .foregroundStyle(BrandTheme.sand)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(14)
+        .background(BrandTheme.inkRaised)
+        .clipShape(RoundedRectangle(cornerRadius: BrandTheme.cardRadius))
+    }
+
+    private var scanQRTab: some View {
+        VStack(spacing: 12) {
+            deviceHeader
+            ZStack {
+                RoundedRectangle(cornerRadius: BrandTheme.cardRadius)
+                    .fill(BrandTheme.inkRaised)
+                if let uri = viewModel.model.qrURI,
+                   let image = PairingQRImage.make(from: uri) {
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .padding(16)
+                        .frame(width: 240, height: 240)
+                        .background(Color.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                } else {
+                    Text("QR code will appear when pairing starts")
+                        .font(BrandTheme.secondaryFont())
+                        .foregroundStyle(BrandTheme.muted)
+                        .multilineTextAlignment(.center)
+                        .padding()
+                }
+            }
+            .frame(height: 272)
+            Text("Scan this code with Duetoo on your device")
+                .font(BrandTheme.bodyFont())
+                .foregroundStyle(BrandTheme.muted)
+            HStack {
+                Text(viewModel.model.qrCountdownText)
+                    .font(BrandTheme.bodyFont())
+                    .foregroundStyle(BrandTheme.sand)
+                Spacer()
+                BrandSecondaryButton(title: "New code", action: onNewQRCode)
+            }
+        }
+    }
+
+    private var deviceHeader: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if !viewModel.model.deviceName.isEmpty {
+                Text("\"\(viewModel.model.deviceName)\"")
+                    .font(BrandTheme.bodyFont().weight(.semibold))
+                    .foregroundStyle(BrandTheme.cream)
+            }
+            if !viewModel.model.address.isEmpty {
+                Text(
+                    "\(viewModel.model.address) · \(viewModel.model.transportLabel)"
+                )
+                .font(BrandTheme.bodyFont())
+                .foregroundStyle(BrandTheme.cream)
+                Text("name claimed by the device")
+                    .font(BrandTheme.secondaryFont())
+                    .foregroundStyle(BrandTheme.muted)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var otpRow: some View {
+        HStack {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { otpBox(at: $0) }
+            }
+            Text(" ")
+                .accessibilityHidden(true)
+            HStack(spacing: 6) {
+                ForEach(3..<6, id: \.self) { otpBox(at: $0) }
+            }
+            Spacer()
+            Text(viewModel.model.countdownText)
+                .font(BrandTheme.bodyFont())
+                .foregroundStyle(BrandTheme.sand)
+        }
+        .background {
+            TextField("", text: bindingForCode)
+                .textFieldStyle(.plain)
+                .focused($codeFocused)
+                .opacity(0.02)
+                .frame(width: 1, height: 1)
+                .onSubmit(onPair)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Six digit pairing code")
+    }
+
+    private var bindingForCode: Binding<String> {
+        Binding(
+            get: { viewModel.model.codeDigits },
+            set: { newValue in
+                viewModel.model.codeDigits = PairingDigitNormalizer.normalize(newValue)
+                if viewModel.model.errorText != nil {
+                    viewModel.model.clearError()
+                }
+            }
+        )
+    }
+
+    private func otpBox(at index: Int) -> some View {
+        let digits = viewModel.model.codeDigits
+        let ch: String
+        if index < digits.count {
+            let i = digits.index(digits.startIndex, offsetBy: index)
+            ch = String(digits[i])
+        } else {
+            ch = ""
+        }
+        let digitIndex = digits.count
+        let focused = digitIndex == index
+            || (digitIndex >= 6 && index == 5)
+        return Text(ch)
+            .font(BrandTheme.otpDigitFont())
+            .foregroundStyle(BrandTheme.cream)
+            .frame(width: 36, height: 44)
+            .background(BrandTheme.inkRaised)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(
+                        focused ? BrandTheme.copper : BrandTheme.inkLine,
+                        lineWidth: focused ? 2 : 1
+                    )
+            )
+            .accessibilityHidden(true)
+    }
+
+    private var permissionPill: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Access")
+                .font(BrandTheme.secondaryFont())
+                .foregroundStyle(BrandTheme.muted)
+            HStack(spacing: 0) {
+                permissionSegment(
+                    "View-only",
+                    permission: .viewOnly
+                )
+                permissionSegment(
+                    "Allow Input/Control",
+                    permission: .control
+                )
+            }
+            .padding(4)
+            .background(BrandTheme.inkRaised)
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(BrandTheme.inkLine, lineWidth: 1))
+        }
+    }
+
+    private func permissionSegment(
+        _ title: String,
+        permission: DevicePermission
+    ) -> some View {
+        let selected = viewModel.model.permission == permission
+        return Button {
+            viewModel.model.permission = permission
+        } label: {
+            Text(title)
+                .font(BrandTheme.secondaryFont().weight(selected ? .semibold : .regular))
+                .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.cream)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(selected ? BrandTheme.copper : Color.clear)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var toggles: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            BrandToggle(
+                title: "Remember this device",
+                isOn: Binding(
+                    get: { viewModel.model.remember },
+                    set: { viewModel.model.remember = $0 }
+                )
+            )
+            BrandToggle(
+                title: "Start streaming immediately",
+                isOn: Binding(
+                    get: { viewModel.model.startStreamingImmediately },
+                    set: { viewModel.model.startStreamingImmediately = $0 }
+                )
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var footerButtons: some View {
+        HStack {
+            Spacer()
+            if viewModel.model.tab == .scanQR && !viewModel.hasPendingSession {
+                BrandSecondaryButton(title: "Close", action: onClose)
+            } else {
+                BrandSecondaryButton(
+                    title: viewModel.model.tab == .enterCode ? "Decline" : "Close",
+                    action: onDecline
+                )
+            }
+            if viewModel.model.tab == .enterCode && viewModel.hasPendingSession {
+                BrandPrimaryButton(title: "Pair", action: onPair)
+            }
+        }
+    }
+}
+
+struct BrandToggle: View {
+    let title: String
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Text(title)
+                .font(BrandTheme.bodyFont())
+                .foregroundStyle(BrandTheme.cream)
+        }
+        .toggleStyle(BrandSwitchToggleStyle())
+    }
+}
+
+struct BrandSwitchToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack {
+            configuration.label
+            Spacer()
+            RoundedRectangle(cornerRadius: 12)
+                .fill(configuration.isOn ? BrandTheme.copper : BrandTheme.inkLine)
+                .frame(width: 44, height: 26)
+                .overlay(
+                    Circle()
+                        .fill(BrandTheme.cream)
+                        .frame(width: 20, height: 20)
+                        .offset(x: configuration.isOn ? 9 : -9)
+                )
+                .onTapGesture { configuration.isOn.toggle() }
+        }
+    }
+}
+
+/// Floating branded pairing panel hosted in `NSPanel`.
 final class PairingPanelController: NSWindowController, NSWindowDelegate {
-    private let sessionKey: ObjectIdentifier
-    private let onSubmit: (ObjectIdentifier, String, DevicePermission, Bool) -> Void
+    private let viewModel: PairingPanelViewModel
+    private var sessionKey: ObjectIdentifier?
+    private let onSubmit: (
+        ObjectIdentifier,
+        String,
+        DevicePermission,
+        Bool,
+        Bool
+    ) -> Void
     private let onReject: (ObjectIdentifier) -> Void
-
-    private let codeField = NSTextField(string: "")
-    private let statusLabel = NSTextField(labelWithString: "")
-    private var permission: DevicePermission = .viewOnly
-    private let rememberButton = NSButton(
-        checkboxWithTitle: "Remember this device",
-        target: nil,
-        action: nil
-    )
+    private let onNewQRCode: (() -> Void)?
+    private var pairingDeadlineNanos: UInt64
+    private var qrDeadlineNanos: UInt64?
     private var countdownTimer: Timer?
-    private let deadlineNanos: UInt64
-    private let countdownLabel = NSTextField(labelWithString: "")
-    /// Once true, window close must not call onReject again.
     private var resolved = false
 
     init(
-        request: PairingPanelRequest,
-        onSubmit: @escaping (ObjectIdentifier, String, DevicePermission, Bool) -> Void,
-        onReject: @escaping (ObjectIdentifier) -> Void
+        request: PairingPanelRequest?,
+        openReason: PairingPanelOpenReason = .incomingAccept,
+        qrURI: String? = nil,
+        pairingDeadlineNanos: UInt64? = nil,
+        qrDeadlineNanos: UInt64? = nil,
+        onSubmit: @escaping (
+            ObjectIdentifier,
+            String,
+            DevicePermission,
+            Bool,
+            Bool
+        ) -> Void,
+        onReject: @escaping (ObjectIdentifier) -> Void,
+        onNewQRCode: (() -> Void)? = nil
     ) {
-        self.sessionKey = request.sessionKey
+        var model = PairingPanelModel.initial(reason: openReason)
+        if let request {
+            model.deviceName = request.name
+            model.address = request.address
+            model.transportLabel = request.transport.label
+            model.tab = .enterCode
+        }
+        model.qrURI = qrURI
+        if openReason == .pairNewDevice {
+            model.tab = .scanQR
+        }
+        let hasSession = request != nil
+        let vm = PairingPanelViewModel(
+            model: model,
+            openReason: openReason,
+            hasPendingSession: hasSession
+        )
+        self.viewModel = vm
+        self.sessionKey = request?.sessionKey
         self.onSubmit = onSubmit
         self.onReject = onReject
-        self.deadlineNanos = request.deadlineNanos
+        self.onNewQRCode = onNewQRCode
+        self.pairingDeadlineNanos = pairingDeadlineNanos
+            ?? request?.deadlineNanos
+            ?? DispatchTime.now().uptimeNanoseconds &+ 120 * 1_000_000_000
+        self.qrDeadlineNanos = qrDeadlineNanos
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 420, height: 240),
-            styleMask: [.titled, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
+            styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Pair a new device"
+        panel.title = "Pair a device"
+        panel.titlebarAppearsTransparent = true
+        panel.titleVisibility = .hidden
         panel.isFloatingPanel = true
         panel.level = .floating
+        panel.backgroundColor = NSColor(BrandTheme.ink)
         panel.center()
 
         super.init(window: panel)
         panel.delegate = self
-        buildContent(request: request)
+
+        let root = PairingPanelView(
+            viewModel: vm,
+            onPair: { [weak self] in self?.pairTapped() },
+            onDecline: { [weak self] in self?.declineTapped() },
+            onClose: { [weak self] in self?.closeWithoutReject() },
+            onNewQRCode: { [weak self] in self?.onNewQRCode?() }
+        )
+        panel.contentView = NSHostingView(rootView: root)
         startCountdown()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    private func buildContent(request: PairingPanelRequest) {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 420, height: 240))
-        let name = NSTextField(labelWithString:
-            "\"\(request.name)\"  ·  \(request.address) · \(request.transport.label)"
+    /// Backward-compatible initializer for incoming pairing requests.
+    convenience init(
+        request: PairingPanelRequest,
+        onSubmit: @escaping (
+            ObjectIdentifier,
+            String,
+            DevicePermission,
+            Bool
+        ) -> Void,
+        onReject: @escaping (ObjectIdentifier) -> Void
+    ) {
+        self.init(
+            request: request,
+            openReason: .incomingAccept,
+            qrURI: nil,
+            pairingDeadlineNanos: request.deadlineNanos,
+            qrDeadlineNanos: nil,
+            onSubmit: { key, code, permission, remember, _ in
+                onSubmit(key, code, permission, remember)
+            },
+            onReject: onReject,
+            onNewQRCode: nil
         )
-        name.frame = NSRect(x: 20, y: 200, width: 380, height: 20)
-        name.font = .systemFont(ofSize: 12)
-        root.addSubview(name)
-
-        let claimed = NSTextField(labelWithString: "(name claimed by the device)")
-        claimed.frame = NSRect(x: 20, y: 182, width: 380, height: 16)
-        claimed.font = .systemFont(ofSize: 10)
-        claimed.textColor = .secondaryLabelColor
-        root.addSubview(claimed)
-
-        let prompt = NSTextField(labelWithString:
-            "Enter the 6-digit code shown on the tablet:"
-        )
-        prompt.frame = NSRect(x: 20, y: 150, width: 300, height: 18)
-        root.addSubview(prompt)
-
-        countdownLabel.frame = NSRect(x: 320, y: 150, width: 80, height: 18)
-        countdownLabel.alignment = .right
-        root.addSubview(countdownLabel)
-
-        codeField.frame = NSRect(x: 20, y: 118, width: 160, height: 24)
-        codeField.placeholderString = "000 000"
-        codeField.font = .monospacedDigitSystemFont(ofSize: 18, weight: .medium)
-        root.addSubview(codeField)
-
-        let viewOnly = NSButton(
-            radioButtonWithTitle: "View only",
-            target: self,
-            action: #selector(pickViewOnly)
-        )
-        viewOnly.frame = NSRect(x: 20, y: 80, width: 120, height: 20)
-        viewOnly.state = .on
-        root.addSubview(viewOnly)
-
-        let control = NSButton(
-            radioButtonWithTitle: "Allow control",
-            target: self,
-            action: #selector(pickControl)
-        )
-        control.frame = NSRect(x: 150, y: 80, width: 140, height: 20)
-        root.addSubview(control)
-
-        rememberButton.frame = NSRect(x: 20, y: 52, width: 200, height: 20)
-        rememberButton.state = .on
-        root.addSubview(rememberButton)
-
-        statusLabel.frame = NSRect(x: 20, y: 28, width: 260, height: 18)
-        statusLabel.textColor = .systemRed
-        statusLabel.font = .systemFont(ofSize: 11)
-        root.addSubview(statusLabel)
-
-        let reject = NSButton(
-            title: "Reject",
-            target: self,
-            action: #selector(rejectTapped)
-        )
-        reject.frame = NSRect(x: 220, y: 16, width: 80, height: 28)
-        root.addSubview(reject)
-
-        let pair = NSButton(
-            title: "Pair",
-            target: self,
-            action: #selector(pairTapped)
-        )
-        pair.frame = NSRect(x: 310, y: 16, width: 80, height: 28)
-        pair.keyEquivalent = "\r"
-        root.addSubview(pair)
-
-        window?.contentView = root
     }
 
     func showWrongCode(triesLeft: Int) {
-        statusLabel.stringValue = "Code doesn't match — \(triesLeft) tries left"
+        Task { @MainActor in
+            viewModel.showWrongCode(triesLeft: triesLeft)
+        }
     }
 
     func showInvalidInput() {
-        statusLabel.stringValue = "Enter the 6-digit code shown on the tablet"
+        Task { @MainActor in
+            viewModel.showInvalidInput()
+        }
     }
 
-    /// Mark resolved before close so windowWillClose does not reject again.
     func markResolved() {
         resolved = true
     }
 
-    @objc private func pickViewOnly() { permission = .viewOnly }
-    @objc private func pickControl() { permission = .control }
+    func updateQR(uri: String?, deadlineNanos: UInt64?) {
+        Task { @MainActor in
+            viewModel.model.qrURI = uri
+            qrDeadlineNanos = deadlineNanos
+        }
+    }
 
-    @objc private func pairTapped() {
+    func updateRequest(_ request: PairingPanelRequest) {
+        Task { @MainActor in
+            sessionKey = request.sessionKey
+            pairingDeadlineNanos = request.deadlineNanos
+            viewModel.hasPendingSession = true
+            viewModel.model.tab = .enterCode
+            viewModel.model.deviceName = request.name
+            viewModel.model.address = request.address
+            viewModel.model.transportLabel = request.transport.label
+        }
+    }
+
+    private func pairTapped() {
+        guard let sessionKey else { return }
+        let code = PairingDigitNormalizer.normalize(viewModel.model.codeDigits)
         onSubmit(
             sessionKey,
-            codeField.stringValue,
-            permission,
-            rememberButton.state == .on
+            code,
+            viewModel.model.permission,
+            viewModel.model.remember,
+            viewModel.model.startStreamingImmediately
         )
     }
 
-    @objc private func rejectTapped() {
+    private func declineTapped() {
+        guard let sessionKey else {
+            closeWithoutReject()
+            return
+        }
         resolved = true
         onReject(sessionKey)
         close()
     }
 
+    private func closeWithoutReject() {
+        resolved = true
+        close()
+    }
+
     func windowWillClose(_ notification: Notification) {
         countdownTimer?.invalidate()
-        if !resolved {
+        if !resolved, let sessionKey {
             onReject(sessionKey)
         }
     }
 
     private func startCountdown() {
         refreshCountdown()
-        // .common keeps firing if a status menu is open over the panel.
         countdownTimer = CommonModeTimer.scheduleRepeating(every: 1) { [weak self] _ in
-            self?.refreshCountdown()
+            Task { @MainActor in self?.refreshCountdown() }
         }
     }
 
+    @MainActor
     private func refreshCountdown() {
         let now = DispatchTime.now().uptimeNanoseconds
-        if now >= deadlineNanos {
-            countdownLabel.stringValue = PairingMenuTitles.panelCountdown(
-                remainingSeconds: 0
-            )
-            // Host 1s tick owns HERR 0x0005 — do not reject here.
+        if let qrDeadline = qrDeadlineNanos {
+            if now >= qrDeadline {
+                viewModel.updateQrCountdown(remainingSeconds: 0)
+            } else {
+                let seconds = (qrDeadline &- now) / 1_000_000_000
+                viewModel.updateQrCountdown(remainingSeconds: seconds)
+            }
+        }
+
+        if now >= pairingDeadlineNanos {
+            viewModel.updateCountdown(remainingSeconds: 0)
             resolved = true
             countdownTimer?.invalidate()
             close()
             return
         }
-        let seconds = (deadlineNanos &- now) / 1_000_000_000
-        countdownLabel.stringValue = PairingMenuTitles.panelCountdown(
-            remainingSeconds: seconds
-        )
+        let seconds = (pairingDeadlineNanos &- now) / 1_000_000_000
+        viewModel.updateCountdown(remainingSeconds: seconds)
     }
 }
-// swiftlint:enable function_body_length
+// swiftlint:enable file_length type_body_length

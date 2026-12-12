@@ -19,6 +19,16 @@ struct PairingPanelRequest: Equatable {
     var sessionKey: ObjectIdentifier
 }
 
+struct IncomingPromptRequest: Equatable {
+    var deviceId: Data
+    var name: String
+    var address: String
+    var transport: DeviceTransport
+    var deadlineNanos: UInt64
+    var queuedCount: Int
+    var sessionKey: ObjectIdentifier
+}
+
 /// Owns sockets + HostSession state on a single serial queue (Spec 011/012).
 class NetworkServer {
     private let port: UInt16
@@ -39,7 +49,10 @@ class NetworkServer {
 
     private let crypto: PairingCryptoProvider
     private let store: TrustedDeviceStore
+    /// App-lifetime pairing / denylist / incoming policy (Rev 2 §8.1).
     private let policy: PairingPolicy
+    let incomingPolicy: IncomingRequestPolicy
+    let qrSessions: QrPairingSessionStore
     private let denylist: DeviceDenylist
     private let budget: ConnectionBudget
     private var identity: HostIdentity
@@ -54,6 +67,8 @@ class NetworkServer {
     var onReceiverReady: ((ReceiverID) -> Void)?
     var onDeviceListChanged: (() -> Void)?
     var onPairingRequest: ((PairingPanelRequest) -> Void)?
+    var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
+    var onAutoStart: ((AutoStartTrigger) -> Void)?
     var onSecurityNotice: ((String) -> Void)?
     var onReleaseMouse: (() -> Void)?
     var onForgetFailed: ((Data) -> Void)?
@@ -66,6 +81,9 @@ class NetworkServer {
         },
         crypto: PairingCryptoProvider = CryptoKitPairingProvider(),
         store: TrustedDeviceStore? = nil,
+        policy: PairingPolicy = PairingPolicy(),
+        incomingPolicy: IncomingRequestPolicy = IncomingRequestPolicy(),
+        denylist: DeviceDenylist = DeviceDenylist(),
         hostName: String = HostSupport.computerName()
     ) {
         self.port = port
@@ -74,8 +92,10 @@ class NetworkServer {
         self.crypto = crypto
         let keychainStore = store ?? KeychainTrustedDeviceStore()
         self.store = keychainStore
-        self.policy = PairingPolicy()
-        self.denylist = DeviceDenylist()
+        self.policy = policy
+        self.incomingPolicy = incomingPolicy
+        self.qrSessions = QrPairingSessionStore(crypto: crypto)
+        self.denylist = denylist
         self.budget = ConnectionBudget()
         let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
         self.identity = loaded.0
@@ -108,8 +128,64 @@ class NetworkServer {
 
     func openPairingWindow() {
         onQueue {
+            // FR-079: Pair New Device… un-pauses incoming requests.
+            self.incomingPolicy.setPaused(false)
             self.policy.openWindow(now: self.monotonic())
             self.notifyDeviceList()
+        }
+    }
+
+    func setIncomingPaused(_ paused: Bool) {
+        onQueue {
+            self.incomingPolicy.setPaused(paused)
+            self.notifyDeviceList()
+        }
+    }
+
+    var isIncomingPaused: Bool {
+        var value = false
+        onQueue { value = self.incomingPolicy.isPaused }
+        return value
+    }
+
+    @discardableResult
+    func createQrSession() -> (qid: Data, token: Data, uri: String)? {
+        var result: (Data, Data, String)?
+        onQueue {
+            let now = self.monotonic()
+            let session = self.qrSessions.create(now: now)
+            let fp = PairingCrypto.hostFingerprint(
+                crypto: self.crypto,
+                hostPub: self.identity.publicKey
+            )
+            let ip = HostSupport.localIPAddress() ?? "127.0.0.1"
+            let uri = QrPairingPayload.buildURI(
+                address: ip,
+                hostId: self.identity.hostId,
+                fingerprint: fp,
+                qid: session.qid,
+                token: session.qrToken
+            )
+            result = (session.qid, session.qrToken, uri)
+        }
+        return result.map { ($0.0, $0.1, $0.2) }
+    }
+
+    func invalidateQrSession() {
+        onQueue { self.qrSessions.invalidate() }
+    }
+
+    func setQrApprovalOptions(
+        sessionKey: ObjectIdentifier,
+        permission: DevicePermission,
+        remember: Bool,
+        startStreamingImmediately: Bool
+    ) {
+        onQueue {
+            guard let session = self.sessions[sessionKey] else { return }
+            session.qrApprovalPermission = permission
+            session.qrApprovalRemember = remember
+            session.startStreamingImmediately = startStreamingImmediately
         }
     }
 
@@ -163,6 +239,26 @@ class NetworkServer {
             guard let session = self.sessions[sessionKey],
                   let connection = self.connections[sessionKey] else { return }
             let out = session.reject(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.notifyDeviceList()
+        }
+    }
+
+    func acceptIncoming(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.acceptIncoming(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.notifyDeviceList()
+        }
+    }
+
+    func declineIncoming(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.declineIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
             self.notifyDeviceList()
         }
@@ -385,6 +481,8 @@ class NetworkServer {
                     crypto: self.crypto,
                     store: self.store,
                     policy: self.policy,
+                    incoming: self.incomingPolicy,
+                    qrSessions: self.qrSessions,
                     denylist: self.denylist,
                     now: self.monotonic(),
                     releaseUnauth: { [weak self] addr in
@@ -478,11 +576,13 @@ class NetworkServer {
         }
         for event in result.events {
             switch event {
-            case .authenticated(let hello, let reply, _, _, _, _):
+            case .authenticated(let hello, let reply, _, _, _, _, let trigger):
                 refreshTrustedCache()
                 let negotiatedCallback = onNegotiated
+                let autoStart = onAutoStart
                 DispatchQueue.main.async {
                     negotiatedCallback?(hello, reply)
+                    autoStart?(trigger)
                 }
                 if case .ack = reply,
                    becameReady || (session?.isReady == true),
@@ -490,6 +590,21 @@ class NetworkServer {
                     let ready = onReceiverReady
                     DispatchQueue.main.async { ready?(receiverID) }
                 }
+                notifyDeviceList()
+            case .needsIncomingPrompt(
+                let deviceId, let name, let address, let transport, let deadline, let queued
+            ):
+                let request = IncomingPromptRequest(
+                    deviceId: deviceId,
+                    name: name,
+                    address: address,
+                    transport: transport,
+                    deadlineNanos: deadline,
+                    queuedCount: queued,
+                    sessionKey: key
+                )
+                let callback = onIncomingPrompt
+                DispatchQueue.main.async { callback?(request) }
                 notifyDeviceList()
             case .needsPairingPanel(
                 let deviceId, let name, let address, let transport, _, let deadline

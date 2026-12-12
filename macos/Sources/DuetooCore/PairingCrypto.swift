@@ -30,6 +30,9 @@ public enum PairingCrypto {
     public static let acceptLabel = Data("DUETOO-v2/accept".utf8)
     public static let hostReauthLabel = Data("DUETOO-v2/host-reauth".utf8)
     public static let deviceReauthLabel = Data("DUETOO-v2/device-reauth".utf8)
+    public static let qrKeyInfo = Data("DUETOO-v2/qr-key".utf8)
+    public static let qrProofLabel = Data("DUETOO-v2/qr-proof".utf8)
+    public static let hostFpLabel = Data("DUETOO-v2/host-fp".utf8)
 
     // swiftlint:disable:next function_parameter_count
     public static func commitment(
@@ -191,5 +194,49 @@ public enum PairingCrypto {
         hostId: Data
     ) -> Data {
         deviceReauthLabel + nonceC + nonceH + deviceId + hostId
+    }
+
+    public static func qrKey(
+        crypto: PairingCryptoProvider,
+        qrToken: Data,
+        nonceC: Data,
+        nonceH: Data
+    ) -> Data {
+        crypto.hkdfSHA256(
+            ikm: qrToken,
+            salt: nonceC + nonceH,
+            info: qrKeyInfo,
+            byteCount: 32
+        )
+    }
+
+    public static func qrProof(
+        crypto: PairingCryptoProvider,
+        qrKey: Data,
+        transcript: Data,
+        qid: Data,
+        deviceId: Data
+    ) -> Data {
+        crypto.hmacSHA256(
+            key: qrKey,
+            message: qrProofLabel + transcript + qid + deviceId
+        )
+    }
+
+    /// 128-bit fingerprint of the host identity public key.
+    public static func hostFingerprint(
+        crypto: PairingCryptoProvider,
+        hostPub: Data
+    ) -> Data {
+        Data(crypto.sha256(hostFpLabel + hostPub).prefix(16))
+    }
+
+    public static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<a.count {
+            diff |= a[i] ^ b[i]
+        }
+        return diff == 0
     }
 }

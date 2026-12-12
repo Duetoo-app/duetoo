@@ -6,6 +6,7 @@ final class HostSessionTests: XCTestCase {
     private var crypto: ScriptedCrypto!
     private var store: InMemoryTrustedDeviceStore!
     private var policy: PairingPolicy!
+    private var incoming: IncomingRequestPolicy!
     private var identity: HostIdentity!
     private var vectors: PairingVectors!
     private var now: UInt64 = 1_000_000_000
@@ -15,6 +16,7 @@ final class HostSessionTests: XCTestCase {
         crypto = ScriptedCrypto()
         store = InMemoryTrustedDeviceStore()
         policy = PairingPolicy()
+        incoming = IncomingRequestPolicy()
         identity = HostIdentity(
             hostId: vectors.ids.hostId.hexData,
             privateKey: vectors.keys.hostPriv.hexData,
@@ -51,7 +53,9 @@ final class HostSessionTests: XCTestCase {
         XCTAssertFalse(session.isReady)
     }
 
-    func test_unknownDeviceWithoutWindowGetsHerr0003() {
+    func test_unknownDeviceWhenPausedGetsHerr0003() {
+        // Rev 2: 0x0003 only when incoming requests are paused (AC-2).
+        incoming.setPaused(true)
         let session = makeSession()
         var out = session.receive(helloV2(), now: now)
         out.merge(session.receive(vectors.frames.IDENT.hexData, now: now))
@@ -60,6 +64,25 @@ final class HostSessionTests: XCTestCase {
             out.framesToSend.last.map { [UInt8]($0) },
             herrBytes(code: 3)
         )
+    }
+
+    func test_unknownDeviceRaisesIncomingPrompt() {
+        let session = makeSession()
+        var out = session.receive(helloV2(), now: now)
+        out.merge(session.receive(vectors.frames.IDENT.hexData, now: now))
+        XCTAssertFalse(out.closeConnection)
+        XCTAssertEqual(session.state, .awaitingHostDecision)
+        XCTAssertTrue(out.events.contains(where: {
+            if case .needsIncomingPrompt = $0 { return true }
+            return false
+        }))
+        // Accept alone does not approve — only sends OFFER.
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        let accepted = session.acceptIncoming(now: now)
+        XCTAssertEqual(session.state, .offered)
+        XCTAssertFalse(accepted.closeConnection)
+        XCTAssertFalse(session.canReceiveVideo)
     }
 
     func test_busyWhenAnotherPending() {
@@ -953,7 +976,8 @@ final class HostSessionTests: XCTestCase {
 
     private func makeSession(
         token: ObjectIdentifier = ObjectIdentifier(NSObject()),
-        denylist: DeviceDenylist = DeviceDenylist()
+        denylist: DeviceDenylist = DeviceDenylist(),
+        qrSessions: QrPairingSessionStore? = nil
     ) -> HostSession {
         HostSession(
             remoteAddress: "10.0.0.5",
@@ -963,6 +987,8 @@ final class HostSessionTests: XCTestCase {
             crypto: crypto,
             store: store,
             policy: policy,
+            incoming: incoming,
+            qrSessions: qrSessions,
             denylist: denylist,
             now: now
         )

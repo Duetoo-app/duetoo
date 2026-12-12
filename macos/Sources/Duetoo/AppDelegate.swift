@@ -21,8 +21,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     private var sessionGeneration = 0
     private var pairingPanel: PairingPanelController?
+    private var incomingPrompt: IncomingRequestPromptController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
+    private var incomingRequestsPaused: Bool {
+        get { UserDefaults.standard.bool(forKey: "duetoo.pauseIncomingRequests") }
+        set { UserDefaults.standard.set(newValue, forKey: "duetoo.pauseIncomingRequests") }
+    }
 
     private var isTerminating: Bool { quitController.isTerminating }
 
@@ -127,7 +132,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 plan: currentPlan(),
                 deviceRows: rows,
                 pairingWindowSeconds: remaining,
-                keychainNotice: keychainNotice
+                keychainNotice: keychainNotice,
+                incomingRequestsPaused: incomingRequestsPaused
             ),
             actions: StatusMenuActions(
                 stopStreaming: #selector(stopStreaming),
@@ -137,6 +143,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 showAbout: #selector(showAbout),
                 quit: #selector(quit),
                 pairNewDevice: #selector(pairNewDevice),
+                pauseIncomingRequests: #selector(togglePauseIncomingRequests),
                 deviceAction: #selector(deviceMenuAction(_:))
             )
         )
@@ -196,8 +203,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onPairingRequest = { [weak self] request in
             self?.presentPairingPanel(request)
         }
+        server.onIncomingPrompt = { [weak self] request in
+            self?.presentIncomingPrompt(request)
+        }
+        server.onAutoStart = { [weak self] trigger in
+            self?.maybeAutoStart(trigger: trigger)
+        }
+        server.setIncomingPaused(incomingRequestsPaused)
         wireSecurityAndMouse(server)
         startPairingMenuRefreshTimer()
+    }
+
+    private var pendingStartStreamingImmediately = true
+
+    private func maybeAutoStart(trigger: AutoStartTrigger) {
+        let decision = AutoStartPolicy.decide(
+            trigger: trigger,
+            startStreamingImmediately: pendingStartStreamingImmediately,
+            isStreaming: isStreaming
+        )
+        guard decision == .start else { return }
+        startStreamingMatched()
     }
 
     private func wireSecurityAndMouse(_ server: NetworkServer) {
@@ -226,45 +252,159 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func pairNewDevice() {
         networkServer?.openPairingWindow()
+        incomingRequestsPaused = false
+        presentProactivePairingPanel()
         updateMenu()
-        // Non-blocking: menu already shows the pairing-window countdown.
         DuetooLog.log("Pairing window open — connect tablet within 2 minutes")
     }
 
-    private func presentPairingPanel(_ request: PairingPanelRequest) {
+    @objc private func togglePauseIncomingRequests() {
+        incomingRequestsPaused.toggle()
+        networkServer?.setIncomingPaused(incomingRequestsPaused)
+        updateMenu()
+    }
+
+    private func presentProactivePairingPanel() {
         pairingPanel?.markResolved()
         pairingPanel?.close()
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 120
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ remaining * 1_000_000_000
+        let qr = networkServer?.createQrSession()
+        let qrDeadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
         let panel = PairingPanelController(
-            request: request,
-            onSubmit: { [weak self] key, code, permission, remember in
-                guard let self else { return }
-                let result = self.networkServer?.submitPairingCode(
-                    sessionKey: key,
+            request: nil,
+            openReason: .pairNewDevice,
+            qrURI: qr?.uri,
+            pairingDeadlineNanos: deadline,
+            qrDeadlineNanos: qrDeadline,
+            onSubmit: { [weak self] key, code, permission, remember, startStreaming in
+                self?.handlePairingSubmit(
+                    key: key,
                     code: code,
                     permission: permission,
-                    remember: remember
-                ) ?? .notPending
-                switch pairingPanelDecision(for: result) {
-                case .keepOpenShowWrongCode(let triesLeft):
-                    self.pairingPanel?.showWrongCode(triesLeft: triesLeft)
-                case .keepOpenInvalidInput:
-                    self.pairingPanel?.showInvalidInput()
-                case .close:
-                    self.pairingPanel?.markResolved()
-                    self.pairingPanel?.close()
-                    self.pairingPanel = nil
-                }
-                self.updateMenu()
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
             },
             onReject: { [weak self] key in
+                self?.networkServer?.invalidateQrSession()
                 self?.networkServer?.rejectPairing(sessionKey: key)
                 self?.pairingPanel = nil
                 self?.updateMenu()
+            },
+            onNewQRCode: { [weak self] in
+                guard let created = self?.networkServer?.createQrSession() else { return }
+                let deadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
+                self?.pairingPanel?.updateQR(uri: created.uri, deadlineNanos: deadline)
             }
         )
         pairingPanel = panel
         panel.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func presentPairingPanel(_ request: PairingPanelRequest) {
+        pairingPanel?.markResolved()
+        pairingPanel?.close()
+        incomingPrompt?.markResolved()
+        incomingPrompt?.close()
+        incomingPrompt = nil
+        let panel = PairingPanelController(
+            request: request,
+            openReason: .incomingAccept,
+            qrURI: nil,
+            pairingDeadlineNanos: request.deadlineNanos,
+            qrDeadlineNanos: nil,
+            onSubmit: { [weak self] key, code, permission, remember, startStreaming in
+                self?.handlePairingSubmit(
+                    key: key,
+                    code: code,
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            },
+            onReject: { [weak self] key in
+                self?.networkServer?.rejectPairing(sessionKey: key)
+                self?.pairingPanel = nil
+                self?.updateMenu()
+            },
+            onNewQRCode: nil
+        )
+        pairingPanel = panel
+        panel.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func handlePairingSubmit(
+        key: ObjectIdentifier,
+        code: String,
+        permission: DevicePermission,
+        remember: Bool,
+        startStreaming: Bool
+    ) {
+        pendingStartStreamingImmediately = startStreaming
+        networkServer?.setQrApprovalOptions(
+            sessionKey: key,
+            permission: permission,
+            remember: remember,
+            startStreamingImmediately: startStreaming
+        )
+        let result = networkServer?.submitPairingCode(
+            sessionKey: key,
+            code: code,
+            permission: permission,
+            remember: remember
+        ) ?? .notPending
+        switch pairingPanelDecision(for: result) {
+        case .keepOpenShowWrongCode(let triesLeft):
+            pairingPanel?.showWrongCode(triesLeft: triesLeft)
+        case .keepOpenInvalidInput:
+            pairingPanel?.showInvalidInput()
+        case .close:
+            pairingPanel?.markResolved()
+            pairingPanel?.close()
+            pairingPanel = nil
+        }
+        updateMenu()
+    }
+
+    private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
+        incomingPrompt?.markResolved()
+        incomingPrompt?.close()
+        let snapshot = IncomingPromptSnapshot(
+            deviceId: request.deviceId,
+            name: request.name,
+            address: request.address,
+            transport: request.transport,
+            sessionToken: request.sessionKey,
+            deadlineNanos: request.deadlineNanos,
+            queuedCount: request.queuedCount
+        )
+        let panel = IncomingRequestPromptController(
+            snapshot: snapshot,
+            incomingPaused: incomingRequestsPaused,
+            onAccept: { [weak self] token in
+                self?.pendingStartStreamingImmediately = true
+                self?.networkServer?.acceptIncoming(sessionKey: token)
+                self?.incomingPrompt = nil
+                self?.updateMenu()
+            },
+            onDecline: { [weak self] token in
+                self?.networkServer?.declineIncoming(sessionKey: token)
+                self?.incomingPrompt = nil
+                self?.updateMenu()
+            },
+            onPauseToggle: { [weak self] in
+                guard let self else { return }
+                self.incomingRequestsPaused.toggle()
+                self.networkServer?.setIncomingPaused(self.incomingRequestsPaused)
+                self.incomingPrompt?.setIncomingPaused(self.incomingRequestsPaused)
+                self.updateMenu()
+            }
+        )
+        incomingPrompt = panel
+        panel.showWindow(nil)
     }
 
     @objc private func deviceMenuAction(_ sender: NSMenuItem) {

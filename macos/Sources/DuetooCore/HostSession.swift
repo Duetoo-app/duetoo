@@ -6,6 +6,7 @@ public enum HostSessionState: Equatable, Sendable {
     case awaitHello
     case awaitIdent
     case challenged
+    case awaitingHostDecision
     case offered
     case pendingApproval
     case acceptSent
@@ -15,6 +16,14 @@ public enum HostSessionState: Equatable, Sendable {
 }
 
 public enum HostSessionEvent: Equatable, Sendable {
+    case needsIncomingPrompt(
+        deviceId: Data,
+        name: String,
+        address: String,
+        transport: DeviceTransport,
+        deadlineNanos: UInt64,
+        queuedCount: Int
+    )
     case needsPairingPanel(
         deviceId: Data,
         name: String,
@@ -29,7 +38,8 @@ public enum HostSessionEvent: Equatable, Sendable {
         permission: DevicePermission,
         deviceId: Data,
         name: String,
-        trusted: Bool
+        trusted: Bool,
+        trigger: AutoStartTrigger
     )
     case permissionChanged(DevicePermission)
     case closed(reason: String)
@@ -89,6 +99,8 @@ public final class HostSession {
     private let crypto: PairingCryptoProvider
     private let store: TrustedDeviceStore
     private let policy: PairingPolicy
+    private let incoming: IncomingRequestPolicy
+    private let qrSessions: QrPairingSessionStore?
     private let denylist: DeviceDenylist
     private let identity: HostIdentity
     private var buffer = Data()
@@ -108,6 +120,10 @@ public final class HostSession {
     private var trustOnAccept = true
     private var countedAsUnauth = true
     private var fromTrustedReconnect = false
+    /// Live panel toggles applied when a QR_PROOF arrives (FR-088).
+    public var qrApprovalPermission: DevicePermission = .viewOnly
+    public var qrApprovalRemember: Bool = true
+    public var startStreamingImmediately: Bool = true
     private let releaseUnauth: (String) -> Void
 
     private enum NextDaut: Equatable {
@@ -122,7 +138,13 @@ public final class HostSession {
 
     public var canReceiveVideo: Bool { state == .streaming }
 
-    public var isPendingApproval: Bool { state == .pendingApproval }
+    public var isPendingApproval: Bool {
+        state == .pendingApproval || state == .awaitingHostDecision
+    }
+
+    public var isAwaitingHostDecision: Bool {
+        state == .awaitingHostDecision
+    }
 
     /// Pairing panel countdown deadline (uptime nanoseconds); nil when not pending.
     public var pendingDeadlineNanos: UInt64? { pendingDeadline }
@@ -135,6 +157,8 @@ public final class HostSession {
         crypto: PairingCryptoProvider,
         store: TrustedDeviceStore,
         policy: PairingPolicy,
+        incoming: IncomingRequestPolicy = IncomingRequestPolicy(),
+        qrSessions: QrPairingSessionStore? = nil,
         denylist: DeviceDenylist = DeviceDenylist(),
         limits: PairingLimits = .default,
         now: UInt64,
@@ -147,6 +171,8 @@ public final class HostSession {
         self.crypto = crypto
         self.store = store
         self.policy = policy
+        self.incoming = incoming
+        self.qrSessions = qrSessions
         self.denylist = denylist
         self.limits = limits
         self.startedAt = now
@@ -189,6 +215,8 @@ public final class HostSession {
             output.merge(handleIdent(now: now))
         case .challenged:
             output.merge(handleProof(now: now))
+        case .awaitingHostDecision:
+            output.merge(handleAwaitingHostDecisionBytes(now: now))
         case .offered:
             output.merge(handleReveal(now: now))
         case .pendingApproval:
@@ -201,6 +229,29 @@ public final class HostSession {
             break
         }
         return output
+    }
+
+    /// Accept on the incoming-connection prompt → send OFFER (FR-076).
+    public func acceptIncoming(now: UInt64) -> HostSessionOutput {
+        guard state == .awaitingHostDecision else { return .empty }
+        _ = incoming.acceptVisible(now: now)
+        if !policy.tryClaimPending(session: sessionToken, now: now) {
+            // Pairing window / claim for code path.
+            policy.openWindow(now: now)
+            _ = policy.tryClaimPending(session: sessionToken, now: now)
+        }
+        return beginOffer(now: now)
+    }
+
+    /// Decline on the incoming-connection prompt → HERR 0x0004 (FR-077).
+    public func declineIncoming(now: UInt64) -> HostSessionOutput {
+        guard state == .awaitingHostDecision else { return .empty }
+        _ = incoming.declineVisible(now: now)
+        return fail(
+            .pairingDenied,
+            log: "incoming declined for \(deviceName) \(remoteAddress)",
+            now: now
+        )
     }
 
     public func submitCode(
@@ -267,6 +318,9 @@ public final class HostSession {
     }
 
     public func reject(now: UInt64) -> HostSessionOutput {
+        if state == .awaitingHostDecision {
+            return declineIncoming(now: now)
+        }
         guard state == .pendingApproval || state == .offered else { return .empty }
         policy.clearPending(session: sessionToken)
         return fail(
@@ -448,22 +502,65 @@ public final class HostSession {
             )
         }
 
-        // Unknown / denylisted — pairing window required.
-        if !policy.windowSnapshot(now: now).isOpen {
+        // Unknown / denylisted — Rev 2: Pair New Device window or active QR
+        // skips the prompt; otherwise IncomingRequestPolicy decides.
+        let qrActive = qrSessions?.peekActive(now: now) != nil
+        let windowOpen = policy.windowSnapshot(now: now).isOpen
+        if windowOpen || qrActive {
+            if !policy.tryClaimPending(session: sessionToken, now: now) {
+                return fail(
+                    .busy,
+                    log: "pairing busy; rejected \(deviceName) \(remoteAddress)",
+                    now: now
+                )
+            }
+            return beginOffer(now: now)
+        }
+
+        switch incoming.admitUnknown(
+            deviceId: ident.deviceId,
+            name: deviceName,
+            address: remoteAddress,
+            transport: transport,
+            sessionToken: sessionToken,
+            now: now
+        ) {
+        case .rejectPaused:
             return fail(
                 .pairingClosed,
-                log: "pairing closed for unknown \(deviceName) \(remoteAddress)",
+                log: "incoming paused for unknown \(deviceName) \(remoteAddress)",
                 now: now
             )
-        }
-        if !policy.tryClaimPending(session: sessionToken, now: now) {
+        case .rejectBusy:
             return fail(
                 .busy,
-                log: "pairing busy; rejected \(deviceName) \(remoteAddress)",
+                log: "incoming queue full \(deviceName) \(remoteAddress)",
                 now: now
             )
+        case .rejectRateLimited:
+            return fail(
+                .rateLimited,
+                log: "incoming rate limited \(deviceName) \(remoteAddress)",
+                now: now
+            )
+        case .enqueue, .showPrompt:
+            state = .awaitingHostDecision
+            pendingDeadline = now &+ limits.incomingPromptTimeoutSeconds * 1_000_000_000
+            let queued = incoming.queuedCount
+            return HostSessionOutput(events: [
+                .needsIncomingPrompt(
+                    deviceId: ident.deviceId,
+                    name: deviceName,
+                    address: remoteAddress,
+                    transport: transport,
+                    deadlineNanos: pendingDeadline ?? now,
+                    queuedCount: queued
+                ),
+                .securityLog(
+                    "incoming prompt for \(deviceName) \(remoteAddress)"
+                )
+            ])
         }
-        return beginOffer(now: now)
     }
 
     private func beginChallenge(trusted: TrustRecord, now: UInt64) -> HostSessionOutput {
@@ -779,6 +876,9 @@ public final class HostSession {
             )
         }
         frames.append(Handshake.encodeReply(reply))
+        let trigger: AutoStartTrigger = fromTrustedReconnect
+            ? .trustedReconnect
+            : .codeOrQrApproved
         return HostSessionOutput(
             framesToSend: frames,
             events: [
@@ -788,7 +888,8 @@ public final class HostSession {
                     permission: permission,
                     deviceId: deviceId ?? Data(),
                     name: deviceName,
-                    trusted: trusted
+                    trusted: trusted,
+                    trigger: trigger
                 )
             ]
         )
@@ -830,6 +931,16 @@ public final class HostSession {
     }
 
     private func tickTimeout(now: UInt64) -> HostSessionOutput {
+        if state == .awaitingHostDecision,
+           let deadline = pendingDeadline,
+           now >= deadline {
+            _ = incoming.timeoutVisible(now: now)
+            return fail(
+                .pairingExpired,
+                log: "incoming prompt timed out \(deviceName) \(remoteAddress)",
+                now: now
+            )
+        }
         // Pairing code / offer TTL is independent of the pre-auth budget.
         if state == .pendingApproval || state == .offered,
            let deadline = pendingDeadline,
@@ -858,8 +969,35 @@ public final class HostSession {
         return .empty
     }
 
+    private func handleAwaitingHostDecisionBytes(now: UInt64) -> HostSessionOutput {
+        while true {
+            switch nextDautFrame() {
+            case .needMore:
+                return .empty
+            case .malformed:
+                incoming.remove(sessionToken: sessionToken, now: now)
+                return fail(
+                    .authFailed,
+                    log: "malformed DAUT while awaiting decision from \(remoteAddress)",
+                    now: now
+                )
+            case .frame(let frame):
+                if frame.type == .abort {
+                    incoming.remove(sessionToken: sessionToken, now: now)
+                    return disconnect(reason: .disconnectedByMac)
+                }
+                // No OFFER yet — unexpected DAUT ⇒ auth failed.
+                incoming.remove(sessionToken: sessionToken, now: now)
+                return fail(
+                    .authFailed,
+                    log: "unexpected DAUT while awaiting decision",
+                    now: now
+                )
+            }
+        }
+    }
+
     private func handlePendingApprovalBytes(now: UInt64) -> HostSessionOutput {
-        _ = now
         while true {
             switch nextDautFrame() {
             case .needMore:
@@ -874,9 +1012,73 @@ public final class HostSession {
                 if frame.type == .abort {
                     return disconnect(reason: .disconnectedByMac)
                 }
+                if frame.type == .qrProof {
+                    return handleQrProof(frame, now: now)
+                }
                 // Ignore unexpected control frames while waiting for code.
                 continue
             }
+        }
+    }
+
+    private func handleQrProof(
+        _ frame: AuthFrames.Frame,
+        now: UInt64
+    ) -> HostSessionOutput {
+        guard let qrProof = AuthFrames.QrProof.decode(frame.payload),
+              let transcript,
+              let sessionKey,
+              let nonceC,
+              let nonceH,
+              let deviceId,
+              let qrStore = qrSessions else {
+            return fail(.authFailed, log: "QR_PROOF in wrong state", now: now)
+        }
+        switch qrStore.consume(qid: qrProof.qid, now: now) {
+        case .expired:
+            return fail(
+                .qrExpired,
+                log: "QR expired \(deviceName) \(remoteAddress)",
+                now: now
+            )
+        case .invalid:
+            policy.recordAuthFailure(key: remoteAddress, now: now)
+            return fail(
+                .qrInvalid,
+                log: "QR invalid \(deviceName) \(remoteAddress)",
+                now: now
+            )
+        case .ok(let token):
+            let key = PairingCrypto.qrKey(
+                crypto: crypto,
+                qrToken: token,
+                nonceC: nonceC,
+                nonceH: nonceH
+            )
+            let expected = PairingCrypto.qrProof(
+                crypto: crypto,
+                qrKey: key,
+                transcript: transcript,
+                qid: qrProof.qid,
+                deviceId: deviceId
+            )
+            guard PairingCrypto.constantTimeEqual(expected, qrProof.proof) else {
+                policy.recordAuthFailure(key: remoteAddress, now: now)
+                return fail(
+                    .qrInvalid,
+                    log: "QR proof mismatch \(deviceName) \(remoteAddress)",
+                    now: now
+                )
+            }
+            incoming.recordApproved(address: remoteAddress, deviceId: deviceId)
+            // Permission / Remember snapshotted from the panel (defaults ON).
+            return finishPairing(
+                permission: qrApprovalPermission,
+                remember: qrApprovalRemember,
+                transcript: transcript,
+                sessionKey: sessionKey,
+                now: now
+            )
         }
     }
 

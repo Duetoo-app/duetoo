@@ -4,6 +4,7 @@ import DuetooCore
 enum StatusMenuItemTag {
     /// Tags the "Pair New Device…" item for in-place countdown updates.
     static let pairNewDevice = 710_012
+    static let pauseIncoming = 710_013
 }
 
 struct StatusMenuActions {
@@ -14,6 +15,7 @@ struct StatusMenuActions {
     let showAbout: Selector
     let quit: Selector
     let pairNewDevice: Selector
+    let pauseIncomingRequests: Selector
     let deviceAction: Selector
 }
 
@@ -23,6 +25,7 @@ struct StatusMenuModel {
     var deviceRows: [DeviceRow]
     var pairingWindowSeconds: UInt64
     var keychainNotice: String?
+    var incomingRequestsPaused: Bool = false
 }
 
 enum StatusMenuBuilder {
@@ -35,6 +38,7 @@ enum StatusMenuBuilder {
         let deviceRows = model.deviceRows
         let pairingWindowSeconds = model.pairingWindowSeconds
         let keychainNotice = model.keychainNotice
+        let incomingPaused = model.incomingRequestsPaused
         let menu = NSMenu()
         if isStreaming {
             appendStreamingItems(menu, actions: actions)
@@ -49,6 +53,15 @@ enum StatusMenuBuilder {
             keychainNotice: keychainNotice,
             actions: actions
         )
+        menu.addItem(NSMenuItem.separator())
+        let pauseItem = NSMenuItem(
+            title: "Pause incoming requests",
+            action: actions.pauseIncomingRequests,
+            keyEquivalent: ""
+        )
+        pauseItem.tag = StatusMenuItemTag.pauseIncoming
+        pauseItem.state = incomingPaused ? .on : .off
+        menu.addItem(pauseItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(
             NSMenuItem(title: "About", action: actions.showAbout, keyEquivalent: "")
