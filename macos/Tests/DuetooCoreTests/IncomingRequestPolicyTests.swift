@@ -137,4 +137,97 @@ final class IncomingRequestPolicyTests: XCTestCase {
         XCTAssertEqual(expired.count, 1)
         XCTAssertNil(policy.visiblePrompt)
     }
+
+    func test_acceptPromotesQueued() {
+        let first = token()
+        let second = token()
+        _ = policy.admitUnknown(
+            deviceId: Data([1]), name: "A", address: "1.1.1.1",
+            transport: .wifi, sessionToken: first, now: now
+        )
+        XCTAssertTrue(policy.hasVisiblePrompt)
+        _ = policy.admitUnknown(
+            deviceId: Data([2]), name: "B", address: "1.1.1.2",
+            transport: .wifi, sessionToken: second, now: now
+        )
+        let accepted = policy.acceptVisible(now: now)
+        XCTAssertEqual(accepted?.name, "A")
+        XCTAssertEqual(policy.visiblePrompt?.name, "B")
+        XCTAssertEqual(policy.queuedCount, 0)
+    }
+
+    func test_declineStreakDoublesCooldown() {
+        let tok = token()
+        _ = policy.admitUnknown(
+            deviceId: Data([3]), name: "C", address: "3.3.3.3",
+            transport: .wifi, sessionToken: tok, now: now
+        )
+        _ = policy.declineVisible(now: now)
+        // After cooldown elapses, decline again to double.
+        let later = now + 61_000_000_000
+        _ = policy.admitUnknown(
+            deviceId: Data([3]), name: "C", address: "3.3.3.3",
+            transport: .wifi, sessionToken: token(), now: later
+        )
+        _ = policy.declineVisible(now: later)
+        let blocked = policy.admitUnknown(
+            deviceId: Data([3]), name: "C", address: "3.3.3.3",
+            transport: .wifi, sessionToken: token(), now: later + 61_000_000_000
+        )
+        XCTAssertEqual(blocked, .rejectRateLimited)
+    }
+
+    func test_removeVisibleOrQueued() {
+        let first = token()
+        let second = token()
+        _ = policy.admitUnknown(
+            deviceId: Data([1]), name: "A", address: "1.1.1.1",
+            transport: .wifi, sessionToken: first, now: now
+        )
+        _ = policy.admitUnknown(
+            deviceId: Data([2]), name: "B", address: "1.1.1.2",
+            transport: .wifi, sessionToken: second, now: now
+        )
+        policy.remove(sessionToken: second, now: now)
+        XCTAssertEqual(policy.queuedCount, 0)
+        policy.remove(sessionToken: first, now: now)
+        XCTAssertNil(policy.visiblePrompt)
+    }
+
+    func test_recordApprovedClearsCooldown() {
+        let tok = token()
+        _ = policy.admitUnknown(
+            deviceId: Data([9]), name: "X", address: "9.9.9.9",
+            transport: .wifi, sessionToken: tok, now: now
+        )
+        _ = policy.declineVisible(now: now)
+        policy.recordApproved(address: "9.9.9.9", deviceId: Data([9]))
+        let again = policy.admitUnknown(
+            deviceId: Data([9]), name: "X", address: "9.9.9.9",
+            transport: .wifi, sessionToken: token(), now: now + 1
+        )
+        XCTAssertEqual(again, .showPrompt)
+    }
+
+    func test_tickExpiresQueuedEntries() {
+        let first = token()
+        let second = token()
+        _ = policy.admitUnknown(
+            deviceId: Data([1]), name: "A", address: "1.1.1.1",
+            transport: .wifi, sessionToken: first, now: now
+        )
+        _ = policy.admitUnknown(
+            deviceId: Data([2]), name: "B", address: "1.1.1.2",
+            transport: .wifi, sessionToken: second, now: now
+        )
+        // First tick expires visible A and promotes queued B.
+        let firstExpired = policy.tick(now: now + 31_000_000_000)
+        XCTAssertEqual(firstExpired.count, 1)
+        XCTAssertEqual(policy.visiblePrompt?.name, "B")
+        // Second tick expires promoted B (fresh 30s deadline from promote).
+        let secondExpired = policy.tick(now: now + 62_000_000_000)
+        XCTAssertEqual(secondExpired.count, 1)
+        XCTAssertNil(policy.visiblePrompt)
+        XCTAssertEqual(policy.queuedCount, 0)
+    }
 }

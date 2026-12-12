@@ -148,9 +148,15 @@ class NetworkServer {
         return value
     }
 
+    struct CreatedQrSession {
+        var qid: Data
+        var token: Data
+        var uri: String
+    }
+
     @discardableResult
-    func createQrSession() -> (qid: Data, token: Data, uri: String)? {
-        var result: (Data, Data, String)?
+    func createQrSession() -> CreatedQrSession? {
+        var result: CreatedQrSession?
         onQueue {
             let now = self.monotonic()
             let session = self.qrSessions.create(now: now)
@@ -166,9 +172,13 @@ class NetworkServer {
                 qid: session.qid,
                 token: session.qrToken
             )
-            result = (session.qid, session.qrToken, uri)
+            result = CreatedQrSession(
+                qid: session.qid,
+                token: session.qrToken,
+                uri: uri
+            )
         }
-        return result.map { ($0.0, $0.1, $0.2) }
+        return result
     }
 
     func invalidateQrSession() {

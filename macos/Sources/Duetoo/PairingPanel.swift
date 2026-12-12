@@ -1,4 +1,4 @@
-// swiftlint:disable file_length type_body_length
+// swiftlint:disable file_length
 import AppKit
 import DuetooCore
 import SwiftUI
@@ -235,8 +235,8 @@ struct PairingPanelView: View {
         let digits = viewModel.model.codeDigits
         let ch: String
         if index < digits.count {
-            let i = digits.index(digits.startIndex, offsetBy: index)
-            ch = String(digits[i])
+            let digitIndex = digits.index(digits.startIndex, offsetBy: index)
+            ch = String(digits[digitIndex])
         } else {
             ch = ""
         }
@@ -587,4 +587,3 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         viewModel.updateCountdown(remainingSeconds: seconds)
     }
 }
-// swiftlint:enable file_length type_body_length

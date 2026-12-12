@@ -59,6 +59,8 @@ public final class IncomingRequestPolicy {
         isPaused = paused
     }
 
+    // Spam gate needs device + network + session identity together.
+    // swiftlint:disable:next function_parameter_count
     public func admitUnknown(
         deviceId: Data,
         name: String,

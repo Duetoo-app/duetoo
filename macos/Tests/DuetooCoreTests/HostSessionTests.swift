@@ -972,7 +972,140 @@ final class HostSessionTests: XCTestCase {
         )
     }
 
+    func test_qrProofApprovesWithoutCode() throws {
+        let qid = Data(repeating: 0xAA, count: 8)
+        let token = Data(repeating: 0xBB, count: 16)
+        let qrStore = QrPairingSessionStore(crypto: crypto)
+        crypto.enqueueRandom(qid)
+        crypto.enqueueRandom(token)
+        _ = qrStore.create(now: now)
+        let session = makeSession(qrSessions: qrStore)
+        _ = pairedPending(session: session)
+
+        let key = PairingCrypto.qrKey(
+            crypto: crypto,
+            qrToken: token,
+            nonceC: vectors.ids.nonceC.hexData,
+            nonceH: vectors.ids.nonceH.hexData
+        )
+        let proof = PairingCrypto.qrProof(
+            crypto: crypto,
+            qrKey: key,
+            transcript: vectors.derived.transcript.hexData,
+            qid: qid,
+            deviceId: vectors.ids.deviceId.hexData
+        )
+        let payload = try XCTUnwrap(
+            AuthFrames.QrProof(qid: qid, proof: proof).encode()
+        )
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .qrProof, payload: payload)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertFalse(out.closeConnection)
+        XCTAssertTrue(session.canReceiveVideo)
+        XCTAssertTrue(session.isReady)
+        XCTAssertNil(qrStore.active)
+    }
+
+    func test_qrProofWrongQidReturns000A() {
+        let token = "0123456789abcdef0123456789abcdef".hexData
+        let qrStore = QrPairingSessionStore(crypto: crypto)
+        crypto.enqueueRandom(Data(repeating: 0x11, count: 8))
+        crypto.enqueueRandom(token)
+        _ = qrStore.create(now: now)
+
+        let session = makeSession(qrSessions: qrStore)
+        _ = pairedPending(session: session)
+        let payload = AuthFrames.QrProof(
+            qid: "aaaaaaaaaaaaaaaa".hexData,
+            proof: Data(repeating: 0, count: 32)
+        ).encode()!
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .qrProof, payload: payload)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 0x000A)
+        )
+    }
+
+    func test_qrProofExpiredReturns000B() {
+        let qid = "aaaaaaaaaaaaaaaa".hexData
+        let token = "0123456789abcdef0123456789abcdef".hexData
+        let qrStore = QrPairingSessionStore(crypto: crypto)
+        crypto.enqueueRandom(qid)
+        crypto.enqueueRandom(token)
+        // Token already past its 90s TTL while pending SAS window is still open.
+        _ = qrStore.create(now: now &- 91_000_000_000)
+
+        let session = makeSession(qrSessions: qrStore)
+        _ = pairedPending(session: session)
+        let payload = AuthFrames.QrProof(
+            qid: qid,
+            proof: Data(repeating: 1, count: 32)
+        ).encode()!
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .qrProof, payload: payload)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 0x000B)
+        )
+    }
+
+    func test_declineIncomingSends0004() {
+        let session = makeSession()
+        var out = session.receive(helloV2(), now: now)
+        out.merge(session.receive(vectors.frames.IDENT.hexData, now: now))
+        XCTAssertEqual(session.state, .awaitingHostDecision)
+        XCTAssertTrue(session.isAwaitingHostDecision)
+        let declined = session.declineIncoming(now: now)
+        XCTAssertTrue(declined.closeConnection)
+        XCTAssertEqual(
+            declined.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 4)
+        )
+    }
+
+    func test_awaitingHostDecisionAbortAndTimeout() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertTrue(session.isAwaitingHostDecision)
+        let abort = AuthFrames.encodeAbort(.userCancelled)
+        let aborted = session.receive(abort, now: now)
+        XCTAssertTrue(aborted.closeConnection)
+
+        let session2 = makeSession()
+        _ = session2.receive(helloV2(), now: now)
+        _ = session2.receive(vectors.frames.IDENT.hexData, now: now)
+        let timed = session2.tick(now: now + 31_000_000_000)
+        XCTAssertTrue(timed.closeConnection)
+        XCTAssertEqual(
+            timed.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 5)
+        )
+    }
+
+    func test_rejectWhileAwaitingDeclinesIncoming() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        let out = session.reject(now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 4)
+        )
+    }
+
     // MARK: - Helpers
+
 
     private func makeSession(
         token: ObjectIdentifier = ObjectIdentifier(NSObject()),

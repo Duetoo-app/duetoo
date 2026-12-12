@@ -46,16 +46,16 @@ public struct QrPairingPayload: Equatable, Sendable {
         token: Data,
         ttlSec: Int = 90
     ) -> String {
-        let a: String
+        let encodedAddress: String
         if address.contains(":") && !address.hasPrefix("[") {
-            a = "[\(address)]"
+            encodedAddress = "[\(address)]"
         } else {
-            a = address
+            encodedAddress = address
         }
-        let t = base64URL(token)
-        return "duetoo://pair?v=2&a=\(a)&p=\(port)"
+        let tokenB64 = base64URL(token)
+        return "duetoo://pair?v=2&a=\(encodedAddress)&p=\(port)"
             + "&id=\(hostId.hexString)&fp=\(fingerprint.hexString)"
-            + "&qid=\(qid.hexString)&t=\(t)&e=\(ttlSec)"
+            + "&qid=\(qid.hexString)&t=\(tokenB64)&e=\(ttlSec)"
     }
 
     public static func parse(_ uri: String) -> Result<QrPairingPayload, ParseError> {
@@ -73,6 +73,8 @@ public struct QrPairingPayload: Equatable, Sendable {
         return parseQuery(uri)
     }
 
+    // Field-by-field validation keeps wire errors precise (FR-086).
+    // swiftlint:disable:next cyclomatic_complexity
     private static func parseQuery(_ uri: String) -> Result<QrPairingPayload, ParseError> {
         guard let qIndex = uri.firstIndex(of: "?") else {
             return .failure(.missingOrInvalidField("query"))
@@ -152,12 +154,12 @@ private extension Data {
     }
 
     init?(base64URL: String) {
-        var s = base64URL
+        var padded = base64URL
             .replacingOccurrences(of: "-", with: "+")
             .replacingOccurrences(of: "_", with: "/")
-        let pad = (4 - s.count % 4) % 4
-        s += String(repeating: "=", count: pad)
-        guard let data = Data(base64Encoded: s) else { return nil }
+        let pad = (4 - padded.count % 4) % 4
+        padded += String(repeating: "=", count: pad)
+        guard let data = Data(base64Encoded: padded) else { return nil }
         self = data
     }
 }

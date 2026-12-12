@@ -58,10 +58,10 @@ enum BrandAssets {
 
 extension Color {
     init(hex: UInt32, alpha: Double = 1) {
-        let r = Double((hex >> 16) & 0xFF) / 255
-        let g = Double((hex >> 8) & 0xFF) / 255
-        let b = Double(hex & 0xFF) / 255
-        self.init(.sRGB, red: r, green: g, blue: b, opacity: alpha)
+        let red = Double((hex >> 16) & 0xFF) / 255
+        let green = Double((hex >> 8) & 0xFF) / 255
+        let blue = Double(hex & 0xFF) / 255
+        self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
     }
 }
 
@@ -88,15 +88,15 @@ enum PairingDigitNormalizer {
     }
 
     static func displayGroups(from digits: String) -> (String, String) {
-        let d = normalize(digits)
-        let padded = d.padding(
+        let normalized = normalize(digits)
+        let padded = normalized.padding(
             toLength: 6,
             withPad: " ",
             startingAt: 0
         )
-        let a = String(padded.prefix(3)).replacingOccurrences(of: " ", with: " ")
-        let b = String(padded.suffix(3)).replacingOccurrences(of: " ", with: " ")
-        return (a, b)
+        let left = String(padded.prefix(3))
+        let right = String(padded.suffix(3))
+        return (left, right)
     }
 }
 

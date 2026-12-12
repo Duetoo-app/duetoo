@@ -231,11 +231,14 @@ public enum PairingCrypto {
         Data(crypto.sha256(hostFpLabel + hostPub).prefix(16))
     }
 
-    public static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
-        guard a.count == b.count else { return false }
+    public static func constantTimeEqual(_ left: Data, _ right: Data) -> Bool {
+        guard left.count == right.count else { return false }
+        // Iterate by offset, not 0-based subscripts: Data slices may have
+        // a non-zero startIndex (e.g. payload.suffix(n)).
         var diff: UInt8 = 0
-        for i in 0..<a.count {
-            diff |= a[i] ^ b[i]
+        for offset in 0..<left.count {
+            diff |= left[left.startIndex + offset]
+                ^ right[right.startIndex + offset]
         }
         return diff == 0
     }

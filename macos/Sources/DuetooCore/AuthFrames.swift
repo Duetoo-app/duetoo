@@ -341,8 +341,8 @@ public enum AuthFrames {
         public static func decode(_ payload: Data) -> QrProof? {
             guard payload.count == 40 else { return nil }
             return QrProof(
-                qid: payload.prefix(8),
-                proof: payload.suffix(32)
+                qid: Data(payload.prefix(8)),
+                proof: Data(payload.suffix(32))
             )
         }
     }
