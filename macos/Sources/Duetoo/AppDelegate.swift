@@ -220,10 +220,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func pairNewDevice() {
         networkServer?.openPairingWindow()
         updateMenu()
-        HostSupport.showInfoAlert(
-            title: "Pairing window open",
-            message: "Connect the tablet within 2 minutes. It will show a code to type here."
-        )
+        // Non-blocking: menu already shows the pairing-window countdown.
+        DuetooLog.log("Pairing window open — connect tablet within 2 minutes")
     }
 
     private func presentPairingPanel(_ request: PairingPanelRequest) {
@@ -283,10 +281,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             networkServer?.forgetDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()
         case .enterCode:
-            break
+            if let request = networkServer?.pendingPairingRequest(
+                deviceId: command.deviceId
+            ) {
+                presentPairingPanel(request)
+            }
         case .reject:
-            // Pending reject is handled via panel / forget of pending session.
-            break
+            networkServer?.rejectPairing(deviceId: command.deviceId)
+            pairingPanel?.markResolved()
+            pairingPanel?.close()
+            pairingPanel = nil
+            touchInjector?.releaseIfDragging()
         }
         updateMenu()
     }

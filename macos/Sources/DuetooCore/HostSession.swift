@@ -124,6 +124,9 @@ public final class HostSession {
 
     public var isPendingApproval: Bool { state == .pendingApproval }
 
+    /// Pairing panel countdown deadline (uptime nanoseconds); nil when not pending.
+    public var pendingDeadlineNanos: UInt64? { pendingDeadline }
+
     public init(
         remoteAddress: String,
         transport: DeviceTransport,

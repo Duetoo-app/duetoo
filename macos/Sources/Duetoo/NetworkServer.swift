@@ -45,6 +45,8 @@ class NetworkServer {
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
     private var tickTimer: DispatchSourceTimer?
+    /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
+    private var trustedCache: [TrustRecord] = []
 
     var onTouchEvent: ((TouchEvent) -> Void)?
     var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
@@ -166,6 +168,40 @@ class NetworkServer {
         }
     }
 
+    /// Rebuild a pairing panel request for a pending device (Enter Code menu).
+    func pendingPairingRequest(deviceId: Data) -> PairingPanelRequest? {
+        var request: PairingPanelRequest?
+        onQueue {
+            for (key, session) in self.sessions {
+                guard session.deviceId == deviceId, session.isPendingApproval else {
+                    continue
+                }
+                request = PairingPanelRequest(
+                    deviceId: deviceId,
+                    name: session.deviceName,
+                    address: session.remoteAddress,
+                    transport: session.transport,
+                    deadlineNanos: session.pendingDeadlineNanos ?? self.monotonic(),
+                    sessionKey: key
+                )
+                break
+            }
+        }
+        return request
+    }
+
+    func rejectPairing(deviceId: Data) {
+        onQueue {
+            for (key, session) in self.sessions
+            where session.deviceId == deviceId && session.isPendingApproval {
+                guard let connection = self.connections[key] else { continue }
+                let out = session.reject(now: self.monotonic())
+                self.applyOutput(out, key: key, connection: connection)
+            }
+            self.notifyDeviceList()
+        }
+    }
+
     func setPermission(deviceId: Data, permission: DevicePermission) {
         onQueue {
             for (key, session) in self.sessions where session.deviceId == deviceId {
@@ -175,6 +211,7 @@ class NetworkServer {
                 }
             }
             try? self.store.updatePermission(deviceId: deviceId, permission: permission)
+            self.refreshTrustedCache()
             self.notifyDeviceList()
         }
     }
@@ -211,6 +248,7 @@ class NetworkServer {
                     connection.cancel()
                 }
             }
+            self.refreshTrustedCache()
             self.notifyDeviceList()
             if !deleted {
                 let failed = self.onForgetFailed
@@ -236,8 +274,11 @@ class NetworkServer {
                     isPending: session.isPendingApproval
                 )
             }
-            let trusted = (try? self.store.list()) ?? []
-            rows = DeviceListPresenter.rows(connected: connected, trusted: trusted)
+            // Cache only — Keychain I/O must not run on the 1 Hz menu / SIGTERM path.
+            rows = DeviceListPresenter.rows(
+                connected: connected,
+                trusted: self.trustedCache
+            )
         }
         return rows
     }
@@ -281,6 +322,7 @@ class NetworkServer {
             reverseKeeper = keeper
             startSendWatchdog()
             startTickTimer()
+            refreshTrustedCache()
             if !keychainAvailable {
                 let notice = onSecurityNotice
                 DispatchQueue.main.async {
@@ -295,6 +337,7 @@ class NetworkServer {
     }
 
     private func stopOnQueue() {
+        // No Keychain I/O — SIGTERM must not stall on SecItem*.
         reverseKeeper?.stop()
         reverseKeeper = nil
         watchdogTimer?.cancel()
@@ -310,6 +353,14 @@ class NetworkServer {
         pendingSendStarted.removeAll()
         timedOutKeys.removeAll()
         print("Server stopped")
+    }
+
+    private func refreshTrustedCache() {
+        do {
+            trustedCache = try store.list()
+        } catch {
+            // Keep last good cache; callers may retry. Do not block quit.
+        }
     }
 
     private func handleNewConnection(_ connection: NWConnection) {
@@ -428,6 +479,7 @@ class NetworkServer {
         for event in result.events {
             switch event {
             case .authenticated(let hello, let reply, _, _, _, _):
+                refreshTrustedCache()
                 let negotiatedCallback = onNegotiated
                 DispatchQueue.main.async {
                     negotiatedCallback?(hello, reply)
@@ -454,10 +506,14 @@ class NetworkServer {
                 DispatchQueue.main.async { callback?(request) }
                 notifyDeviceList()
             case .permissionChanged:
+                refreshTrustedCache()
                 notifyDeviceList()
             case .shouldReleaseMouse:
+                // Order after queued touches: drain injectQueue first, then main.
                 let release = onReleaseMouse
-                DispatchQueue.main.async { release?() }
+                injectQueue.async {
+                    DispatchQueue.main.async { release?() }
+                }
             case .securityLog(let message):
                 DuetooLog.log(message)
             case .closed:
