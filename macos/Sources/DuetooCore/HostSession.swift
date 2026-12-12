@@ -223,7 +223,14 @@ public final class HostSession {
             )
             return PairingSubmitOutcome(output: out, result: .expired)
         }
-        if !PairingCrypto.sasMatches(typed: typed, expected: expected) {
+        // Clean-reject uninterpretable input (letters / unmapped digits) without
+        // burning attempts — Arabic-Indic digits are normalized to ASCII first.
+        guard let normalized = PairingCrypto.normalizeSasDigits(typed),
+              normalized.count == 6,
+              UInt32(normalized) != nil else {
+            return PairingSubmitOutcome(output: .empty, result: .invalidInput)
+        }
+        if !PairingCrypto.sasMatches(typed: normalized, expected: expected) {
             attemptsLeft -= 1
             if attemptsLeft <= 0 {
                 policy.recordCodeLockout(

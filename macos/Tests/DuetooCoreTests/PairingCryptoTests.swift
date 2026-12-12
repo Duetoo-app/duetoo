@@ -95,4 +95,24 @@ final class PairingCryptoTests: XCTestCase {
         XCTAssertTrue(PairingCrypto.sasMatches(typed: "000 042", expected: 42))
         XCTAssertFalse(PairingCrypto.sasMatches(typed: "000043", expected: 42))
     }
+
+    func testNormalizeArabicIndicDigits() {
+        // Arabic-Indic ٠١٢٣٤٥ → 012345
+        let arabic = "٠١٢٣٤٥"
+        XCTAssertEqual(PairingCrypto.normalizeSasDigits(arabic), "012345")
+        XCTAssertTrue(PairingCrypto.sasMatches(typed: arabic, expected: 12_345))
+
+        // Extended Arabic-Indic ۰۱۲۳۴۵
+        let extended = "۰۱۲۳۴۵"
+        XCTAssertEqual(PairingCrypto.normalizeSasDigits(extended), "012345")
+
+        // Mixed ASCII + Arabic-Indic with spaces
+        XCTAssertEqual(PairingCrypto.normalizeSasDigits("٠٠٠ ٠٤٢"), "000042")
+        XCTAssertTrue(PairingCrypto.sasMatches(typed: "٠٠٠ ٠٤٢", expected: 42))
+
+        // Letters / unmapped → nil (clean reject)
+        XCTAssertNil(PairingCrypto.normalizeSasDigits("12ab45"))
+        XCTAssertNil(PairingCrypto.normalizeSasDigits("12④⑤67"))
+        XCTAssertFalse(PairingCrypto.sasMatches(typed: "abcdef", expected: 42))
+    }
 }

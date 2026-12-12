@@ -14,6 +14,10 @@ import java.security.spec.ECGenParameterSpec
  * Non-exportable ECDSA P-256 device key in Android Keystore (Spec 012 FR-020).
  * StrongBox requested when available; otherwise TEE/software Keystore.
  * No soft-key fallback — production must not silently downgrade trust.
+ *
+ * Keygen is deferred until first deviceId()/publicKey()/sign() call so
+ * construction on the main thread (e.g. from NetworkClients.production) does
+ * not block UI. Callers that connect on Dispatchers.IO keep StrongBox off main.
  */
 class KeystoreDeviceKeyStore(
     context: Context,
@@ -24,14 +28,16 @@ class KeystoreDeviceKeyStore(
         Context.MODE_PRIVATE
     )
     private val alias = "duetoo.device.v2"
+    private val lock = Any()
+    @Volatile private var keyReady = false
 
-    init {
+    override fun deviceId(): ByteArray {
         ensureKey()
+        return loadOrCreateDeviceId()
     }
 
-    override fun deviceId(): ByteArray = loadOrCreateDeviceId()
-
     override fun publicKey(): ByteArray {
+        ensureKey()
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         val entry = ks.getCertificate(alias).publicKey as ECPublicKey
         val x = entry.w.affineX.toByteArray().toFixed(32)
@@ -40,6 +46,7 @@ class KeystoreDeviceKeyStore(
     }
 
     override fun sign(message: ByteArray): ByteArray {
+        ensureKey()
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         val key = ks.getKey(alias, null)
         val sig = Signature.getInstance("SHA256withECDSA")
@@ -49,8 +56,19 @@ class KeystoreDeviceKeyStore(
     }
 
     private fun ensureKey() {
-        val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
-        if (ks.containsAlias(alias)) return
+        if (keyReady) return
+        synchronized(lock) {
+            if (keyReady) return
+            val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
+            if (!ks.containsAlias(alias)) {
+                generateKeyPair()
+            }
+            loadOrCreateDeviceId()
+            keyReady = true
+        }
+    }
+
+    private fun generateKeyPair() {
         val kpg = KeyPairGenerator.getInstance(
             KeyProperties.KEY_ALGORITHM_EC,
             "AndroidKeyStore"
@@ -67,7 +85,6 @@ class KeystoreDeviceKeyStore(
                 builder.setIsStrongBoxBacked(true)
                 kpg.initialize(builder.build())
                 kpg.generateKeyPair()
-                loadOrCreateDeviceId()
                 return
             } catch (_: Exception) {
                 // StrongBox unavailable — fall through to TEE/software Keystore.
@@ -82,7 +99,6 @@ class KeystoreDeviceKeyStore(
             .setUserAuthenticationRequired(false)
         kpg.initialize(fallback.build())
         kpg.generateKeyPair()
-        loadOrCreateDeviceId()
     }
 
     private fun loadOrCreateDeviceId(): ByteArray {

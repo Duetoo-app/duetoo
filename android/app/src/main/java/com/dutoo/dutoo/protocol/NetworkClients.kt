@@ -7,6 +7,10 @@ import com.dutoo.dutoo.NetworkClient
 /**
  * Production NetworkClient construction. Always uses Android Keystore + pinned-host prefs.
  * Soft/in-memory stores are for unit tests only and must never appear here.
+ *
+ * [KeystoreDeviceKeyStore] defers StrongBox/Keystore keygen until first use, so
+ * constructing on the main thread is cheap; prefer building the client on
+ * Dispatchers.IO before connect so ensureKey runs off the UI thread.
  */
 object NetworkClients {
     data class StoreTypes(

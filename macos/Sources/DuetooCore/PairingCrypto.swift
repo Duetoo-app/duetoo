@@ -98,15 +98,51 @@ public enum PairingCrypto {
     }
 
     public static func normalizeSASInput(_ typed: String) -> String {
-        typed.filter(\.isNumber)
+        normalizeSasDigits(typed) ?? ""
+    }
+
+    /// Map Arabic-Indic / Extended Arabic-Indic digits to ASCII 0–9; strip spaces.
+    /// Returns `nil` when any non-digit remains (clean reject — do not burn attempts).
+    public static func normalizeSasDigits(_ raw: String) -> String? {
+        var out = String()
+        out.reserveCapacity(6)
+        for ch in raw {
+            if ch == " " || ch == "\u{00A0}" || ch == "\u{2007}" || ch == "\u{202F}" {
+                continue
+            }
+            if let ascii = asciiDigit(from: ch) {
+                out.append(ascii)
+            } else {
+                return nil
+            }
+        }
+        return out
     }
 
     public static func sasMatches(typed: String, expected: UInt32) -> Bool {
-        let normalized = normalizeSASInput(typed)
-        guard normalized.count == 6, let value = UInt32(normalized) else {
+        guard let normalized = normalizeSasDigits(typed),
+              normalized.count == 6,
+              let value = UInt32(normalized) else {
             return false
         }
         return value == expected
+    }
+
+    private static func asciiDigit(from ch: Character) -> Character? {
+        guard let scalar = ch.unicodeScalars.first, ch.unicodeScalars.count == 1 else {
+            return nil
+        }
+        let codePoint = scalar.value
+        switch codePoint {
+        case 0x30...0x39: // ASCII 0-9
+            return ch
+        case 0x0660...0x0669: // Arabic-Indic
+            return Character(UnicodeScalar(0x30 + (codePoint - 0x0660))!)
+        case 0x06F0...0x06F9: // Extended Arabic-Indic
+            return Character(UnicodeScalar(0x30 + (codePoint - 0x06F0))!)
+        default:
+            return nil
+        }
     }
 
     public static func acceptMAC(

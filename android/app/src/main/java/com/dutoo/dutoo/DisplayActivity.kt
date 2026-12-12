@@ -15,6 +15,7 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import android.os.SystemClock
 import androidx.lifecycle.lifecycleScope
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
@@ -23,6 +24,9 @@ import com.dutoo.dutoo.protocol.PairingUiState
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,6 +64,8 @@ class DisplayActivity : AppCompatActivity() {
     private var surfaceWidth = 0
     private var surfaceHeight = 0
     private var viewOnly = true
+    private var pairingCountdownJob: Job? = null
+    private var pairingDeadlineElapsedMs: Long = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -136,11 +142,14 @@ class DisplayActivity : AppCompatActivity() {
     private fun startStreaming() {
         lifecycleScope.launch {
             try {
-                // Production path: Android Keystore + pinned-host prefs (never soft keys).
-                networkClient = NetworkClients.production(host, this@DisplayActivity)
+                // Production path on IO: Keystore ensureKey stays off the main thread.
+                val client = withContext(Dispatchers.IO) {
+                    NetworkClients.production(host, this@DisplayActivity)
+                }
+                networkClient = client
 
                 val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
-                networkClient?.connect(
+                client.connect(
                     hello = hello,
                     onConfigured = { config ->
                         runOnUiThread {
@@ -191,13 +200,10 @@ class DisplayActivity : AppCompatActivity() {
                 pairingHostText.text = ui.hostName.ifEmpty { ui.hostAddress }
                 pairingCodeText.text = ui.sasFormatted
                 pairingHintText.setText(R.string.pairing_enter_code)
-                pairingCountdownText.text = if (ui.secondsLeft > 0) {
-                    "${ui.secondsLeft}s"
-                } else {
-                    ""
-                }
+                startPairingCountdown(ui.secondsLeft)
             }
             ClientAuthState.WaitingForMac, ClientAuthState.Connecting -> {
+                stopPairingCountdown()
                 pairingOverlay.visibility = View.VISIBLE
                 pairingHostText.text = ui.hostName.ifEmpty { ui.hostAddress }
                 pairingCodeText.text = "······"
@@ -205,6 +211,7 @@ class DisplayActivity : AppCompatActivity() {
                 pairingCountdownText.text = ""
             }
             ClientAuthState.Approved -> {
+                stopPairingCountdown()
                 pairingOverlay.visibility = View.GONE
                 viewOnly = ui.permission == DevicePermission.VIEW_ONLY ||
                     ui.showViewOnlyChip
@@ -214,6 +221,7 @@ class DisplayActivity : AppCompatActivity() {
             ClientAuthState.Expired,
             ClientAuthState.TooManyAttempts,
             ClientAuthState.Failed -> {
+                stopPairingCountdown()
                 pairingOverlay.visibility = View.GONE
                 if (ui.message.isNotEmpty()) {
                     Toast.makeText(this, ui.message, Toast.LENGTH_LONG).show()
@@ -225,6 +233,37 @@ class DisplayActivity : AppCompatActivity() {
                 ui.showViewOnlyChip
             updateViewOnlyChip(viewOnly)
         }
+    }
+
+    /** Tick the SAS countdown from [secondsLeft] so the UI updates every second. */
+    private fun startPairingCountdown(secondsLeft: Int) {
+        pairingCountdownJob?.cancel()
+        if (secondsLeft <= 0) {
+            pairingCountdownText.text = ""
+            return
+        }
+        pairingDeadlineElapsedMs =
+            SystemClock.elapsedRealtime() + secondsLeft * 1000L
+        pairingCountdownText.text = "${secondsLeft}s"
+        pairingCountdownJob = lifecycleScope.launch {
+            while (isActive) {
+                val remaining =
+                    ((pairingDeadlineElapsedMs - SystemClock.elapsedRealtime()) / 1000L)
+                        .toInt()
+                if (remaining <= 0) {
+                    pairingCountdownText.text = "0s"
+                    break
+                }
+                pairingCountdownText.text = "${remaining}s"
+                delay(1_000)
+            }
+        }
+    }
+
+    private fun stopPairingCountdown() {
+        pairingCountdownJob?.cancel()
+        pairingCountdownJob = null
+        pairingCountdownText.text = ""
     }
 
     private fun updateViewOnlyChip(show: Boolean) {

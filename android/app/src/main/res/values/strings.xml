@@ -25,4 +25,5 @@
     <string name="pairing_enter_code">Enter this code on your Mac</string>
     <string name="pairing_waiting">Waiting for Mac…</string>
     <string name="forget_this_mac">Forget this Mac</string>
+    <string name="forgot_this_mac">Forgot pinned Mac identity</string>
 </resources>

@@ -54,4 +54,50 @@ final class PairingPolicyTests: XCTestCase {
         budget.release(address: "a")
         XCTAssertTrue(budget.tryAdmit(address: "c"))
     }
+
+    func testHasPendingClearIfMatchesAndRemainingBlock() {
+        let policy = PairingPolicy()
+        let now: UInt64 = 5_000_000_000
+        policy.openWindow(now: now)
+        let keep = NSObject()
+        let token = ObjectIdentifier(keep)
+        XCTAssertFalse(policy.hasPending)
+        XCTAssertTrue(policy.tryClaimPending(session: token, now: now))
+        XCTAssertTrue(policy.hasPending)
+        policy.clearPendingIfMatches(nil)
+        XCTAssertTrue(policy.hasPending)
+        policy.clearPendingIfMatches(ObjectIdentifier(NSObject()))
+        XCTAssertTrue(policy.hasPending)
+        policy.clearPendingIfMatches(token)
+        XCTAssertFalse(policy.hasPending)
+
+        // Claim fails when window closed.
+        XCTAssertFalse(policy.tryClaimPending(session: token, now: now + 200_000_000_000))
+
+        policy.recordCodeLockout(keys: ["dev"], now: now)
+        XCTAssertGreaterThan(policy.remainingBlockSeconds(key: "dev", now: now), 0)
+        XCTAssertEqual(
+            policy.remainingBlockSeconds(key: "dev", now: now + 999_000_000_000),
+            0
+        )
+        // Expired lockout keeps consecutive for doubling but is not blocked.
+        XCTAssertFalse(policy.isBlocked(key: "dev", now: now + 999_000_000_000))
+        _ = keep
+    }
+
+    func testConnectionBudgetReleaseMultiAndNoop() {
+        let budget = ConnectionBudget(
+            limits: PairingLimits(
+                maxUnauthenticatedSockets: 4,
+                maxUnauthenticatedPerAddress: 3
+            )
+        )
+        XCTAssertTrue(budget.tryAdmit(address: "x"))
+        XCTAssertTrue(budget.tryAdmit(address: "x"))
+        budget.release(address: "x") // count 2 → 1
+        budget.release(address: "x") // count 1 → remove
+        budget.release(address: "x") // noop
+        budget.release(address: "missing") // noop
+        XCTAssertTrue(budget.tryAdmit(address: "x"))
+    }
 }

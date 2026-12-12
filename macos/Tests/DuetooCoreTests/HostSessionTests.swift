@@ -188,6 +188,66 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(pairingPanelDecision(for: .accepted), .close)
         XCTAssertEqual(pairingPanelDecision(for: .expired), .close)
         XCTAssertEqual(pairingPanelDecision(for: .notPending), .close)
+        XCTAssertEqual(pairingPanelDecision(for: .invalidInput), .keepOpenInvalidInput)
+    }
+
+    func test_invalidDigitsDoNotBurnAttempts() {
+        let session = pairedPending()
+        let letters = session.submitCode(
+            "abcdef",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(letters.result, .invalidInput)
+        XCTAssertFalse(letters.output.closeConnection)
+        XCTAssertEqual(session.state, .pendingApproval)
+        XCTAssertEqual(
+            pairingPanelDecision(for: letters.result),
+            .keepOpenInvalidInput
+        )
+
+        // Still three attempts after clean reject.
+        let wrong = session.submitCode(
+            "000000",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(wrong.result, .wrongCode(remaining: 2))
+
+        // Arabic-Indic correct code still accepts.
+        let session2 = pairedPending()
+        let sas = vectors.derived.sas
+        let padded = String(format: "%06u", sas)
+        let arabic = padded.map { ch -> Character in
+            let offset = ch.asciiValue! - 48
+            return Character(UnicodeScalar(0x0660 + UInt32(offset))!)
+        }
+        let accepted = session2.submitCode(
+            String(arabic),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(accepted.result, .accepted)
+    }
+
+    func test_submitCodeExpiredWhilePending() {
+        let session = pairedPending()
+        let later = now + 61_000_000_000
+        let outcome = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: later
+        )
+        XCTAssertEqual(outcome.result, .expired)
+        XCTAssertTrue(outcome.output.closeConnection)
+        XCTAssertEqual(
+            outcome.output.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 5)
+        )
     }
 
     func test_codeExpiresAt60s() {
@@ -488,6 +548,403 @@ final class HostSessionTests: XCTestCase {
         _ = pending.reject(now: now)
         let out = pending.receive(Data(repeating: 1, count: 8), now: now)
         XCTAssertEqual(out, .empty)
+    }
+
+    func test_malformedDautWhilePendingFailsClosed() {
+        let session = pairedPending()
+        let junk = Data([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])
+        let out = session.receive(junk, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+        XCTAssertEqual(session.state, .closed)
+    }
+
+    func test_unexpectedFrameWhilePendingIsIgnored() {
+        let session = pairedPending()
+        // IDENT again while pending — not ABORT, not malformed; ignored.
+        let out = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertFalse(out.closeConnection)
+        XCTAssertEqual(session.state, .pendingApproval)
+        XCTAssertTrue(out.framesToSend.isEmpty)
+    }
+
+    func test_forgetWithoutDeviceIdStillDeletes() {
+        let session = makeSession()
+        let outcome = session.forgetAndDisconnect(now: now)
+        XCTAssertTrue(outcome.deleted)
+        XCTAssertTrue(outcome.output.closeConnection)
+    }
+
+    func test_disconnectControlReleasesMouse() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .control,
+            remember: false,
+            now: now
+        )
+        let out = session.disconnect(reason: .disconnectedByMac)
+        XCTAssertTrue(
+            out.events.contains(where: {
+                if case .shouldReleaseMouse = $0 { return true }
+                return false
+            })
+        )
+    }
+
+    func test_denylistedDeviceGetsOfferNotChallenge() throws {
+        let denylist = DeviceDenylist()
+        let deviceId = vectors.ids.deviceId.hexData
+        denylist.deny(deviceId)
+        try store.upsert(TrustRecord(
+            deviceId: deviceId,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        policy.openWindow(now: now)
+        let session = makeSession(denylist: denylist)
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        let out = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertNotEqual(session.state, .challenged)
+        XCTAssertTrue(
+            session.state == .offered || out.closeConnection == false
+        )
+        XCTAssertEqual(session.state, .offered)
+    }
+
+    func test_rateLimitedAddressRejected() {
+        let limit = policy.limits.failedAuthPerWindow
+        for _ in 0..<limit {
+            policy.recordAuthFailure(key: "10.0.0.5", now: now)
+        }
+        XCTAssertTrue(policy.isBlocked(key: "10.0.0.5", now: now))
+        policy.openWindow(now: now)
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        let out = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 9)
+        )
+    }
+
+    func test_setPermissionOutsideStreamingIsEmpty() {
+        let session = makeSession()
+        XCTAssertEqual(session.setPermission(.control), .empty)
+    }
+
+    func test_tickNeedMoreHelloIsEmpty() {
+        let session = makeSession()
+        // Partial HELLO magic only.
+        let out = session.receive(Data([0x48, 0x45]), now: now)
+        XCTAssertEqual(out, .empty)
+        XCTAssertNil(session.hello)
+    }
+
+    func test_unsupportedHelloVersionGetsHerr0001() {
+        let session = makeSession()
+        let hello = Handshake.encodeHello(HelloMessage(
+            version: 99,
+            widthPx: 1280,
+            heightPx: 720,
+            densityDpi: 160,
+            profiles: [AvcProfile(profile: 100, level: 40)]
+        ))
+        let out = session.receive(hello, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 1)
+        )
+    }
+
+    func test_rejectedHelloBytesDrainToEmpty() {
+        let session = makeSession()
+        let out = session.receive(Data([0x00, 0x01, 0x02, 0x03]), now: now)
+        XCTAssertEqual(out, .empty)
+    }
+
+    func test_pendingDeadlineNanosExposed() {
+        let session = pairedPending()
+        XCTAssertNotNil(session.pendingDeadlineNanos)
+    }
+
+    func test_badIdentAfterHelloFails() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        // OFFER where IDENT expected.
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .offer, payload: Data(repeating: 0, count: 8))
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    func test_malformedDuringChallengeAndBadProof() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertEqual(session.state, .challenged)
+
+        // Partial DAUT → needMore
+        let needMore = session.receive(Data([0x44, 0x41]), now: now)
+        XCTAssertEqual(needMore, .empty)
+
+        let junkSession = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = junkSession.receive(helloV2(), now: now)
+        _ = junkSession.receive(vectors.frames.IDENT.hexData, now: now)
+        let malformed = junkSession.receive(
+            Data([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]),
+            now: now
+        )
+        XCTAssertTrue(malformed.closeConnection)
+
+        let badProofSession = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = badProofSession.receive(helloV2(), now: now)
+        _ = badProofSession.receive(vectors.frames.IDENT.hexData, now: now)
+        let bad = AuthFrames.encode(
+            AuthFrames.Frame(type: .ident, payload: Data(repeating: 0, count: 4))
+        )
+        let out = badProofSession.receive(bad, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    func test_malformedDuringOfferAndBadReveal() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertEqual(session.state, .offered)
+
+        let needMore = session.receive(Data([0x44, 0x41]), now: now)
+        XCTAssertEqual(needMore, .empty)
+
+        let junk = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = junk.receive(helloV2(), now: now)
+        _ = junk.receive(vectors.frames.IDENT.hexData, now: now)
+        let malformed = junk.receive(
+            Data([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]),
+            now: now
+        )
+        XCTAssertTrue(malformed.closeConnection)
+
+        let badReveal = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = badReveal.receive(helloV2(), now: now)
+        _ = badReveal.receive(vectors.frames.IDENT.hexData, now: now)
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .ident, payload: Data(repeating: 1, count: 8))
+        )
+        let out = badReveal.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_deviceSigFailureOnReveal() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        crypto.verifyAlwaysFalse = true
+        let out = session.receive(vectors.frames.REVEAL.hexData, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    func test_ecdhFailureOnReveal() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        crypto.sharedSecretFails = true
+        let out = session.receive(vectors.frames.REVEAL.hexData, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_ephPublicKeyFailureOnOffer() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.publicKeyFails = true
+        _ = session.receive(helloV2(), now: now)
+        let out = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_hostSignFailureOnChallenge() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        crypto.signFails = true
+        _ = session.receive(helloV2(), now: now)
+        let out = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_rememberCapacityFallsBackToGuest() {
+        store.capacity = 0
+        // capacity 0: first upsert hits capacityReached
+        let session = pairedPending()
+        let outcome = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: true,
+            now: now
+        )
+        XCTAssertEqual(outcome.result, .accepted)
+        // Trust upsert failed → guest (no record).
+        XCTAssertNil(try? store.get(deviceId: vectors.ids.deviceId.hexData))
+    }
+
+    func test_rememberUnavailableFallsBackToGuest() {
+        store.markUnavailable()
+        let session = pairedPending()
+        let outcome = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: true,
+            now: now
+        )
+        XCTAssertEqual(outcome.result, .accepted)
+    }
+
+    func test_setPermissionPersistsWhenTrusted() throws {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: true,
+            now: now
+        )
+        _ = session.setPermission(.control)
+        XCTAssertEqual(
+            try store.get(deviceId: vectors.ids.deviceId.hexData)?.permission,
+            .control
+        )
+    }
+
+    func test_abortWhileStreamingDisconnects() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .control,
+            remember: false,
+            now: now
+        )
+        let abort = AuthFrames.encodeAbort(.userCancelled)
+        let out = session.receive(abort, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(session.state, .closed)
+    }
+
+    func test_badDautWhileStreamingFails() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        // DAUT magic with truncated/invalid frame.
+        var junk = Data()
+        junk.append(contentsOf: [0x44, 0x41, 0x55, 0x54, 0xFF, 0x00, 0x01, 0x00])
+        let out = session.receive(junk, now: now)
+        XCTAssertTrue(out.closeConnection)
+    }
+
+    func test_offerExpiresViaTick() {
+        policy.openWindow(now: now)
+        let session = makeSession()
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        XCTAssertEqual(session.state, .offered)
+        let later = now + 61_000_000_000
+        let out = session.tick(now: later)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 5)
+        )
+    }
+
+    func test_preAuthTimeout() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        let later = now + 30_000_000_000
+        let out = session.tick(now: later)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+    }
+
+    func test_acceptSignFailure() {
+        let session = pairedPending()
+        crypto.signFails = true
+        let outcome = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        // finishPairing fails closed on sign
+        XCTAssertTrue(outcome.output.closeConnection)
+    }
+
+    func test_normalizeSASInputWrapper() {
+        XCTAssertEqual(PairingCrypto.normalizeSASInput("٠٠٠ ٠٤٢"), "000042")
+        XCTAssertEqual(PairingCrypto.normalizeSASInput("ab"), "")
+        _ = PairingCrypto.hostSigMessage(
+            transcript: Data(repeating: 1, count: 32),
+            permission: .viewOnly,
+            trusted: false
+        )
     }
 
     // MARK: - Helpers

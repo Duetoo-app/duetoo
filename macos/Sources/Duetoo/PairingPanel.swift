@@ -132,6 +132,10 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         statusLabel.stringValue = "Code doesn't match — \(triesLeft) tries left"
     }
 
+    func showInvalidInput() {
+        statusLabel.stringValue = "Enter the 6-digit code shown on the tablet"
+    }
+
     /// Mark resolved before close so windowWillClose does not reject again.
     func markResolved() {
         resolved = true

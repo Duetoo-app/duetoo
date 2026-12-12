@@ -240,6 +240,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 switch pairingPanelDecision(for: result) {
                 case .keepOpenShowWrongCode(let triesLeft):
                     self.pairingPanel?.showWrongCode(triesLeft: triesLeft)
+                case .keepOpenInvalidInput:
+                    self.pairingPanel?.showInvalidInput()
                 case .close:
                     self.pairingPanel?.markResolved()
                     self.pairingPanel?.close()

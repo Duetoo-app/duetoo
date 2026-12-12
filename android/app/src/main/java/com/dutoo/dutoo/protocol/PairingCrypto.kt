@@ -100,6 +100,41 @@ object PairingCrypto {
         return padded.substring(0, 3) + " " + padded.substring(3)
     }
 
+    /**
+     * Map Arabic-Indic / Extended Arabic-Indic digits to ASCII 0–9; strip spaces.
+     * Returns null when any non-digit remains (clean reject — do not burn attempts).
+     */
+    fun normalizeSasDigits(raw: String): String? {
+        val out = StringBuilder(6)
+        for (ch in raw) {
+            when (ch) {
+                ' ', '\u00A0', '\u2007', '\u202F' -> continue
+                else -> {
+                    val ascii = asciiDigit(ch) ?: return null
+                    out.append(ascii)
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    fun sasMatches(typed: String, expected: Int): Boolean {
+        val normalized = normalizeSasDigits(typed) ?: return false
+        if (normalized.length != 6) return false
+        val value = normalized.toIntOrNull() ?: return false
+        return value == expected
+    }
+
+    private fun asciiDigit(ch: Char): Char? {
+        val v = ch.code
+        return when (v) {
+            in 0x30..0x39 -> ch
+            in 0x0660..0x0669 -> ('0'.code + (v - 0x0660)).toChar()
+            in 0x06F0..0x06F9 -> ('0'.code + (v - 0x06F0)).toChar()
+            else -> null
+        }
+    }
+
     fun acceptMac(
         sessionKey: ByteArray,
         transcript: ByteArray,

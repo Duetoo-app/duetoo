@@ -4,6 +4,8 @@ import Foundation
 public enum PairingCodeResult: Equatable, Sendable {
     case accepted
     case wrongCode(remaining: Int)
+    /// Input could not be interpreted as 6 digits (e.g. letters); attempts unchanged.
+    case invalidInput
     case lockedOut
     case expired
     case notPending
@@ -22,6 +24,7 @@ public struct PairingSubmitOutcome: Equatable {
 /// Pure helper for Mac pairing-panel close / wrong-code UX.
 public enum PairingPanelDecision: Equatable, Sendable {
     case keepOpenShowWrongCode(triesLeft: Int)
+    case keepOpenInvalidInput
     case close
 }
 
@@ -31,6 +34,8 @@ public func pairingPanelDecision(
     switch result {
     case .wrongCode(let remaining):
         return .keepOpenShowWrongCode(triesLeft: remaining)
+    case .invalidInput:
+        return .keepOpenInvalidInput
     case .accepted, .lockedOut, .expired, .notPending:
         return .close
     }
