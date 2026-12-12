@@ -142,6 +142,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// Live countdown while the status menu stays open (no full rebuild).
+    private func refreshPairingMenuTitle() {
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
+        let title = PairingMenuTitles.pairNewDevice(remainingSeconds: remaining)
+        if let item = statusItem?.menu?.item(withTag: StatusMenuItemTag.pairNewDevice) {
+            item.title = title
+            return
+        }
+        updateMenu()
+    }
+
     private func startNetworkServer() {
         let server = NetworkServer(port: 7100)
         wireNetworkServer(server)
@@ -206,14 +217,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startPairingMenuRefreshTimer() {
         menuRefreshTimer?.invalidate()
-        menuRefreshTimer = Timer.scheduledTimer(
-            withTimeInterval: 1,
-            repeats: true
-        ) { [weak self] _ in
-            guard let self,
-                  (self.networkServer?.pairingWindowRemainingSeconds() ?? 0) > 0
-            else { return }
-            self.updateMenu()
+        // .common keeps firing during NSMenu event tracking.
+        menuRefreshTimer = CommonModeTimer.scheduleRepeating(every: 1) { [weak self] _ in
+            // Always refresh title so 0:01 → "Pair New Device…" is visible live.
+            self?.refreshPairingMenuTitle()
         }
     }
 

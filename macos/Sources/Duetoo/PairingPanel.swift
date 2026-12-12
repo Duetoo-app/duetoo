@@ -168,10 +168,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
 
     private func startCountdown() {
         refreshCountdown()
-        countdownTimer = Timer.scheduledTimer(
-            withTimeInterval: 1,
-            repeats: true
-        ) { [weak self] _ in
+        // .common keeps firing if a status menu is open over the panel.
+        countdownTimer = CommonModeTimer.scheduleRepeating(every: 1) { [weak self] _ in
             self?.refreshCountdown()
         }
     }
@@ -179,7 +177,9 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
     private func refreshCountdown() {
         let now = DispatchTime.now().uptimeNanoseconds
         if now >= deadlineNanos {
-            countdownLabel.stringValue = "0:00"
+            countdownLabel.stringValue = PairingMenuTitles.panelCountdown(
+                remainingSeconds: 0
+            )
             // Host 1s tick owns HERR 0x0005 — do not reject here.
             resolved = true
             countdownTimer?.invalidate()
@@ -187,10 +187,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
             return
         }
         let seconds = (deadlineNanos &- now) / 1_000_000_000
-        countdownLabel.stringValue = String(
-            format: "%d:%02d left",
-            seconds / 60,
-            seconds % 60
+        countdownLabel.stringValue = PairingMenuTitles.panelCountdown(
+            remainingSeconds: seconds
         )
     }
 }

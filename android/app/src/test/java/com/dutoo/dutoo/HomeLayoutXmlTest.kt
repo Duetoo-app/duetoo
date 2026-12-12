@@ -23,6 +23,7 @@ class HomeLayoutXmlTest {
         "cableButton",
         "autoDiscoverButton",
         "scanQrButton",
+        "forgetMacButton",
         "statusLine",
         "progressBar"
     )

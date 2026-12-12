@@ -1,6 +1,11 @@
 import Cocoa
 import DuetooCore
 
+enum StatusMenuItemTag {
+    /// Tags the "Pair New Device…" item for in-place countdown updates.
+    static let pairNewDevice = 710_012
+}
+
 struct StatusMenuActions {
     let stopStreaming: Selector
     let startMatched: Selector
@@ -145,23 +150,15 @@ enum StatusMenuBuilder {
             }
         }
 
-        let pairTitle: String
-        if pairingWindowSeconds > 0 {
-            pairTitle = String(
-                format: "Pair New Device… (%d:%02d)",
-                pairingWindowSeconds / 60,
-                pairingWindowSeconds % 60
-            )
-        } else {
-            pairTitle = "Pair New Device…"
-        }
-        menu.addItem(
-            NSMenuItem(
-                title: pairTitle,
-                action: actions.pairNewDevice,
-                keyEquivalent: ""
-            )
+        let pairItem = NSMenuItem(
+            title: PairingMenuTitles.pairNewDevice(
+                remainingSeconds: pairingWindowSeconds
+            ),
+            action: actions.pairNewDevice,
+            keyEquivalent: ""
         )
+        pairItem.tag = StatusMenuItemTag.pairNewDevice
+        menu.addItem(pairItem)
     }
 
     private static func bullet(for row: DeviceRow) -> String {
