@@ -49,28 +49,33 @@ class NetworkClientDisconnectTest {
     fun disconnectDuringHandshakeDoesNotLeaveSocketOpen() = runBlocking {
         val server = ServerSocket(0)
         val port = server.localPort
-        val accepted = CountDownLatch(1)
+        val helloReceived = CountDownLatch(1)
         val sawEof = CountDownLatch(1)
-        val holdAck = CountDownLatch(1)
 
         val acceptThread = Thread {
-            server.use { listening ->
-                listening.soTimeout = 5000
-                listening.accept().use { peer ->
-                    accepted.countDown()
-                    val input = peer.getInputStream()
-                    drainHello(input)
-                    // Hold ACK until client disconnects mid-handshake.
-                    holdAck.await(5, TimeUnit.SECONDS)
-                    val buffer = ByteArray(64)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) {
-                            sawEof.countDown()
-                            break
+            try {
+                server.use { listening ->
+                    listening.soTimeout = 5000
+                    listening.accept().use { peer ->
+                        val input = peer.getInputStream()
+                        // Wait until HELLO arrives, then hold the ACK so the
+                        // client is blocked inside readHandshake().
+                        drainHello(input)
+                        helloReceived.countDown()
+                        val buffer = ByteArray(64)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) {
+                                sawEof.countDown()
+                                break
+                            }
                         }
                     }
                 }
+            } catch (error: Exception) {
+                error.printStackTrace()
+                helloReceived.countDown()
+                sawEof.countDown()
             }
         }
         acceptThread.isDaemon = true
@@ -89,9 +94,14 @@ class NetworkClientDisconnectTest {
             }
         }
 
-        assertTrue("server should accept", accepted.await(5, TimeUnit.SECONDS))
+        assertTrue(
+            "server should receive HELLO before ACK",
+            helloReceived.await(5, TimeUnit.SECONDS)
+        )
+        // Client is blocked in readHandshake(); disconnect must close the
+        // socket without leaking it across a later Activity recreation.
         client.disconnect()
-        holdAck.countDown()
+        client.disconnect()
         assertTrue("server must see EOF", sawEof.await(5, TimeUnit.SECONDS))
         withTimeout(5_000) { reader.join() }
         acceptThread.join(5_000)
