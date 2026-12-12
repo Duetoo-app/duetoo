@@ -43,6 +43,56 @@ class ClientAuthMachineTest {
         )
     }
 
+    /** Machine with vector ephC + nonceC so OFFER/ACCEPT KATs apply. */
+    private fun vectorMachine(
+        pins: HostPinStore = InMemoryHostPinStore()
+    ): ClientAuthMachine {
+        val v = load()
+        val keys = v.getJSONObject("keys")
+        val ids = v.getJSONObject("ids")
+        return ClientAuthMachine(
+            keys = vectorKeys(),
+            pins = pins,
+            deviceName = ids.getString("name"),
+            hostAddress = "10.0.0.5",
+            ephemeralFactory = {
+                hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
+            },
+            nonceFactory = { hex(ids.getString("nonceC")) }
+        )
+    }
+
+    /** Cryptographically valid ACCEPT for the vector transcript/session key. */
+    private fun vectorAcceptPayload(
+        permission: Int = 0,
+        trusted: Boolean = true
+    ): ByteArray {
+        val v = load()
+        val keys = v.getJSONObject("keys")
+        val derived = v.getJSONObject("derived")
+        val T = hex(derived.getString("transcript"))
+        val K = hex(derived.getString("sessionKeyK"))
+        val mac = PairingCrypto.acceptMac(K, T, permission, trusted)
+        val hostMsg = PairingCrypto.HOST_SIG + T +
+            byteArrayOf(permission.toByte(), if (trusted) 1 else 0)
+        val hostSig = PairingCrypto.sign(hex(keys.getString("hostPriv")), hostMsg)
+        return mac + hostSig + byteArrayOf(
+            permission.toByte(),
+            if (trusted) 1 else 0
+        )
+    }
+
+    private fun completeVectorOffer(machine: ClientAuthMachine): ClientAuthOutput {
+        val v = load()
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        return machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(v.getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+    }
+
     @Test
     fun startSendsHelloV2AndIdent() {
         val machine = ClientAuthMachine(
@@ -65,26 +115,15 @@ class ClientAuthMachineTest {
 
     @Test
     fun offerProducesRevealAndCodeUi() {
-        val v = load()
-        val name = v.getJSONObject("ids").getString("name")
-        val machine = ClientAuthMachine(
-            vectorKeys(),
-            InMemoryHostPinStore(),
-            name,
-            "10.0.0.5"
-        )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
-        val offerPayload = hex(v.getJSONObject("payloads").getString("OFFER"))
-        val out = machine.onControlFrame(
-            AuthFrames.Frame(AuthFrames.Type.OFFER, offerPayload)
-        )
+        val machine = vectorMachine()
+        val out = completeVectorOffer(machine)
         assertEquals(1, out.framesToSend.size)
         val reveal = AuthFrames.decode(out.framesToSend[0]) as AuthFrames.Decode.Ok
         assertEquals(AuthFrames.Type.REVEAL, reveal.frame.type)
         assertEquals(ClientAuthState.Code, out.ui?.state)
         assertTrue(out.ui!!.sasFormatted.isNotBlank())
         assertEquals(
-            v.getJSONObject("ids").getString("hostName"),
+            load().getJSONObject("ids").getString("hostName"),
             out.ui!!.hostName
         )
     }
@@ -135,6 +174,12 @@ class ClientAuthMachineTest {
         assertEquals(ClientAuthState.Approved, authOk.ui?.state)
         assertEquals(DevicePermission.CONTROL, machine.currentPermission)
         assertFalse(authOk.ui!!.showViewOnlyChip)
+
+        // After AUTH_OK (authenticated), HACK is allowed.
+        val hack = machine.onHack(HandshakeReply.Config(1920, 1080, 100, 40, 30))
+        assertFalse(hack.abort)
+        assertEquals(ClientAuthState.Approved, hack.ui?.state)
+        assertNotNull(hack.configured)
     }
 
     @Test
@@ -196,7 +241,7 @@ class ClientAuthMachineTest {
     }
 
     @Test
-    fun onHackMarksApproved() {
+    fun outOfStateHackAborts() {
         val machine = ClientAuthMachine(
             SoftDeviceKeyStore(),
             InMemoryHostPinStore(),
@@ -207,29 +252,187 @@ class ClientAuthMachineTest {
         val out = machine.onHack(
             HandshakeReply.Config(1920, 1080, 100, 40, 30)
         )
-        assertEquals(ClientAuthState.Approved, out.ui?.state)
-        assertNotNull(out.configured)
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+        assertTrue(out.configured == null)
+    }
+
+    @Test
+    fun hackAllowedAfterSuccessfulAccept() {
+        val pins = InMemoryHostPinStore()
+        val machine = vectorMachine(pins)
+        completeVectorOffer(machine)
+        val accepted = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
+        )
+        assertFalse(accepted.abort)
+        assertEquals(ClientAuthState.Approved, accepted.ui?.state)
+
+        val hack = machine.onHack(HandshakeReply.Config(1920, 1080, 100, 40, 30))
+        assertFalse(hack.abort)
+        assertEquals(ClientAuthState.Approved, hack.ui?.state)
+        assertNotNull(hack.configured)
+    }
+
+    @Test
+    fun outOfStateAuthOkAborts() {
+        val machine = ClientAuthMachine(
+            SoftDeviceKeyStore(),
+            InMemoryHostPinStore(),
+            "Tab",
+            "1.2.3.4"
+        )
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.AUTH_OK,
+                byteArrayOf(DevicePermission.CONTROL.toByte(), 1)
+            )
+        )
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
     }
 
     @Test
     fun acceptWithBadMacFails() {
-        val v = load()
-        val machine = ClientAuthMachine(
-            vectorKeys(),
-            InMemoryHostPinStore(),
-            v.getJSONObject("ids").getString("name"),
-            "10.0.0.5"
+        val machine = vectorMachine()
+        completeVectorOffer(machine)
+        val badAccept = ByteArray(98) { 0x11 }
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, badAccept)
         )
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+    }
+
+    @Test
+    fun pinMismatchOnOfferRejects() {
+        val v = load()
+        val ids = v.getJSONObject("ids")
+        val keys = v.getJSONObject("keys")
+        val pins = InMemoryHostPinStore()
+        val otherPub = ByteArray(65) { 0x04 }
+        otherPub[0] = 0x04
+        pins.pin(
+            hex(ids.getString("hostId")),
+            otherPub,
+            "Impostor Mac"
+        )
+        val machine = vectorMachine(pins)
         machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
-        machine.onControlFrame(
+        val out = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
                 hex(v.getJSONObject("payloads").getString("OFFER"))
             )
         )
-        val badAccept = ByteArray(98) { 0x11 }
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+        assertTrue(
+            out.ui!!.message.contains("not the Mac you paired", ignoreCase = true)
+        )
+        // Existing pin must not change.
+        val looked = pins.lookup(hex(ids.getString("hostId")))!!
+        assertArrayEquals(otherPub, looked.first)
+        assertEquals("Impostor Mac", looked.second)
+        // Vector hostPub must not have been written.
+        assertFalse(looked.first.contentEquals(hex(keys.getString("hostPub"))))
+    }
+
+    @Test
+    fun acceptTrustedPinsWhenNoExistingPin() {
+        val v = load()
+        val ids = v.getJSONObject("ids")
+        val keys = v.getJSONObject("keys")
+        val pins = InMemoryHostPinStore()
+        val machine = vectorMachine(pins)
+        completeVectorOffer(machine)
         val out = machine.onControlFrame(
-            AuthFrames.Frame(AuthFrames.Type.ACCEPT, badAccept)
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload(trusted = true))
+        )
+        assertFalse(out.abort)
+        assertEquals(ClientAuthState.Approved, out.ui?.state)
+        val looked = pins.lookup(hex(ids.getString("hostId")))
+        assertNotNull(looked)
+        assertArrayEquals(hex(keys.getString("hostPub")), looked!!.first)
+        assertEquals(ids.getString("hostName"), looked.second)
+    }
+
+    @Test
+    fun acceptTrustedDoesNotOverwriteExistingPin() {
+        val v = load()
+        val ids = v.getJSONObject("ids")
+        val keys = v.getJSONObject("keys")
+        val pins = InMemoryHostPinStore()
+        val hostId = hex(ids.getString("hostId"))
+        val hostPub = hex(keys.getString("hostPub"))
+        // Same pub as offer so onOffer succeeds; we then verify pin is not re-written
+        // with a different name / that a concurrent different pin is preserved.
+        pins.pin(hostId, hostPub, "Original Name")
+        val machine = vectorMachine(pins)
+        completeVectorOffer(machine)
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload(trusted = true))
+        )
+        assertFalse(out.abort)
+        assertEquals(ClientAuthState.Approved, out.ui?.state)
+        val looked = pins.lookup(hostId)!!
+        assertArrayEquals(hostPub, looked.first)
+        // Must keep original pin metadata — never overwrite.
+        assertEquals("Original Name", looked.second)
+    }
+
+    @Test
+    fun acceptTrustedAbortsWhenExistingPinPubDiffers() {
+        val v = load()
+        val ids = v.getJSONObject("ids")
+        val keys = v.getJSONObject("keys")
+        val pins = InMemoryHostPinStore()
+        val hostId = hex(ids.getString("hostId"))
+        val hostPub = hex(keys.getString("hostPub"))
+        // Pin same hostId with matching pub first so OFFER is allowed, then
+        // swap the stored pin to a different pub before ACCEPT (simulates race /
+        // corrupted store between OFFER and ACCEPT).
+        pins.pin(hostId, hostPub, "Desk")
+        val machine = vectorMachine(pins)
+        completeVectorOffer(machine)
+        val otherPub = ByteArray(65) { i -> if (i == 0) 0x04 else 0xAA.toByte() }
+        pins.pin(hostId, otherPub, "Desk")
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload(trusted = true))
+        )
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+        assertTrue(
+            out.ui!!.message.contains("not the Mac you paired", ignoreCase = true)
+        )
+        val looked = pins.lookup(hostId)!!
+        assertArrayEquals(otherPub, looked.first)
+        assertFalse(looked.first.contentEquals(hostPub))
+    }
+
+    @Test
+    fun outOfStateOfferAborts() {
+        val machine = vectorMachine()
+        completeVectorOffer(machine) // now in Code
+        val v = load()
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(v.getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+    }
+
+    @Test
+    fun outOfStateAcceptAborts() {
+        val machine = vectorMachine()
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        // Still WaitingForMac — ACCEPT before OFFER/Code must fail.
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
         )
         assertTrue(out.abort)
         assertEquals(ClientAuthState.Failed, out.ui?.state)

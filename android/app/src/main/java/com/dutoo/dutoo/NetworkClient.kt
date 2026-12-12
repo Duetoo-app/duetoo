@@ -124,6 +124,10 @@ class NetworkClient(
                             pairingUi = it
                             onPairingUi(it)
                         }
+                        if (out.abort) {
+                            disconnect()
+                            return@withContext
+                        }
                         if (!configured) {
                             configured = true
                             isConnected = true

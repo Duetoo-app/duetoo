@@ -53,7 +53,11 @@ class ClientAuthMachine(
     private val keys: DeviceKeyStore,
     private val pins: HostPinStore,
     private val deviceName: String,
-    private val hostAddress: String
+    private val hostAddress: String,
+    private val ephemeralFactory: () -> Pair<ByteArray, ByteArray> = {
+        PairingCrypto.generateEphemeral()
+    },
+    private val nonceFactory: () -> ByteArray = { PairingCrypto.randomBytes(32) }
 ) {
     private var state = ClientAuthState.Connecting
     private var ephPriv: ByteArray? = null
@@ -65,14 +69,16 @@ class ClientAuthMachine(
     private var sessionKey: ByteArray? = null
     private var permission: Int = DevicePermission.VIEW_ONLY
     private var helloSent = false
+    private var macAuthenticated = false
+    private var awaitingAuthOk = false
 
     fun start(hello: HelloMessage): ClientAuthOutput {
         val helloBytes = Handshake.encodeHello(hello.copy(version = 2))
         // Build IDENT with commitment to ephC.
-        val (ephPriv, ephPub) = PairingCrypto.generateEphemeral()
+        val (ephPriv, ephPub) = ephemeralFactory()
         this.ephPriv = ephPriv
         this.ephPub = ephPub
-        val nonceC = PairingCrypto.randomBytes(32)
+        val nonceC = nonceFactory()
         this.nonceC = nonceC
         val commit = PairingCrypto.commitment(
             keys.deviceId(),
@@ -162,6 +168,9 @@ class ClientAuthMachine(
     }
 
     fun onHack(config: HandshakeReply.Config): ClientAuthOutput {
+        if (!macAuthenticated) {
+            return fail("HACK before Mac authentication")
+        }
         state = ClientAuthState.Approved
         return ClientAuthOutput(
             configured = config,
@@ -190,7 +199,14 @@ class ClientAuthMachine(
     val currentPermission: Int get() = permission
 
     private fun onOffer(payload: ByteArray): ClientAuthOutput {
+        if (state != ClientAuthState.WaitingForMac) {
+            return fail("OFFER out of state")
+        }
         val offer = AuthFrames.Offer.decode(payload) ?: return fail("bad offer")
+        val existing = pins.lookup(offer.hostId)
+        if (existing != null && !existing.first.contentEquals(offer.hostPub)) {
+            return fail("This is not the Mac you paired with")
+        }
         this.offer = offer
         val ephPriv = ephPriv ?: return fail("no eph")
         val ephPub = ephPub ?: return fail("no eph")
@@ -221,6 +237,9 @@ class ClientAuthMachine(
     }
 
     private fun onChallenge(payload: ByteArray): ClientAuthOutput {
+        if (state != ClientAuthState.WaitingForMac) {
+            return fail("CHALLENGE out of state")
+        }
         val challenge = AuthFrames.Challenge.decode(payload) ?: return fail("bad challenge")
         val pinned = pins.lookup(challenge.hostId)
         if (pinned == null) {
@@ -240,6 +259,7 @@ class ClientAuthMachine(
             challenge.hostId, hostPub, challenge.nonceH,
             ByteArray(65), 0, hostName
         )
+        awaitingAuthOk = true
         return ClientAuthOutput(
             framesToSend = listOf(
                 AuthFrames.encode(AuthFrames.Frame(AuthFrames.Type.PROOF, sig))
@@ -254,6 +274,9 @@ class ClientAuthMachine(
     }
 
     private fun onAccept(payload: ByteArray): ClientAuthOutput {
+        if (state != ClientAuthState.Code) {
+            return fail("ACCEPT out of state")
+        }
         val accept = AuthFrames.Accept.decode(payload) ?: return fail("bad accept")
         val T = transcript ?: return fail("no transcript")
         val K = sessionKey ?: return fail("no session key")
@@ -271,8 +294,17 @@ class ClientAuthMachine(
         }
         permission = accept.permission
         if (accept.trusted) {
-            pins.pin(offer.hostId, offer.hostPub, offer.hostName)
+            val existing = pins.lookup(offer.hostId)
+            if (existing != null) {
+                if (!existing.first.contentEquals(offer.hostPub)) {
+                    return fail("This is not the Mac you paired with")
+                }
+                // Never overwrite an existing pin.
+            } else {
+                pins.pin(offer.hostId, offer.hostPub, offer.hostName)
+            }
         }
+        macAuthenticated = true
         state = ClientAuthState.Approved
         return ClientAuthOutput(
             ui = PairingUiState(
@@ -286,9 +318,14 @@ class ClientAuthMachine(
     }
 
     private fun onAuthOk(payload: ByteArray): ClientAuthOutput {
+        if (!awaitingAuthOk) {
+            return fail("AUTH_OK before PROOF")
+        }
+        awaitingAuthOk = false
         if (payload.size >= 2) {
             permission = payload[0].toInt() and 0xFF
         }
+        macAuthenticated = true
         state = ClientAuthState.Approved
         return ClientAuthOutput(
             ui = PairingUiState(
