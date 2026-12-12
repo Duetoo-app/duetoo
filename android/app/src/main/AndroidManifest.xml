@@ -9,6 +9,14 @@
     
     <!-- Camera for QR code scanning (optional) -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- QR scanner is optional — devices without a camera hide Scan QR Code -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
     
     <!-- Keep screen on -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -50,6 +58,13 @@
             android:name=".SetupActivity"
             android:exported="false"
             android:theme="@style/Theme.Duetoo" />
+
+        <!-- QR Scanner Activity -->
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Duetoo.Fullscreen" />
             
         <!-- Display Activity -->
         <activity

@@ -337,7 +337,10 @@ class ClientAuthMachine(
     }
 
     private fun onAccept(payload: ByteArray): ClientAuthOutput {
-        if (state != ClientAuthState.Code) {
+        // SAS path waits in Code; QR path waits in WaitingForMac after QR_PROOF.
+        val qrWaiting =
+            scannedQr != null && state == ClientAuthState.WaitingForMac
+        if (state != ClientAuthState.Code && !qrWaiting) {
             return fail("ACCEPT out of state")
         }
         val accept = AuthFrames.Accept.decode(payload) ?: return fail("bad accept")

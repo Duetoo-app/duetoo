@@ -21,6 +21,7 @@ import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.NetworkClients
 import com.dutoo.dutoo.protocol.PairingUiState
+import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,7 @@ class DisplayActivity : AppCompatActivity() {
     private var touchHandler: TouchHandler? = null
 
     private var host: String = ""
+    private var scannedQr: QrPairingPayload? = null
     private var videoWidth = 0
     private var videoHeight = 0
     private var fitted = FittedVideo(0, 0, 0, 0)
@@ -66,6 +68,9 @@ class DisplayActivity : AppCompatActivity() {
     private var viewOnly = true
     private var pairingCountdownJob: Job? = null
     private var pairingDeadlineElapsedMs: Long = 0L
+    private var streamConfigured = false
+    private var receivedVideoFrame = false
+    private var waitingOverlayJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +79,13 @@ class DisplayActivity : AppCompatActivity() {
         hideSystemUI()
         setContentView(R.layout.activity_display)
 
-        host = intent.getStringExtra("host") ?: ""
+        host = intent.getStringExtra(EXTRA_HOST)
+            ?: intent.getStringExtra("host")
+            ?: ""
+        val qrUri = intent.getStringExtra(EXTRA_QR_URI)
+        if (!qrUri.isNullOrBlank()) {
+            scannedQr = QrPairingPayload.parse(qrUri).getOrNull()
+        }
 
         initViews()
         startStreaming()
@@ -144,7 +155,11 @@ class DisplayActivity : AppCompatActivity() {
             try {
                 // Production path on IO: Keystore ensureKey stays off the main thread.
                 val client = withContext(Dispatchers.IO) {
-                    NetworkClients.production(host, this@DisplayActivity)
+                    NetworkClients.production(
+                        host,
+                        this@DisplayActivity,
+                        scannedQr = scannedQr
+                    )
                 }
                 networkClient = client
 
@@ -155,12 +170,21 @@ class DisplayActivity : AppCompatActivity() {
                         runOnUiThread {
                             videoWidth = config.widthPx
                             videoHeight = config.heightPx
-                            waitingGroup.visibility = View.GONE
+                            streamConfigured = true
                             statusText.text = getString(R.string.connected)
                             applyFit()
+                            // FR-096: after HACK, show waiting overlay if no VIDF in 700 ms.
+                            scheduleWaitingForStreamOverlay()
                         }
                     },
                     onVideoFrame = { videoData ->
+                        if (!receivedVideoFrame) {
+                            receivedVideoFrame = true
+                            runOnUiThread {
+                                waitingOverlayJob?.cancel()
+                                waitingGroup.visibility = View.GONE
+                            }
+                        }
                         videoDecoder?.decode(videoData)
                     },
                     onPairingUi = { ui ->
@@ -216,6 +240,18 @@ class DisplayActivity : AppCompatActivity() {
                 viewOnly = ui.permission == DevicePermission.VIEW_ONLY ||
                     ui.showViewOnlyChip
                 updateViewOnlyChip(viewOnly)
+                // Approved but stream not started yet — avoid a black screen.
+                if (WaitingForStreamPolicy.shouldShowOnApproved(
+                        state = ui.state,
+                        streamConfigured = streamConfigured,
+                        receivedVideoFrame = receivedVideoFrame
+                    )
+                ) {
+                    waitingGroup.visibility = View.VISIBLE
+                }
+                if (streamConfigured && !receivedVideoFrame) {
+                    scheduleWaitingForStreamOverlay()
+                }
             }
             ClientAuthState.Declined,
             ClientAuthState.Expired,
@@ -232,6 +268,25 @@ class DisplayActivity : AppCompatActivity() {
             viewOnly = ui.permission == DevicePermission.VIEW_ONLY ||
                 ui.showViewOnlyChip
             updateViewOnlyChip(viewOnly)
+        }
+    }
+
+    private fun scheduleWaitingForStreamOverlay() {
+        waitingOverlayJob?.cancel()
+        if (receivedVideoFrame) {
+            waitingGroup.visibility = View.GONE
+            return
+        }
+        waitingOverlayJob = lifecycleScope.launch {
+            delay(PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
+            if (!receivedVideoFrame &&
+                WaitingForStreamPolicy.shouldShowAfterHack(
+                    millisSinceConfigured = PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS,
+                    receivedVideoFrame = receivedVideoFrame
+                )
+            ) {
+                waitingGroup.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -426,5 +481,10 @@ class DisplayActivity : AppCompatActivity() {
         if (hasFocus) {
             hideSystemUI()
         }
+    }
+
+    companion object {
+        const val EXTRA_HOST = "host"
+        const val EXTRA_QR_URI = "qr_uri"
     }
 }

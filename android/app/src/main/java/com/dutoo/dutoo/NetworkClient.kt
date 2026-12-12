@@ -8,6 +8,7 @@ import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
+import com.dutoo.dutoo.protocol.QrPairingPayload
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
@@ -24,7 +25,8 @@ class NetworkClient(
     private val hostAndPort: String,
     private val deviceKeys: DeviceKeyStore,
     private val hostPins: HostPinStore,
-    private val deviceName: String
+    private val deviceName: String,
+    private val scannedQr: QrPairingPayload? = null
 ) {
     /** Expose store types for production-path assertions. */
     val deviceKeyStoreType: Class<out DeviceKeyStore> get() = deviceKeys.javaClass
@@ -87,7 +89,8 @@ class NetworkClient(
             keys = deviceKeys,
             pins = hostPins,
             deviceName = deviceName,
-            hostAddress = host
+            hostAddress = host,
+            scannedQr = scannedQr
         )
         auth = machine
         val start = machine.start(hello.copy(version = 2))

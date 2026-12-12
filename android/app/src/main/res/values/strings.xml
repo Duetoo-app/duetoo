@@ -9,6 +9,11 @@
     <string name="disconnect">Disconnect</string>
     <string name="enter_ip">Enter host IP address</string>
     <string name="scan_qr">Scan QR Code</string>
+    <string name="qr_scan_hint">Scan the QR code shown on the host</string>
+    <string name="qr_camera_permission_rationale">Camera access is needed to scan the host pairing code. You can still connect by typing the address or entering the 6-digit code.</string>
+    <string name="qr_open_settings">Open settings</string>
+    <string name="qr_camera_unavailable">Camera unavailable</string>
+    <string name="qr_pair_confirm_title">Connect with QR?</string>
     <string name="connecting">Connecting…</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>

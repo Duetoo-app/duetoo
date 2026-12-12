@@ -24,7 +24,11 @@ object NetworkClients {
         hostPinStore = PrefsHostPinStore::class.java
     )
 
-    fun production(hostAndPort: String, context: Context): NetworkClient {
+    fun production(
+        hostAndPort: String,
+        context: Context,
+        scannedQr: QrPairingPayload? = null
+    ): NetworkClient {
         val types = productionStoreTypes()
         require(types.deviceKeyStore == KeystoreDeviceKeyStore::class.java) {
             "production path must use KeystoreDeviceKeyStore"
@@ -42,7 +46,8 @@ object NetworkClients {
             hostAndPort = hostAndPort,
             deviceKeys = KeystoreDeviceKeyStore(context.applicationContext),
             hostPins = PrefsHostPinStore(context.applicationContext),
-            deviceName = DeviceNameSanitizer.sanitize(Build.MODEL)
+            deviceName = DeviceNameSanitizer.sanitize(Build.MODEL),
+            scannedQr = scannedQr
         )
     }
 }

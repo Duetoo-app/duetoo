@@ -509,6 +509,37 @@ class ClientAuthMachineTest {
     }
 
     @Test
+    fun qrPathAcceptsWhileWaitingForMac() {
+        val qrFixture = loadQr()
+        val qr = QrPairingPayload.parse(qrFixture.getJSONObject("uri").getString("ipv4"))
+            .getOrThrow()
+        val machine = ClientAuthMachine(
+            vectorKeys(),
+            InMemoryHostPinStore(),
+            load().getJSONObject("ids").getString("name"),
+            "10.0.0.5",
+            scannedQr = qr,
+            ephemeralFactory = {
+                val keys = load().getJSONObject("keys")
+                hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
+            },
+            nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
+        )
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(load().getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+        val accepted = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
+        )
+        assertEquals(ClientAuthState.Approved, accepted.ui?.state)
+        assertFalse(accepted.abort)
+    }
+
+    @Test
     fun waitingForStreamOverlayTimingConstant() {
         assertEquals(700L, PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
     }
