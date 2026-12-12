@@ -94,16 +94,17 @@ final class HostSessionTests: XCTestCase {
     func test_correctCodeAccepts() throws {
         let session = pairedPending()
         let sas = vectors.derived.sas
-        let out = session.submitCode(
+        let outcome = session.submitCode(
             PairingCrypto.formatSAS(sas),
             permission: .viewOnly,
             remember: true,
             now: now
         )
+        XCTAssertEqual(outcome.result, .accepted)
         XCTAssertTrue(session.canReceiveVideo)
         XCTAssertTrue(session.isReady)
         XCTAssertTrue(
-            out.events.contains(where: {
+            outcome.output.events.contains(where: {
                 if case .authenticated = $0 { return true }
                 return false
             })
@@ -115,18 +116,78 @@ final class HostSessionTests: XCTestCase {
         let session = pairedPending()
         _ = session.submitCode("000000", permission: .viewOnly, remember: false, now: now)
         _ = session.submitCode("000001", permission: .viewOnly, remember: false, now: now)
-        let out = session.submitCode(
+        let outcome = session.submitCode(
             "000002",
             permission: .viewOnly,
             remember: false,
             now: now
         )
-        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(outcome.result, .lockedOut)
+        XCTAssertTrue(outcome.output.closeConnection)
         XCTAssertEqual(
-            out.framesToSend.last.map { [UInt8]($0) },
+            outcome.output.framesToSend.last.map { [UInt8]($0) },
             herrBytes(code: 6)
         )
         XCTAssertTrue(policy.isBlocked(key: "10.0.0.5", now: now))
+    }
+
+    func test_wrongCodeReturnsRemainingThenLockedOut() {
+        let session = pairedPending()
+        let first = session.submitCode(
+            "000000",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(first.result, .wrongCode(remaining: 2))
+        XCTAssertFalse(first.output.closeConnection)
+        XCTAssertEqual(session.state, .pendingApproval)
+        XCTAssertEqual(
+            pairingPanelDecision(for: first.result),
+            .keepOpenShowWrongCode(triesLeft: 2)
+        )
+
+        let second = session.submitCode(
+            "000001",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(second.result, .wrongCode(remaining: 1))
+        XCTAssertFalse(second.output.closeConnection)
+        XCTAssertEqual(session.state, .pendingApproval)
+        XCTAssertEqual(
+            pairingPanelDecision(for: second.result),
+            .keepOpenShowWrongCode(triesLeft: 1)
+        )
+
+        let third = session.submitCode(
+            "000002",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(third.result, .lockedOut)
+        XCTAssertTrue(third.output.closeConnection)
+        XCTAssertEqual(
+            pairingPanelDecision(for: third.result),
+            .close
+        )
+    }
+
+    func test_submitCodeOutsidePendingIsNotPending() {
+        let session = makeSession()
+        let outcome = session.submitCode(
+            "000000",
+            permission: .viewOnly,
+            remember: false,
+            now: now
+        )
+        XCTAssertEqual(outcome.result, .notPending)
+        XCTAssertEqual(outcome.output, .empty)
+        XCTAssertEqual(pairingPanelDecision(for: .accepted), .close)
+        XCTAssertEqual(pairingPanelDecision(for: .expired), .close)
+        XCTAssertEqual(pairingPanelDecision(for: .notPending), .close)
     }
 
     func test_codeExpiresAt60s() {
@@ -183,6 +244,73 @@ final class HostSessionTests: XCTestCase {
         )
     }
 
+    func test_spoofedDeviceIdWrongPubGetsHerr0007() throws {
+        let deviceId = vectors.ids.deviceId.hexData
+        try store.upsert(TrustRecord(
+            deviceId: deviceId,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        policy.openWindow(now: now)
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+
+        var identPayload = vectors.payloads.IDENT.hexData
+        // IDENT layout: deviceId(16) + devicePub(65) + ...
+        // Flip first byte of devicePub so trust record exists but key mismatches.
+        identPayload[16] ^= 0xFF
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .ident, payload: identPayload)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+        XCTAssertEqual(session.state, .closed)
+        // Trust record unchanged.
+        let trusted = try store.get(deviceId: deviceId)
+        XCTAssertEqual(trusted?.devicePub, vectors.keys.devicePub.hexData)
+        XCTAssertEqual(trusted?.permission, .control)
+        // Spoof counts as auth failure on address (exhaust remaining to block).
+        let limit = policy.limits.failedAuthPerWindow
+        for _ in 0..<(limit - 1) {
+            policy.recordAuthFailure(key: "10.0.0.5", now: now)
+        }
+        XCTAssertTrue(policy.isBlocked(key: "10.0.0.5", now: now))
+    }
+
+    func test_malformedDautPreAuthFailsClosed() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        // Bad magic after HELLO while awaiting IDENT.
+        let junk = Data([0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07])
+        let out = session.receive(junk, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 7)
+        )
+        XCTAssertEqual(session.state, .closed)
+    }
+
+    func test_abortDuringPendingApprovalDisconnectsCleanly() {
+        let session = pairedPending()
+        let abort = AuthFrames.encodeAbort(.userCancelled)
+        let out = session.receive(abort, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(session.state, .closed)
+        // Clean disconnect — SESSION_END, not HERR authFailed.
+        XCTAssertFalse(
+            out.framesToSend.contains(where: {
+                [UInt8]($0) == herrBytes(code: 7)
+            })
+        )
+    }
+
     func test_viewOnlyDropsTouchBytesButKeepsFraming() {
         let session = pairedPending()
         _ = session.submitCode(
@@ -231,9 +359,50 @@ final class HostSessionTests: XCTestCase {
             now: now
         )
         XCTAssertNotNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
-        let out = session.forgetAndDisconnect(now: now)
-        XCTAssertTrue(out.closeConnection)
+        let outcome = session.forgetAndDisconnect(now: now)
+        XCTAssertTrue(outcome.output.closeConnection)
+        XCTAssertTrue(outcome.deleted)
         XCTAssertNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
+    }
+
+    func test_forgetDeleteFailureStillDeniesReconnect() throws {
+        let denylist = DeviceDenylist()
+        let deviceId = vectors.ids.deviceId.hexData
+        try store.upsert(TrustRecord(
+            deviceId: deviceId,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession(denylist: denylist)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        let proof = try makeProof(for: session)
+        _ = session.receive(proof, now: now)
+        XCTAssertTrue(session.canReceiveVideo)
+
+        store.deleteFails = true
+        let outcome = session.forgetAndDisconnect(now: now)
+        XCTAssertFalse(outcome.deleted)
+        XCTAssertTrue(outcome.output.closeConnection)
+        XCTAssertNotNil(try store.get(deviceId: deviceId))
+        XCTAssertTrue(denylist.contains(deviceId))
+
+        // Reconnect must not challenge as trusted.
+        let again = makeSession(denylist: denylist)
+        policy.openWindow(now: now)
+        crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        var out = again.receive(helloV2(), now: now)
+        out.merge(again.receive(vectors.frames.IDENT.hexData, now: now))
+        XCTAssertNotEqual(again.state, .challenged)
+        XCTAssertTrue(
+            again.state == .offered
+                || again.state == .closed
+                || out.closeConnection
+        )
     }
 
     func test_preAuthByteBudget() {
@@ -292,10 +461,14 @@ final class HostSessionTests: XCTestCase {
     func test_rejectAndSubmitCodeNoopsOutsidePending() {
         let session = makeSession()
         XCTAssertEqual(session.reject(now: now), .empty)
-        XCTAssertEqual(
-            session.submitCode("000000", permission: .viewOnly, remember: false, now: now),
-            .empty
+        let outcome = session.submitCode(
+            "000000",
+            permission: .viewOnly,
+            remember: false,
+            now: now
         )
+        XCTAssertEqual(outcome.result, .notPending)
+        XCTAssertEqual(outcome.output, .empty)
         XCTAssertFalse(session.isPendingApproval)
         let closedReceive = session.receive(Data([0x00]), now: now)
         // Still awaitHello / not closed — but equality of empty outputs is exercised.
@@ -320,7 +493,8 @@ final class HostSessionTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeSession(
-        token: ObjectIdentifier = ObjectIdentifier(NSObject())
+        token: ObjectIdentifier = ObjectIdentifier(NSObject()),
+        denylist: DeviceDenylist = DeviceDenylist()
     ) -> HostSession {
         HostSession(
             remoteAddress: "10.0.0.5",
@@ -330,6 +504,7 @@ final class HostSessionTests: XCTestCase {
             crypto: crypto,
             store: store,
             policy: policy,
+            denylist: denylist,
             now: now
         )
     }

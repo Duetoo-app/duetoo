@@ -185,19 +185,33 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onPairingRequest = { [weak self] request in
             self?.presentPairingPanel(request)
         }
+        wireSecurityAndMouse(server)
+        startPairingMenuRefreshTimer()
+    }
+
+    private func wireSecurityAndMouse(_ server: NetworkServer) {
         server.onSecurityNotice = { [weak self] message in
             self?.keychainNotice = message
+            self?.updateMenu()
+        }
+        server.onForgetFailed = { [weak self] _ in
+            self?.keychainNotice =
+                "Couldn't remove trusted device from Keychain (still blocked)"
             self?.updateMenu()
         }
         server.onReleaseMouse = { [weak self] in
             self?.touchInjector?.releaseIfDragging()
         }
+    }
+
+    private func startPairingMenuRefreshTimer() {
         menuRefreshTimer?.invalidate()
         menuRefreshTimer = Timer.scheduledTimer(
             withTimeInterval: 1,
             repeats: true
         ) { [weak self] _ in
-            guard let self, (self.networkServer?.pairingWindowRemainingSeconds() ?? 0) > 0
+            guard let self,
+                  (self.networkServer?.pairingWindowRemainingSeconds() ?? 0) > 0
             else { return }
             self.updateMenu()
         }
@@ -213,19 +227,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentPairingPanel(_ request: PairingPanelRequest) {
+        pairingPanel?.markResolved()
         pairingPanel?.close()
         let panel = PairingPanelController(
             request: request,
             onSubmit: { [weak self] key, code, permission, remember in
-                self?.networkServer?.submitPairingCode(
+                guard let self else { return }
+                let result = self.networkServer?.submitPairingCode(
                     sessionKey: key,
                     code: code,
                     permission: permission,
                     remember: remember
-                )
-                self?.pairingPanel?.close()
-                self?.pairingPanel = nil
-                self?.updateMenu()
+                ) ?? .notPending
+                switch pairingPanelDecision(for: result) {
+                case .keepOpenShowWrongCode(let triesLeft):
+                    self.pairingPanel?.showWrongCode(triesLeft: triesLeft)
+                case .close:
+                    self.pairingPanel?.markResolved()
+                    self.pairingPanel?.close()
+                    self.pairingPanel = nil
+                }
+                self.updateMenu()
             },
             onReject: { [weak self] key in
                 self?.networkServer?.rejectPairing(sessionKey: key)
