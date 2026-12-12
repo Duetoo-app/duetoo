@@ -44,14 +44,17 @@ class NetworkClient(private val hostAndPort: String) {
             opened.close()
             return@withContext
         }
-        socket = opened
         opened.tcpNoDelay = true
-        inputStream = DataInputStream(opened.getInputStream())
-        outputStream = DataOutputStream(opened.getOutputStream())
-
-        if (closed) {
-            disconnect()
-            return@withContext
+        val input = DataInputStream(opened.getInputStream())
+        val output = DataOutputStream(opened.getOutputStream())
+        synchronized(this) {
+            if (closed) {
+                opened.close()
+                return@withContext
+            }
+            socket = opened
+            inputStream = input
+            outputStream = output
         }
 
         outputStream!!.write(Handshake.encodeHello(hello))

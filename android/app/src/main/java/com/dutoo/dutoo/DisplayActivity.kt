@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,6 +145,8 @@ class DisplayActivity : AppCompatActivity() {
                     finish()
                 }
                 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 runOnUiThread {
                     waitingGroup.visibility = View.GONE
@@ -282,7 +285,6 @@ class DisplayActivity : AppCompatActivity() {
         if (ReceiverExitPolicy.shouldCloseSocket(
                 isFinishing = isFinishing,
                 isDestroyed = false,
-                isTaskRemoved = false,
                 isChangingConfigurations = isChangingConfigurations
             )
         ) {
@@ -297,7 +299,6 @@ class DisplayActivity : AppCompatActivity() {
         if (ReceiverExitPolicy.shouldCloseSocket(
                 isFinishing = isFinishing,
                 isDestroyed = true,
-                isTaskRemoved = false,
                 isChangingConfigurations = isChangingConfigurations
             )
         ) {

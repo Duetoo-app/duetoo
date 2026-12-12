@@ -9,7 +9,7 @@ object ReceiverExitPolicy {
     fun shouldCloseSocket(
         isFinishing: Boolean,
         isDestroyed: Boolean,
-        isTaskRemoved: Boolean,
+        isTaskRemoved: Boolean = false,
         @Suppress("UNUSED_PARAMETER") isChangingConfigurations: Boolean = false
     ): Boolean {
         // isChangingConfigurations is intentionally ignored: onDestroy must

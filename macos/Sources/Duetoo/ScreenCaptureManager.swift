@@ -2,6 +2,7 @@ import Foundation
 import ScreenCaptureKit
 import CoreMedia
 import CoreVideo
+import DuetooCore
 
 /// Screen capture with a serialized start/stop generation so a stop that
 /// arrives while start is in flight always wins and clears `stream`.
@@ -9,8 +10,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
     private let displayID: CGDirectDisplayID
     private var stream: SCStream?
     private var videoEncoder: VideoEncoder?
-    private var startGeneration = 0
-    private var stopRequested = false
+    private var decision = CaptureStartDecision()
     private let state = NSLock()
 
     var onVideoFrame: ((Data) -> Void)?
@@ -28,9 +28,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
 
     func startCapture() throws {
         state.lock()
-        stopRequested = false
-        startGeneration += 1
-        let generation = startGeneration
+        let generation = decision.beginStart()
         state.unlock()
         Task {
             do {
@@ -65,10 +63,14 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
         try await stream.startCapture()
 
+        // Check-and-assign must be one locked section (Bean Round 2 AC-5).
         state.lock()
-        let shouldAbandon = stopRequested || generation != startGeneration
+        let abandon = !decision.shouldPublish(generation: generation)
+        if !abandon {
+            self.stream = stream
+        }
         state.unlock()
-        if shouldAbandon {
+        if abandon {
             do {
                 try await stream.stopCapture()
             } catch {
@@ -76,16 +78,12 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
             }
             return
         }
-        state.lock()
-        self.stream = stream
-        state.unlock()
         print("Screen capture started")
     }
 
     func stopCapture() async {
         state.lock()
-        stopRequested = true
-        startGeneration += 1
+        decision.requestStop()
         let active = stream
         state.unlock()
         do {

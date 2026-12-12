@@ -205,10 +205,12 @@ class NetworkServer {
         }
         if !result.touches.isEmpty {
             moves.add(result.touches)
+            // Snapshot on the network queue so a concurrent nil from main
+            // cannot race the inject hop.
+            let touch = onTouchEvent
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
                 let events = self.moves.drain()
-                let touch = self.onTouchEvent
                 DispatchQueue.main.async {
                     for event in events { touch?(event) }
                 }

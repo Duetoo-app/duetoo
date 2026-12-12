@@ -52,11 +52,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func performHostTermination() async {
-        // Await pending teardown instead of cancelling mid-removeDisplay.
-        if let pending = teardownTask {
-            await pending.value
-        }
-        // Idempotent: always remove display + stop listener on quit.
+        if let pending = teardownTask { await pending.value }
+        // Stop capture before removeDisplay (avoids displayNotFound races).
+        let capture = screenCaptureManager
+        screenCaptureManager = nil
+        isStreaming = false
+        await capture?.stopCapture()
         applyRemoveVirtualDisplay(expectedGeneration: nil)
         let effects = lifecycle.handle(.hostTerminating)
         await applyEffects(
@@ -212,12 +213,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             profileLevel: chosenProfile.videoToolboxLevel,
             frameRate: 60
         )
-        capture.onCaptureFailed = { [weak self] _ in
-            self?.handleCaptureFailure(generation: generation)
+        let onFail: (Error) -> Void = { [weak self] _ in
+            Task { @MainActor in self?.handleCaptureFailure(generation: generation) }
         }
-        capture.onStreamStoppedWithError = { [weak self] _ in
-            self?.handleCaptureFailure(generation: generation)
-        }
+        capture.onCaptureFailed = onFail
+        capture.onStreamStoppedWithError = onFail
         screenCaptureManager = capture
 
         networkServer?.onTouchEvent = { [weak self] event in
@@ -241,6 +241,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @MainActor
     private func handleCaptureFailure(generation: Int) {
         guard generation == sessionGeneration else { return }
         routeLifecycle(.stopRequested)
