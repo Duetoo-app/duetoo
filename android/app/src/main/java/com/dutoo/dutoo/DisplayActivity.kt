@@ -16,6 +16,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,6 +145,8 @@ class DisplayActivity : AppCompatActivity() {
                     finish()
                 }
                 
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 runOnUiThread {
                     waitingGroup.visibility = View.GONE
@@ -277,9 +280,30 @@ class DisplayActivity : AppCompatActivity() {
         )
     }
     
+    override fun onStop() {
+        super.onStop()
+        if (ReceiverExitPolicy.shouldCloseSocket(
+                isFinishing = isFinishing,
+                isDestroyed = false,
+                isChangingConfigurations = isChangingConfigurations
+            )
+        ) {
+            networkClient?.disconnect()
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
-        networkClient?.disconnect()
+        // Always disconnect on destroy (policy ignores config-change skip)
+        // so Activity recreation cannot leak a second socket to the Mac.
+        if (ReceiverExitPolicy.shouldCloseSocket(
+                isFinishing = isFinishing,
+                isDestroyed = true,
+                isChangingConfigurations = isChangingConfigurations
+            )
+        ) {
+            networkClient?.disconnect()
+        }
         videoDecoder?.release()
     }
     
