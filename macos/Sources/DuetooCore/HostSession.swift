@@ -89,6 +89,7 @@ public final class HostSession {
     private let crypto: PairingCryptoProvider
     private let store: TrustedDeviceStore
     private let policy: PairingPolicy
+    private let denylist: DeviceDenylist
     private let identity: HostIdentity
     private var buffer = Data()
     private var preAuthBytes = 0
@@ -109,6 +110,12 @@ public final class HostSession {
     private var fromTrustedReconnect = false
     private let releaseUnauth: (String) -> Void
 
+    private enum NextDaut: Equatable {
+        case frame(AuthFrames.Frame)
+        case needMore
+        case malformed
+    }
+
     public var isReady: Bool {
         state == .streaming || state == .authenticated || state == .acceptSent
     }
@@ -125,6 +132,7 @@ public final class HostSession {
         crypto: PairingCryptoProvider,
         store: TrustedDeviceStore,
         policy: PairingPolicy,
+        denylist: DeviceDenylist = DeviceDenylist(),
         limits: PairingLimits = .default,
         now: UInt64,
         releaseUnauth: @escaping (String) -> Void = { _ in }
@@ -136,6 +144,7 @@ public final class HostSession {
         self.crypto = crypto
         self.store = store
         self.policy = policy
+        self.denylist = denylist
         self.limits = limits
         self.startedAt = now
         self.attemptsLeft = limits.maxCodeAttempts
@@ -179,7 +188,9 @@ public final class HostSession {
             output.merge(handleProof(now: now))
         case .offered:
             output.merge(handleReveal(now: now))
-        case .pendingApproval, .acceptSent, .authenticated:
+        case .pendingApproval:
+            output.merge(handlePendingApprovalBytes(now: now))
+        case .acceptSent, .authenticated:
             break
         case .streaming:
             output.merge(handleStreamingBytes())
@@ -194,12 +205,20 @@ public final class HostSession {
         permission: DevicePermission,
         remember: Bool,
         now: UInt64
-    ) -> HostSessionOutput {
+    ) -> PairingSubmitOutcome {
         guard state == .pendingApproval,
               let expected = expectedSAS,
               let transcript,
               let sessionKey else {
-            return .empty
+            return PairingSubmitOutcome(output: .empty, result: .notPending)
+        }
+        if let deadline = pendingDeadline, now >= deadline {
+            let out = fail(
+                .pairingExpired,
+                log: "pairing expired for \(deviceName) \(remoteAddress)",
+                now: now
+            )
+            return PairingSubmitOutcome(output: out, result: .expired)
         }
         if !PairingCrypto.sasMatches(typed: typed, expected: expected) {
             attemptsLeft -= 1
@@ -210,23 +229,31 @@ public final class HostSession {
                 )
                 policy.clearPending(session: sessionToken)
                 policy.closeWindow()
-                return fail(
+                let out = fail(
                     .tooManyAttempts,
                     log: "too many code attempts from \(deviceName) \(remoteAddress)",
                     now: now
                 )
+                return PairingSubmitOutcome(output: out, result: .lockedOut)
             }
-            return HostSessionOutput(events: [
-                .securityLog("wrong pairing code from \(deviceName); \(attemptsLeft) left")
+            let out = HostSessionOutput(events: [
+                .securityLog(
+                    "wrong pairing code from \(deviceName); \(attemptsLeft) left"
+                )
             ])
+            return PairingSubmitOutcome(
+                output: out,
+                result: .wrongCode(remaining: attemptsLeft)
+            )
         }
-        return finishPairing(
+        let out = finishPairing(
             permission: permission,
             remember: remember,
             transcript: transcript,
             sessionKey: sessionKey,
             now: now
         )
+        return PairingSubmitOutcome(output: out, result: .accepted)
     }
 
     public func reject(now: UInt64) -> HostSessionOutput {
@@ -278,16 +305,28 @@ public final class HostSession {
         )
     }
 
-    public func forgetAndDisconnect(now: UInt64) -> HostSessionOutput {
+    public func forgetAndDisconnect(now: UInt64) -> ForgetOutcome {
+        _ = now
+        var deleted = false
         if let deviceId {
-            try? store.delete(deviceId: deviceId)
+            denylist.deny(deviceId)
+            do {
+                try store.delete(deviceId: deviceId)
+                if try store.get(deviceId: deviceId) == nil {
+                    deleted = true
+                }
+            } catch {
+                deleted = false
+            }
+        } else {
+            deleted = true
         }
         var output = disconnect(reason: .trustRevoked)
         output.events.insert(
             .securityLog("forgot device \(deviceName) \(remoteAddress)"),
             at: 0
         )
-        return output
+        return ForgetOutcome(output: output, deleted: deleted)
     }
 
     public func tick(now: UInt64) -> HostSessionOutput {
@@ -336,11 +375,33 @@ public final class HostSession {
     }
 
     private func handleIdent(now: UInt64) -> HostSessionOutput {
-        guard let frame = nextDautFrame() else { return .empty }
-        guard frame.type == .ident,
-              let ident = AuthFrames.Ident.decode(frame.payload) else {
-            return fail(.authFailed, log: "bad IDENT from \(remoteAddress)", now: now)
+        switch nextDautFrame() {
+        case .needMore:
+            return .empty
+        case .malformed:
+            return fail(
+                .authFailed,
+                log: "malformed DAUT pre-auth from \(remoteAddress)",
+                now: now
+            )
+        case .frame(let frame):
+            guard frame.type == .ident,
+                  let ident = AuthFrames.Ident.decode(frame.payload) else {
+                return fail(
+                    .authFailed,
+                    log: "bad IDENT from \(remoteAddress)",
+                    now: now
+                )
+            }
+            return processIdent(ident, payload: frame.payload, now: now)
         }
+    }
+
+    private func processIdent(
+        _ ident: AuthFrames.Ident,
+        payload: Data,
+        now: UInt64
+    ) -> HostSessionOutput {
         let name = DeviceNameSanitizer.sanitize(
             ident.name,
             maxBytes: limits.maxDeviceNameBytes
@@ -349,7 +410,7 @@ public final class HostSession {
         deviceName = name.isEmpty ? "Unknown device" : name
         devicePub = ident.devicePub
         nonceC = ident.nonceC
-        identPayload = frame.payload
+        identPayload = payload
 
         let addressKey = remoteAddress
         let deviceKey = ident.deviceId.map { String(format: "%02x", $0) }.joined()
@@ -362,12 +423,22 @@ public final class HostSession {
             )
         }
 
-        if let trusted = try? store.get(deviceId: ident.deviceId),
-           trusted.devicePub == ident.devicePub {
-            return beginChallenge(trusted: trusted, now: now)
+        let denied = denylist.contains(ident.deviceId)
+        if !denied, let trusted = try? store.get(deviceId: ident.deviceId) {
+            if trusted.devicePub == ident.devicePub {
+                return beginChallenge(trusted: trusted, now: now)
+            }
+            // Trust record exists but public key mismatches — never re-pair.
+            policy.recordAuthFailure(key: addressKey, now: now)
+            policy.recordAuthFailure(key: deviceKey, now: now)
+            return fail(
+                .authFailed,
+                log: "spoofed deviceId/pub mismatch \(deviceName) \(remoteAddress)",
+                now: now
+            )
         }
 
-        // Unknown device — pairing window required.
+        // Unknown / denylisted — pairing window required.
         if !policy.windowSnapshot(now: now).isOpen {
             return fail(
                 .pairingClosed,
@@ -424,7 +495,24 @@ public final class HostSession {
     }
 
     private func handleProof(now: UInt64) -> HostSessionOutput {
-        guard let frame = nextDautFrame() else { return .empty }
+        switch nextDautFrame() {
+        case .needMore:
+            return .empty
+        case .malformed:
+            return fail(
+                .authFailed,
+                log: "malformed DAUT during challenge from \(remoteAddress)",
+                now: now
+            )
+        case .frame(let frame):
+            return handleProofFrame(frame, now: now)
+        }
+    }
+
+    private func handleProofFrame(
+        _ frame: AuthFrames.Frame,
+        now: UInt64
+    ) -> HostSessionOutput {
         guard frame.type == .proof,
               let proof = AuthFrames.Proof.decode(frame.payload),
               let deviceId,
@@ -495,7 +583,24 @@ public final class HostSession {
     }
 
     private func handleReveal(now: UInt64) -> HostSessionOutput {
-        guard let frame = nextDautFrame() else { return .empty }
+        switch nextDautFrame() {
+        case .needMore:
+            return .empty
+        case .malformed:
+            return fail(
+                .authFailed,
+                log: "malformed DAUT during offer from \(remoteAddress)",
+                now: now
+            )
+        case .frame(let frame):
+            return handleRevealFrame(frame, now: now)
+        }
+    }
+
+    private func handleRevealFrame(
+        _ frame: AuthFrames.Frame,
+        now: UInt64
+    ) -> HostSessionOutput {
         guard frame.type == .reveal,
               let reveal = AuthFrames.Reveal.decode(frame.payload),
               let identPayload,
@@ -743,16 +848,38 @@ public final class HostSession {
         return .empty
     }
 
-    private func nextDautFrame() -> AuthFrames.Frame? {
+    private func handlePendingApprovalBytes(now: UInt64) -> HostSessionOutput {
+        _ = now
+        while true {
+            switch nextDautFrame() {
+            case .needMore:
+                return .empty
+            case .malformed:
+                return fail(
+                    .authFailed,
+                    log: "malformed DAUT while pending from \(remoteAddress)",
+                    now: now
+                )
+            case .frame(let frame):
+                if frame.type == .abort {
+                    return disconnect(reason: .disconnectedByMac)
+                }
+                // Ignore unexpected control frames while waiting for code.
+                continue
+            }
+        }
+    }
+
+    private func nextDautFrame() -> NextDaut {
         switch AuthFrames.decode(buffer) {
         case .needMore:
-            return nil
+            return .needMore
         case .reject:
             buffer.removeAll()
-            return nil
+            return .malformed
         case .frame(let frame, let consumed):
             buffer.removeFirst(consumed)
-            return frame
+            return .frame(frame)
         }
     }
 

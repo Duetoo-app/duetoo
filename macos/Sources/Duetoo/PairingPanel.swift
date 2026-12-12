@@ -19,6 +19,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
     private var countdownTimer: Timer?
     private let deadlineNanos: UInt64
     private let countdownLabel = NSTextField(labelWithString: "")
+    /// Once true, window close must not call onReject again.
+    private var resolved = false
 
     init(
         request: PairingPanelRequest,
@@ -130,6 +132,11 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         statusLabel.stringValue = "Code doesn't match — \(triesLeft) tries left"
     }
 
+    /// Mark resolved before close so windowWillClose does not reject again.
+    func markResolved() {
+        resolved = true
+    }
+
     @objc private func pickViewOnly() { permission = .viewOnly }
     @objc private func pickControl() { permission = .control }
 
@@ -143,13 +150,16 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func rejectTapped() {
+        resolved = true
         onReject(sessionKey)
         close()
     }
 
     func windowWillClose(_ notification: Notification) {
         countdownTimer?.invalidate()
-        onReject(sessionKey)
+        if !resolved {
+            onReject(sessionKey)
+        }
     }
 
     private func startCountdown() {
@@ -166,7 +176,9 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         let now = DispatchTime.now().uptimeNanoseconds
         if now >= deadlineNanos {
             countdownLabel.stringValue = "0:00"
-            onReject(sessionKey)
+            // Host 1s tick owns HERR 0x0005 — do not reject here.
+            resolved = true
+            countdownTimer?.invalidate()
             close()
             return
         }

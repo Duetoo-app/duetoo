@@ -40,6 +40,7 @@ class NetworkServer {
     private let crypto: PairingCryptoProvider
     private let store: TrustedDeviceStore
     private let policy: PairingPolicy
+    private let denylist: DeviceDenylist
     private let budget: ConnectionBudget
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
@@ -53,6 +54,7 @@ class NetworkServer {
     var onPairingRequest: ((PairingPanelRequest) -> Void)?
     var onSecurityNotice: ((String) -> Void)?
     var onReleaseMouse: (() -> Void)?
+    var onForgetFailed: ((Data) -> Void)?
 
     init(
         port: UInt16,
@@ -71,6 +73,7 @@ class NetworkServer {
         let keychainStore = store ?? KeychainTrustedDeviceStore()
         self.store = keychainStore
         self.policy = PairingPolicy()
+        self.denylist = DeviceDenylist()
         self.budget = ConnectionBudget()
         let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
         self.identity = loaded.0
@@ -128,19 +131,29 @@ class NetworkServer {
         code: String,
         permission: DevicePermission,
         remember: Bool
-    ) {
+    ) -> PairingCodeResult {
+        var result: PairingCodeResult = .notPending
         onQueue {
             guard let session = self.sessions[sessionKey],
-                  let connection = self.connections[sessionKey] else { return }
-            let out = session.submitCode(
+                  let connection = self.connections[sessionKey] else {
+                result = .notPending
+                return
+            }
+            let outcome = session.submitCode(
                 code,
                 permission: permission,
                 remember: remember && self.keychainAvailable,
                 now: self.monotonic()
             )
-            self.applyOutput(out, key: sessionKey, connection: connection)
+            result = outcome.result
+            self.applyOutput(
+                outcome.output,
+                key: sessionKey,
+                connection: connection
+            )
             self.notifyDeviceList()
         }
+        return result
     }
 
     func rejectPairing(sessionKey: ObjectIdentifier) {
@@ -181,7 +194,16 @@ class NetworkServer {
 
     func forgetDevice(deviceId: Data) {
         onQueue {
-            try? self.store.delete(deviceId: deviceId)
+            self.denylist.deny(deviceId)
+            var deleted = false
+            do {
+                try self.store.delete(deviceId: deviceId)
+                if try self.store.get(deviceId: deviceId) == nil {
+                    deleted = true
+                }
+            } catch {
+                deleted = false
+            }
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)
@@ -190,6 +212,10 @@ class NetworkServer {
                 }
             }
             self.notifyDeviceList()
+            if !deleted {
+                let failed = self.onForgetFailed
+                DispatchQueue.main.async { failed?(deviceId) }
+            }
         }
     }
 
@@ -308,6 +334,7 @@ class NetworkServer {
                     crypto: self.crypto,
                     store: self.store,
                     policy: self.policy,
+                    denylist: self.denylist,
                     now: self.monotonic(),
                     releaseUnauth: { [weak self] addr in
                         self?.budget.release(address: addr)
@@ -331,7 +358,10 @@ class NetworkServer {
     }
 
     private func startReceiving(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak connection] data, _, isComplete, error in
+        connection.receive(
+            minimumIncompleteLength: 1,
+            maximumLength: 65536
+        ) { [weak self, weak connection] data, _, isComplete, error in
             guard let self = self, let connection = connection else { return }
             if let data = data, !data.isEmpty {
                 self.handleReceivedData(data, on: connection)

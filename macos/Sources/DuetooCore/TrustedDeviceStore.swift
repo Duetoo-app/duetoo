@@ -56,6 +56,8 @@ public final class InMemoryTrustedDeviceStore: TrustedDeviceStore {
     private var records: [Data: TrustRecord] = [:]
     public private(set) var isAvailable: Bool
     public var capacity: Int
+    /// When true, `delete` throws `unavailable` without removing the record.
+    public var deleteFails = false
 
     public init(isAvailable: Bool = true, capacity: Int = 32) {
         self.isAvailable = isAvailable
@@ -86,6 +88,7 @@ public final class InMemoryTrustedDeviceStore: TrustedDeviceStore {
 
     public func delete(deviceId: Data) throws {
         guard isAvailable else { throw TrustedStoreError.unavailable }
+        if deleteFails { throw TrustedStoreError.unavailable }
         records.removeValue(forKey: deviceId)
     }
 
