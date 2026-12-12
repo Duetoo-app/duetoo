@@ -158,13 +158,12 @@ class QrScannerActivity : AppCompatActivity() {
             imageProxy.close()
             return
         }
-        val media = imageProxy.image
-        if (media == null) {
-            imageProxy.close()
-            return
-        }
         try {
-            val plane = media.planes[0]
+            // Use ImageProxy planes (not ImageProxy.image) to avoid
+            // ExperimentalGetImage / UnsafeOptInUsageError.
+            val planes = imageProxy.planes
+            if (planes.isEmpty()) return
+            val plane = planes[0]
             val buffer = plane.buffer
             val rowStride = plane.rowStride
             val data = ByteArray(buffer.remaining())
