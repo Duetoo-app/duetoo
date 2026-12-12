@@ -1,6 +1,7 @@
 package com.dutoo.dutoo.protocol
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyPairGenerator
@@ -61,22 +62,26 @@ class KeystoreDeviceKeyStore(
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(false)
-        try {
-            builder.setIsStrongBoxBacked(true)
-            kpg.initialize(builder.build())
-            kpg.generateKeyPair()
-        } catch (_: Exception) {
-            // StrongBox unavailable — retry without it (TEE/software Keystore).
-            val fallback = KeyGenParameterSpec.Builder(
-                alias,
-                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
-            )
-                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                .setDigests(KeyProperties.DIGEST_SHA256)
-                .setUserAuthenticationRequired(false)
-            kpg.initialize(fallback.build())
-            kpg.generateKeyPair()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                builder.setIsStrongBoxBacked(true)
+                kpg.initialize(builder.build())
+                kpg.generateKeyPair()
+                loadOrCreateDeviceId()
+                return
+            } catch (_: Exception) {
+                // StrongBox unavailable — fall through to TEE/software Keystore.
+            }
         }
+        val fallback = KeyGenParameterSpec.Builder(
+            alias,
+            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+        )
+            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setUserAuthenticationRequired(false)
+        kpg.initialize(fallback.build())
+        kpg.generateKeyPair()
         loadOrCreateDeviceId()
     }
 
