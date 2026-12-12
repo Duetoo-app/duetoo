@@ -11,7 +11,8 @@ import java.security.spec.ECGenParameterSpec
 
 /**
  * Non-exportable ECDSA P-256 device key in Android Keystore (Spec 012 FR-020).
- * Falls back to [SoftDeviceKeyStore] only when Keystore is unavailable (tests / broken devices).
+ * StrongBox requested when available; otherwise TEE/software Keystore.
+ * No soft-key fallback — production must not silently downgrade trust.
  */
 class KeystoreDeviceKeyStore(
     context: Context,
@@ -22,22 +23,14 @@ class KeystoreDeviceKeyStore(
         Context.MODE_PRIVATE
     )
     private val alias = "duetoo.device.v2"
-    private val softFallback: SoftDeviceKeyStore?
 
     init {
-        softFallback = try {
-            ensureKey()
-            null
-        } catch (_: Exception) {
-            SoftDeviceKeyStore(deviceId = loadOrCreateDeviceId())
-        }
+        ensureKey()
     }
 
-    override fun deviceId(): ByteArray =
-        softFallback?.deviceId() ?: loadOrCreateDeviceId()
+    override fun deviceId(): ByteArray = loadOrCreateDeviceId()
 
     override fun publicKey(): ByteArray {
-        softFallback?.let { return it.publicKey() }
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         val entry = ks.getCertificate(alias).publicKey as ECPublicKey
         val x = entry.w.affineX.toByteArray().toFixed(32)
@@ -46,7 +39,6 @@ class KeystoreDeviceKeyStore(
     }
 
     override fun sign(message: ByteArray): ByteArray {
-        softFallback?.let { return it.sign(message) }
         val ks = KeyStore.getInstance("AndroidKeyStore").also { it.load(null) }
         val key = ks.getKey(alias, null)
         val sig = Signature.getInstance("SHA256withECDSA")
@@ -71,11 +63,20 @@ class KeystoreDeviceKeyStore(
             .setUserAuthenticationRequired(false)
         try {
             builder.setIsStrongBoxBacked(true)
+            kpg.initialize(builder.build())
+            kpg.generateKeyPair()
         } catch (_: Exception) {
-            // MatePad may lack StrongBox — fall through to TEE/software.
+            // StrongBox unavailable — retry without it (TEE/software Keystore).
+            val fallback = KeyGenParameterSpec.Builder(
+                alias,
+                KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            )
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                .setDigests(KeyProperties.DIGEST_SHA256)
+                .setUserAuthenticationRequired(false)
+            kpg.initialize(fallback.build())
+            kpg.generateKeyPair()
         }
-        kpg.initialize(builder.build())
-        kpg.generateKeyPair()
         loadOrCreateDeviceId()
     }
 

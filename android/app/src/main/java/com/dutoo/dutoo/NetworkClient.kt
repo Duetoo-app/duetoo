@@ -6,10 +6,8 @@ import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
-import com.dutoo.dutoo.protocol.InMemoryHostPinStore
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
-import com.dutoo.dutoo.protocol.SoftDeviceKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
@@ -18,12 +16,19 @@ import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/**
+ * TCP client. Production call sites must pass Keystore + Prefs stores via
+ * [com.dutoo.dutoo.protocol.NetworkClients.production]. Soft stores are test-only.
+ */
 class NetworkClient(
     private val hostAndPort: String,
-    private val deviceKeys: DeviceKeyStore = SoftDeviceKeyStore(),
-    private val hostPins: HostPinStore = InMemoryHostPinStore(),
-    private val deviceName: String = "Android"
+    private val deviceKeys: DeviceKeyStore,
+    private val hostPins: HostPinStore,
+    private val deviceName: String
 ) {
+    /** Expose store types for production-path assertions. */
+    val deviceKeyStoreType: Class<out DeviceKeyStore> get() = deviceKeys.javaClass
+    val hostPinStoreType: Class<out HostPinStore> get() = hostPins.javaClass
 
     private var socket: Socket? = null
     private var inputStream: DataInputStream? = null

@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.dutoo.dutoo.protocol.NetworkClients
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.launch
@@ -161,7 +162,7 @@ class MainActivity : AppCompatActivity() {
         // Test connection
         lifecycleScope.launch {
             try {
-                val client = NetworkClient(host)
+                val client = NetworkClients.production(host, this@MainActivity)
                 val connected = client.testConnection()
                 
                 if (connected) {

@@ -1,5 +1,7 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.protocol.InMemoryHostPinStore
+import com.dutoo.dutoo.protocol.SoftDeviceKeyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -25,7 +27,7 @@ class NetworkClientDisconnectTest {
         val serverFailed = AtomicBoolean(false)
 
         val acceptThread = startAckThenWaitForEof(server, sawEof, serverFailed)
-        val client = NetworkClient("127.0.0.1:$port")
+        val client = testClient("127.0.0.1:$port")
         val reader = launch(Dispatchers.IO) {
             client.connect(
                 hello = sampleHello(),
@@ -81,7 +83,7 @@ class NetworkClientDisconnectTest {
         acceptThread.isDaemon = true
         acceptThread.start()
 
-        val client = NetworkClient("127.0.0.1:$port")
+        val client = testClient("127.0.0.1:$port")
         val reader = launch(Dispatchers.IO) {
             try {
                 client.connect(
@@ -106,6 +108,13 @@ class NetworkClientDisconnectTest {
         withTimeout(5_000) { reader.join() }
         acceptThread.join(5_000)
     }
+
+    private fun testClient(hostAndPort: String): NetworkClient = NetworkClient(
+        hostAndPort = hostAndPort,
+        deviceKeys = SoftDeviceKeyStore(),
+        hostPins = InMemoryHostPinStore(),
+        deviceName = "TestDevice"
+    )
 
     private fun sampleHello(): HelloMessage = HelloMessage(
         version = 1,
