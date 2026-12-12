@@ -277,6 +277,46 @@ final class HostSessionTests: XCTestCase {
         )
     }
 
+    func test_rejectWhilePendingSendsDenied() {
+        let session = pairedPending()
+        XCTAssertTrue(session.isPendingApproval)
+        let out = session.reject(now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.last.map { [UInt8]($0) },
+            herrBytes(code: 4)
+        )
+        XCTAssertEqual(session.state, .closed)
+    }
+
+    func test_rejectAndSubmitCodeNoopsOutsidePending() {
+        let session = makeSession()
+        XCTAssertEqual(session.reject(now: now), .empty)
+        XCTAssertEqual(
+            session.submitCode("000000", permission: .viewOnly, remember: false, now: now),
+            .empty
+        )
+        XCTAssertFalse(session.isPendingApproval)
+        let closedReceive = session.receive(Data([0x00]), now: now)
+        // Still awaitHello / not closed — but equality of empty outputs is exercised.
+        XCTAssertEqual(HostSessionOutput.empty, HostSessionOutput())
+        XCTAssertNotEqual(
+            HostSessionOutput(closeConnection: true),
+            HostSessionOutput.empty
+        )
+        _ = closedReceive
+    }
+
+    func test_receiveOnClosedIsNoop() {
+        let session = makeSession()
+        _ = session.receive(helloV2(), now: now)
+        // Force close via v1 path on a fresh session already advanced — use reject after pending.
+        let pending = pairedPending()
+        _ = pending.reject(now: now)
+        let out = pending.receive(Data(repeating: 1, count: 8), now: now)
+        XCTAssertEqual(out, .empty)
+    }
+
     // MARK: - Helpers
 
     private func makeSession(
