@@ -13,20 +13,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var lastHello: HelloMessage?
     private var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
-    private var isTerminating = false
-    private var didReplyToTerminate = false
     private var signalSources: [DispatchSourceSignal] = []
     private var teardownTask: Task<Void, Never>?
+    private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     private var sessionGeneration = 0
+
+    private var isTerminating: Bool { quitController.isTerminating }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         virtualDisplayManager = VirtualDisplayManager()
         touchInjector = TouchInjector()
-        signalSources = HostSignals.installTerminateHandlers { [weak self] in
-            self?.quit()
-        }
+        wireQuitController()
+        // SIGTERM/SIGINT: never NSApp.terminate (nested runloop deadlock).
+        signalSources = quitController.installSignals()
         startNetworkServer()
         observeTestCommands()
         DuetooLog.log("Duetoo launched, listening on 7100")
@@ -35,25 +36,36 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
-        // Never .terminateNow — that skipped removeDisplay on a second quit.
-        if isTerminating {
-            return .terminateLater
+        quitController.beginAppKitQuit()
+    }
+
+    private func wireQuitController() {
+        quitController.onSnapshotAndMark = { [weak self] in
+            guard let self else { return HostQuitController.Snapshot() }
+            let snap = HostQuitController.Snapshot(
+                capture: self.screenCaptureManager,
+                display: self.virtualDisplayManager,
+                server: self.networkServer
+            )
+            self.screenCaptureManager = nil
+            self.isStreaming = false
+            self.networkServer = nil
+            _ = self.lifecycle.handle(.hostTerminating)
+            return snap
         }
-        isTerminating = true
-        Task { @MainActor in
-            await self.performHostTermination()
+        quitController.onAppKitTeardown = { [weak self] in
+            await self?.performHostTermination()
         }
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 3_000_000_000)
-            self.forceTerminateReplyIfNeeded()
+        quitController.onWatchdogForce = { [weak self] in
+            self?.virtualDisplayManager?.removeDisplay()
+            self?.networkServer?.stop()
+            self?.networkServer = nil
         }
-        return .terminateLater
     }
 
     @MainActor
     private func performHostTermination() async {
         if let pending = teardownTask { await pending.value }
-        // Stop capture before removeDisplay (avoids displayNotFound races).
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
@@ -67,24 +79,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         networkServer?.stop()
         networkServer = nil
-        replyToTerminate()
-    }
-
-    @MainActor
-    private func forceTerminateReplyIfNeeded() {
-        guard isTerminating, !didReplyToTerminate else { return }
-        DuetooLog.log("Terminate watchdog: forcing display removal + exit reply")
-        virtualDisplayManager?.removeDisplay()
-        networkServer?.stop()
-        networkServer = nil
-        replyToTerminate()
-    }
-
-    @MainActor
-    private func replyToTerminate() {
-        guard !didReplyToTerminate else { return }
-        didReplyToTerminate = true
-        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     /// Lets a local test post start/stop without clicking the menu bar.
