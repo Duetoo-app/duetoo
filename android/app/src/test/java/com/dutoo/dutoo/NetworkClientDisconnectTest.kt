@@ -45,6 +45,58 @@ class NetworkClientDisconnectTest {
         acceptThread.join(5_000)
     }
 
+    @Test
+    fun disconnectDuringHandshakeDoesNotLeaveSocketOpen() = runBlocking {
+        val server = ServerSocket(0)
+        val port = server.localPort
+        val accepted = CountDownLatch(1)
+        val sawEof = CountDownLatch(1)
+        val holdAck = CountDownLatch(1)
+
+        val acceptThread = Thread {
+            server.use { listening ->
+                listening.soTimeout = 5000
+                listening.accept().use { peer ->
+                    accepted.countDown()
+                    val input = peer.getInputStream()
+                    drainHello(input)
+                    // Hold ACK until client disconnects mid-handshake.
+                    holdAck.await(5, TimeUnit.SECONDS)
+                    val buffer = ByteArray(64)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) {
+                            sawEof.countDown()
+                            break
+                        }
+                    }
+                }
+            }
+        }
+        acceptThread.isDaemon = true
+        acceptThread.start()
+
+        val client = NetworkClient("127.0.0.1:$port")
+        val reader = launch(Dispatchers.IO) {
+            try {
+                client.connect(
+                    hello = sampleHello(),
+                    onConfigured = { },
+                    onVideoFrame = { }
+                )
+            } catch (_: Exception) {
+                // Disconnect mid-handshake may surface as IOException.
+            }
+        }
+
+        assertTrue("server should accept", accepted.await(5, TimeUnit.SECONDS))
+        client.disconnect()
+        holdAck.countDown()
+        assertTrue("server must see EOF", sawEof.await(5, TimeUnit.SECONDS))
+        withTimeout(5_000) { reader.join() }
+        acceptThread.join(5_000)
+    }
+
     private fun sampleHello(): HelloMessage = HelloMessage(
         version = 1,
         widthPx = 1280,

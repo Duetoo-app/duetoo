@@ -2,16 +2,19 @@ package com.dutoo.dutoo
 
 /**
  * Decides whether a receiver lifecycle event should close the Mac socket.
- * Pure so unit tests cover finish / destroy / task-removed / config-change.
+ * Destroy always closes — Activity recreation must not leak the old socket
+ * (manifest only handles a subset of configChanges).
  */
 object ReceiverExitPolicy {
     fun shouldCloseSocket(
         isFinishing: Boolean,
         isDestroyed: Boolean,
         isTaskRemoved: Boolean,
-        isChangingConfigurations: Boolean
+        @Suppress("UNUSED_PARAMETER") isChangingConfigurations: Boolean = false
     ): Boolean {
-        if (isChangingConfigurations) return false
-        return isFinishing || isDestroyed || isTaskRemoved
+        // isChangingConfigurations is intentionally ignored: onDestroy must
+        // always close so a recreated Activity does not leave a second socket.
+        if (isDestroyed) return true
+        return isFinishing || isTaskRemoved
     }
 }

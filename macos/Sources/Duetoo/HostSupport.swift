@@ -1,4 +1,5 @@
 import Cocoa
+import SwiftUI
 
 enum HostSupport {
     static func loadMenuBarTemplate() -> NSImage? {
@@ -64,6 +65,36 @@ enum HostSupport {
         alert.alertStyle = .critical
         alert.addButton(withTitle: "OK")
         alert.runModal()
+    }
+
+    static func showAboutAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Duetoo"
+        alert.informativeText = """
+        Open-source wireless second screen for your tablet.
+
+        Turn your Huawei MatePad into a beautiful display for your Mac.
+
+        Version 1.0.0
+        """
+        alert.alertStyle = .informational
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    static func presentQRCodeWindow(ip: String) {
+        let qrWindow = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 300, height: 350),
+            styleMask: [.titled, .closable],
+            backing: .buffered,
+            defer: false
+        )
+        qrWindow.title = "Connection QR Code"
+        qrWindow.center()
+        qrWindow.contentView = NSHostingView(
+            rootView: QRCodeView(url: "duetoo://\(ip):7100")
+        )
+        qrWindow.makeKeyAndOrderFront(nil)
     }
 
     static func localIPAddress() -> String? {

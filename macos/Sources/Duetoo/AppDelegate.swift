@@ -1,8 +1,6 @@
 import Cocoa
-import SwiftUI
 import VideoToolbox
 import DuetooCore
-import Darwin
 
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
@@ -16,15 +14,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
     private var isTerminating = false
+    private var didReplyToTerminate = false
     private var signalSources: [DispatchSourceSignal] = []
-    /// Serializes teardown so menu stop / disconnect / quit stay idempotent.
     private var teardownTask: Task<Void, Never>?
+    /// Bumps so an in-flight auto-stop cannot remove a newer display.
+    private var sessionGeneration = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         virtualDisplayManager = VirtualDisplayManager()
         touchInjector = TouchInjector()
-        installSignalHandlers()
+        signalSources = HostSignals.installTerminateHandlers { [weak self] in
+            self?.quit()
+        }
         startNetworkServer()
         observeTestCommands()
         DuetooLog.log("Duetoo launched, listening on 7100")
@@ -33,19 +35,55 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
+        // Never .terminateNow — that skipped removeDisplay on a second quit.
         if isTerminating {
-            return .terminateNow
+            return .terminateLater
         }
         isTerminating = true
-        teardownTask?.cancel()
-        let effects = lifecycle.handle(.hostTerminating)
         Task { @MainActor in
-            await self.applyEffects(effects, restartListener: false)
-            self.networkServer?.stop()
-            self.networkServer = nil
-            NSApp.reply(toApplicationShouldTerminate: true)
+            await self.performHostTermination()
+        }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            self.forceTerminateReplyIfNeeded()
         }
         return .terminateLater
+    }
+
+    @MainActor
+    private func performHostTermination() async {
+        // Await pending teardown instead of cancelling mid-removeDisplay.
+        if let pending = teardownTask {
+            await pending.value
+        }
+        // Idempotent: always remove display + stop listener on quit.
+        applyRemoveVirtualDisplay(expectedGeneration: nil)
+        let effects = lifecycle.handle(.hostTerminating)
+        await applyEffects(
+            effects,
+            restartListener: false,
+            generation: sessionGeneration
+        )
+        networkServer?.stop()
+        networkServer = nil
+        replyToTerminate()
+    }
+
+    @MainActor
+    private func forceTerminateReplyIfNeeded() {
+        guard isTerminating, !didReplyToTerminate else { return }
+        DuetooLog.log("Terminate watchdog: forcing display removal + exit reply")
+        virtualDisplayManager?.removeDisplay()
+        networkServer?.stop()
+        networkServer = nil
+        replyToTerminate()
+    }
+
+    @MainActor
+    private func replyToTerminate() {
+        guard !didReplyToTerminate else { return }
+        didReplyToTerminate = true
+        NSApp.reply(toApplicationShouldTerminate: true)
     }
 
     /// Lets a local test post start/stop without clicking the menu bar.
@@ -103,44 +141,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func wireNetworkServer(_ server: NetworkServer) {
+        // NetworkServer already hops callbacks to main.
         server.onNegotiated = { [weak self] hello, reply in
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if case .ack = reply {
-                    self.lastHello = hello
-                    self.chosenProfile = Handshake.choose(hello.profiles)
-                    self.updateMenu()
-                    DuetooLog.log(
-                        "Handshake \(hello.widthPx)x\(hello.heightPx) " +
-                        "profile \(self.chosenProfile.profile)"
-                    )
-                } else {
-                    DuetooLog.log("Handshake rejected")
-                }
+            guard let self = self else { return }
+            if case .ack = reply {
+                self.lastHello = hello
+                self.chosenProfile = Handshake.choose(hello.profiles)
+                self.updateMenu()
+                DuetooLog.log(
+                    "Handshake \(hello.widthPx)x\(hello.heightPx) " +
+                    "profile \(self.chosenProfile.profile)"
+                )
+            } else {
+                DuetooLog.log("Handshake rejected")
             }
         }
         server.onReceiverReady = { [weak self] id in
-            DispatchQueue.main.async {
-                self?.routeLifecycle(.receiverReady(id))
-            }
+            self?.routeLifecycle(.receiverReady(id))
         }
-        server.onReceiverDisconnected = { [weak self] id in
-            DispatchQueue.main.async {
+        server.onReceiverDisconnected = { [weak self] id, reason in
+            switch reason {
+            case .timedOut:
+                self?.routeLifecycle(.receiverTimedOut(id))
+            case .closed:
                 self?.routeLifecycle(.receiverClosed(id))
             }
-        }
-    }
-
-    private func installSignalHandlers() {
-        signal(SIGTERM, SIG_IGN)
-        signal(SIGINT, SIG_IGN)
-        for sig in [SIGTERM, SIGINT] {
-            let source = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-            source.setEventHandler { [weak self] in
-                self?.quit()
-            }
-            source.resume()
-            signalSources.append(source)
         }
     }
 
@@ -168,6 +193,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             HostSupport.showPermissionAlert()
             return
         }
+
+        // Invalidate any in-flight auto-stop so it cannot remove this display.
+        sessionGeneration += 1
+        let generation = sessionGeneration
+
         guard let displayID = virtualDisplayManager?.createDisplay(
             width: width,
             height: height,
@@ -177,20 +207,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        screenCaptureManager = ScreenCaptureManager(
+        let capture = ScreenCaptureManager(
             displayID: displayID,
             profileLevel: chosenProfile.videoToolboxLevel,
             frameRate: 60
         )
+        capture.onCaptureFailed = { [weak self] _ in
+            self?.handleCaptureFailure(generation: generation)
+        }
+        capture.onStreamStoppedWithError = { [weak self] _ in
+            self?.handleCaptureFailure(generation: generation)
+        }
+        screenCaptureManager = capture
+
         networkServer?.onTouchEvent = { [weak self] event in
             self?.touchInjector?.injectTouch(event, displayID: displayID)
         }
-        screenCaptureManager?.onVideoFrame = { [weak self] data in
+        capture.onVideoFrame = { [weak self] data in
             self?.networkServer?.broadcast(videoData: data)
         }
 
         do {
-            try screenCaptureManager?.startCapture()
+            try capture.startCapture()
             _ = lifecycle.handle(.startRequested)
             isStreaming = true
             updateMenu()
@@ -203,6 +241,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func handleCaptureFailure(generation: Int) {
+        guard generation == sessionGeneration else { return }
+        routeLifecycle(.stopRequested)
+    }
+
     @objc private func stopStreaming() {
         routeLifecycle(.stopRequested)
     }
@@ -213,23 +256,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let restart = effects.contains(.keepListening)
             && effects.contains(.closeReceiverSockets)
         let allowExit = effects.contains(.allowExit)
-        teardownTask?.cancel()
+        let generation = sessionGeneration
         teardownTask = Task { @MainActor in
-            await self.applyEffects(effects, restartListener: restart && !allowExit)
+            await self.applyEffects(
+                effects,
+                restartListener: restart && !allowExit,
+                generation: generation
+            )
         }
     }
 
     @MainActor
     private func applyEffects(
         _ effects: [StreamLifecycle.Effect],
-        restartListener: Bool
+        restartListener: Bool,
+        generation: Int
     ) async {
         for effect in effects {
             switch effect {
             case .stopCapture:
-                await applyStopCapture()
+                await applyStopCapture(expectedGeneration: generation)
             case .removeVirtualDisplay:
-                applyRemoveVirtualDisplay()
+                applyRemoveVirtualDisplay(expectedGeneration: generation)
             case .closeReceiverSockets:
                 await applyCloseReceiverSockets(restartListener: restartListener)
             case .keepListening:
@@ -241,18 +289,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @MainActor
-    private func applyStopCapture() async {
+    private func applyStopCapture(expectedGeneration: Int) async {
+        guard expectedGeneration == sessionGeneration else { return }
         guard isStreaming || screenCaptureManager != nil else { return }
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
         updateMenu()
         await capture?.stopCapture()
-        DuetooLog.log("Streaming stopped, display removed")
+        DuetooLog.log("Streaming stopped")
     }
 
     @MainActor
-    private func applyRemoveVirtualDisplay() {
+    private func applyRemoveVirtualDisplay(expectedGeneration: Int?) {
+        if let expectedGeneration, expectedGeneration != sessionGeneration {
+            return
+        }
         virtualDisplayManager?.removeDisplay()
         networkServer?.onTouchEvent = nil
     }
@@ -280,37 +332,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showQRCode() {
         guard let ip = HostSupport.localIPAddress() else { return }
-        let qrWindow = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 300, height: 350),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: false
-        )
-        qrWindow.title = "Connection QR Code"
-        qrWindow.center()
-        qrWindow.contentView = NSHostingView(
-            rootView: QRCodeView(url: "duetoo://\(ip):7100")
-        )
-        qrWindow.makeKeyAndOrderFront(nil)
+        HostSupport.presentQRCodeWindow(ip: ip)
     }
 
-    @objc private func showAbout() {
-        let alert = NSAlert()
-        alert.messageText = "Duetoo"
-        alert.informativeText = """
-        Open-source wireless second screen for your tablet.
+    @objc private func showAbout() { HostSupport.showAboutAlert() }
 
-        Turn your Huawei MatePad into a beautiful display for your Mac.
-
-        Version 1.0.0
-        """
-        alert.alertStyle = .informational
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
-    }
-
-    @objc private func quit() {
-        // Teardown runs in applicationShouldTerminate before exit.
-        NSApplication.shared.terminate(nil)
-    }
+    @objc private func quit() { NSApplication.shared.terminate(nil) }
 }

@@ -43,8 +43,10 @@ class ReceiverExitPolicyTest {
     }
 
     @Test
-    fun configurationChangeKeepsSocket() {
-        assertFalse(
+    fun destroyDuringConfigurationChangeStillClosesSocket() {
+        // DisplayActivity only declares a subset of configChanges; uiMode /
+        // density / locale recreations must not leak the old socket.
+        assertTrue(
             ReceiverExitPolicy.shouldCloseSocket(
                 isFinishing = false,
                 isDestroyed = true,

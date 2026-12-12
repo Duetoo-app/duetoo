@@ -279,34 +279,31 @@ class DisplayActivity : AppCompatActivity() {
     
     override fun onStop() {
         super.onStop()
-        closeSocketIfLeaving(
-            isDestroyed = false,
-            isTaskRemoved = false
-        )
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        closeSocketIfLeaving(
-            isDestroyed = true,
-            isTaskRemoved = false
-        )
-        videoDecoder?.release()
-    }
-
-    private fun closeSocketIfLeaving(
-        isDestroyed: Boolean,
-        isTaskRemoved: Boolean
-    ) {
         if (ReceiverExitPolicy.shouldCloseSocket(
                 isFinishing = isFinishing,
-                isDestroyed = isDestroyed,
-                isTaskRemoved = isTaskRemoved,
+                isDestroyed = false,
+                isTaskRemoved = false,
                 isChangingConfigurations = isChangingConfigurations
             )
         ) {
             networkClient?.disconnect()
         }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // Always disconnect on destroy (policy ignores config-change skip)
+        // so Activity recreation cannot leak a second socket to the Mac.
+        if (ReceiverExitPolicy.shouldCloseSocket(
+                isFinishing = isFinishing,
+                isDestroyed = true,
+                isTaskRemoved = false,
+                isChangingConfigurations = isChangingConfigurations
+            )
+        ) {
+            networkClient?.disconnect()
+        }
+        videoDecoder?.release()
     }
     
     override fun onWindowFocusChanged(hasFocus: Boolean) {

@@ -9,13 +9,17 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 class NetworkClient(private val hostAndPort: String) {
-    
+
     private var socket: Socket? = null
     private var inputStream: DataInputStream? = null
     private var outputStream: DataOutputStream? = null
-    
+
+    @Volatile
     private var isConnected = false
-    
+
+    @Volatile
+    private var closed = false
+
     suspend fun testConnection(): Boolean = withContext(Dispatchers.IO) {
         try {
             val (host, port) = parseHostPort()
@@ -27,28 +31,42 @@ class NetworkClient(private val hostAndPort: String) {
             false
         }
     }
-    
+
     suspend fun connect(
         hello: HelloMessage,
         onConfigured: (HandshakeReply.Config) -> Unit,
         onVideoFrame: (ByteArray) -> Unit
     ) = withContext(Dispatchers.IO) {
         val (host, port) = parseHostPort()
-        
-        socket = Socket(host, port)
-        socket!!.tcpNoDelay = true
-        inputStream = DataInputStream(socket!!.getInputStream())
-        outputStream = DataOutputStream(socket!!.getOutputStream())
-        
+
+        val opened = Socket(host, port)
+        if (closed) {
+            opened.close()
+            return@withContext
+        }
+        socket = opened
+        opened.tcpNoDelay = true
+        inputStream = DataInputStream(opened.getInputStream())
+        outputStream = DataOutputStream(opened.getOutputStream())
+
+        if (closed) {
+            disconnect()
+            return@withContext
+        }
+
         outputStream!!.write(Handshake.encodeHello(hello))
         outputStream!!.flush()
         val config = readHandshake()
+        if (closed) {
+            disconnect()
+            return@withContext
+        }
         isConnected = true
         onConfigured(config)
-        
+
         val frames = VideoFrameBuffer()
         val chunk = ByteArray(64 * 1024)
-        while (isConnected) {
+        while (isConnected && !closed) {
             try {
                 val count = inputStream!!.read(chunk)
                 if (count < 0) break
@@ -56,14 +74,14 @@ class NetworkClient(private val hostAndPort: String) {
                     onVideoFrame(frame)
                 }
             } catch (e: Exception) {
-                if (isConnected) {
+                if (isConnected && !closed) {
                     throw e
                 }
                 break
             }
         }
     }
-    
+
     private fun readHandshake(): HandshakeReply.Config {
         val magic = inputStream!!.readInt()
         val packet = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN)
@@ -87,40 +105,35 @@ class NetworkClient(private val hostAndPort: String) {
             else -> throw java.io.IOException("Mac did not answer the handshake")
         }
     }
-    
+
     fun writeTouch(event: TouchEvent) {
-        if (!isConnected || outputStream == null) return
-        
+        if (!isConnected || closed || outputStream == null) return
+
         try {
             val buffer = ByteBuffer.allocate(13)
             buffer.order(ByteOrder.BIG_ENDIAN)
-            
-            // Type (1 byte)
+
             buffer.put(when (event.type) {
                 TouchEventType.DOWN -> 0
                 TouchEventType.MOVE -> 1
                 TouchEventType.UP -> 2
                 TouchEventType.SCROLL -> 3
             })
-            
-            // X (4 bytes float)
+
             buffer.putFloat(event.x)
-            
-            // Y (4 bytes float)
             buffer.putFloat(event.y)
-            
-            // Pressure (4 bytes float)
             buffer.putFloat(event.pressure)
-            
+
             outputStream?.write(buffer.array())
             outputStream?.flush()
         } catch (e: Exception) {
             // Ignore send errors
         }
     }
-    
+
     @Synchronized
     fun disconnect() {
+        closed = true
         isConnected = false
 
         try {
@@ -136,7 +149,7 @@ class NetworkClient(private val hostAndPort: String) {
         inputStream = null
         outputStream = null
     }
-    
+
     private fun parseHostPort(): Pair<String, Int> {
         val parts = hostAndPort.split(":")
         val host = parts[0]
