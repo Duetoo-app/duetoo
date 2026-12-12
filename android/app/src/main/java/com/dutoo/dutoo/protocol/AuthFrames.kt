@@ -12,6 +12,7 @@ object AuthFrames {
         const val IDENT: Int = 0x01
         const val REVEAL: Int = 0x02
         const val PROOF: Int = 0x03
+        const val QR_PROOF: Int = 0x04
         const val ABORT: Int = 0x0F
         const val OFFER: Int = 0x11
         const val ACCEPT: Int = 0x12
@@ -31,6 +32,8 @@ object AuthFrames {
         const val AUTH_FAILED = 0x0007
         const val BUSY = 0x0008
         const val RATE_LIMITED = 0x0009
+        const val QR_INVALID = 0x000A
+        const val QR_EXPIRED = 0x000B
     }
 
     data class Frame(val type: Int, val payload: ByteArray) {
@@ -69,7 +72,7 @@ object AuthFrames {
         if (length > MAX_PAYLOAD) return Decode.Reject
         if (data.size < 7 + length) return Decode.NeedMore
         if (type !in setOf(
-                Type.IDENT, Type.REVEAL, Type.PROOF, Type.ABORT,
+                Type.IDENT, Type.REVEAL, Type.PROOF, Type.QR_PROOF, Type.ABORT,
                 Type.OFFER, Type.ACCEPT, Type.CHALLENGE, Type.AUTH_OK,
                 Type.PERMISSION_UPDATE, Type.SESSION_END
             )
@@ -173,15 +176,39 @@ object AuthFrames {
         }
     }
 
-    fun herrMessage(code: Int): String = when (code) {
+    /** QR_PROOF payload: qid[8] ‖ proof[32] (exactly 40 bytes). */
+    data class QrProof(
+        val qid: ByteArray,
+        val proof: ByteArray
+    ) {
+        fun encode(): ByteArray {
+            require(qid.size == 8 && proof.size == 32)
+            return qid + proof
+        }
+
+        companion object {
+            fun decode(payload: ByteArray): QrProof? {
+                if (payload.size != 40) return null
+                return QrProof(
+                    payload.copyOfRange(0, 8),
+                    payload.copyOfRange(8, 40)
+                )
+            }
+        }
+    }
+
+    fun herrMessage(code: Int, hostName: String = ""): String = when (code) {
         Herr.UNSUPPORTED_VERSION ->
             "Duetoo versions don't match — update the older app"
         Herr.AUTH_REQUIRED ->
             "Update Duetoo on this tablet"
         Herr.PAIRING_CLOSED ->
-            "On the Mac choose Pair New Device…"
-        Herr.PAIRING_DENIED ->
-            "The Mac declined"
+            "The host isn't accepting new devices right now"
+        Herr.PAIRING_DENIED -> if (hostName.isNotBlank()) {
+            "$hostName declined"
+        } else {
+            "The host declined"
+        }
         Herr.PAIRING_EXPIRED ->
             "Pairing code expired — try again"
         Herr.TOO_MANY_ATTEMPTS ->
@@ -192,6 +219,10 @@ object AuthFrames {
             "Another device is pairing — try again"
         Herr.RATE_LIMITED ->
             "Too many attempts — wait and try again"
-        else -> "Mac rejected the handshake (code $code)"
+        Herr.QR_INVALID ->
+            "This QR code is no longer valid — show a new one on the host"
+        Herr.QR_EXPIRED ->
+            "This QR code expired — show a new one on the host"
+        else -> "The host rejected the connection (code $code)"
     }
 }

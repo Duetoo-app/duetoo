@@ -8,7 +8,7 @@ import java.io.File
  * Every R.id.* referenced by MainActivity / DisplayActivity must exist in
  * every layout variant of the matching activity XML (layout/, layout-sw600dp/,
  * and any other layout-* qualifiers). Prevents tablet NPE regressions like
- * missing forgetMacButton on MatePad (sw600dp).
+ * missing saved hosts views on MatePad (sw600dp).
  */
 class ActivityLayoutIdsTest {
 
@@ -62,7 +62,9 @@ class ActivityLayoutIdsTest {
     @Test
     fun mainActivityIdsExistInEveryLayoutVariant() {
         val ids = idsReferencedIn("com/dutoo/dutoo/MainActivity.kt")
-        assertTrue("MainActivity must reference forgetMacButton", ids.contains("forgetMacButton"))
+        assertTrue(ids.contains("savedHostsSection"))
+        assertTrue(ids.contains("savedHostsList"))
+        assertTrue(ids.contains("savedHostsEmpty"))
         val variants = layoutVariants("activity_main")
         assertTrue("Expected activity_main layout variants", variants.isNotEmpty())
         assertTrue(

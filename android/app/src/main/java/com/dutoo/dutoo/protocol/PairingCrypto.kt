@@ -29,6 +29,9 @@ object PairingCrypto {
     val ACCEPT = "DUETOO-v2/accept".toByteArray()
     val HOST_REAUTH = "DUETOO-v2/host-reauth".toByteArray()
     val DEVICE_REAUTH = "DUETOO-v2/device-reauth".toByteArray()
+    val QR_KEY = "DUETOO-v2/qr-key".toByteArray()
+    val QR_PROOF = "DUETOO-v2/qr-proof".toByteArray()
+    val HOST_FP = "DUETOO-v2/host-fp".toByteArray()
 
     fun sha256(vararg parts: ByteArray): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -144,6 +147,20 @@ object PairingCrypto {
         sessionKey,
         ACCEPT + transcript + byteArrayOf(permission.toByte(), if (trusted) 1 else 0)
     )
+
+    fun qrKey(qrToken: ByteArray, nonceC: ByteArray, nonceH: ByteArray): ByteArray =
+        hkdfSha256(qrToken, nonceC + nonceH, QR_KEY, 32)
+
+    fun qrProof(
+        qrKey: ByteArray,
+        transcript: ByteArray,
+        qid: ByteArray,
+        deviceId: ByteArray
+    ): ByteArray = hmacSha256(qrKey, QR_PROOF + transcript + qid + deviceId)
+
+    /** 128-bit fingerprint of the host identity public key. */
+    fun hostFingerprint(hostPub: ByteArray): ByteArray =
+        sha256(HOST_FP, hostPub).copyOf(16)
 
     fun randomBytes(count: Int): ByteArray {
         val out = ByteArray(count)

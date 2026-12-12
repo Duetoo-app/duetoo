@@ -58,7 +58,13 @@
             "com.dutoo.dutoo.protocol.ClientAuthState*",
             "com.dutoo.dutoo.protocol.ClientAuthOutput*",
             "com.dutoo.dutoo.protocol.SoftDeviceKeyStore*",
-            "com.dutoo.dutoo.protocol.InMemoryHostPinStore*"
+            "com.dutoo.dutoo.protocol.InMemoryHostPinStore*",
+            "com.dutoo.dutoo.protocol.QrPairingPayload*",
+            "com.dutoo.dutoo.protocol.SavedHostsPresenter*",
+            "com.dutoo.dutoo.protocol.SavedHost*",
+            "com.dutoo.dutoo.protocol.SavedHostRow*",
+            "com.dutoo.dutoo.protocol.HostTransport*",
+            "com.dutoo.dutoo.protocol.PairingClientCopy*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -77,6 +83,8 @@
             "**/protocol/HostStreamParser.kt",
             "**/protocol/PermissionPolicy.kt",
             "**/protocol/InMemoryStores.kt",
+            "**/protocol/QrPairingPayload.kt",
+            "**/protocol/SavedHostsPresenter.kt",
             "**/protocol/fixtures/**",
             "protocol/fixtures/**"
           ],

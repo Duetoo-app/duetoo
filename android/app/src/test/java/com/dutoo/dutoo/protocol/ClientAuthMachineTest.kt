@@ -229,7 +229,7 @@ class ClientAuthMachineTest {
         machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
         val out = machine.onHerr(AuthFrames.Herr.PAIRING_CLOSED)
         assertEquals(ClientAuthState.Failed, out.ui?.state)
-        assertTrue(out.ui?.message?.contains("Pair New Device") == true)
+        assertTrue(out.ui?.message?.contains("isn't accepting new devices") == true)
         assertTrue(out.abort)
 
         val declined = machine.onHerr(AuthFrames.Herr.PAIRING_DENIED)
@@ -329,7 +329,7 @@ class ClientAuthMachineTest {
         assertTrue(out.abort)
         assertEquals(ClientAuthState.Failed, out.ui?.state)
         assertTrue(
-            out.ui!!.message.contains("not the Mac you paired", ignoreCase = true)
+            out.ui!!.message.contains("not the host you paired", ignoreCase = true)
         )
         // Existing pin must not change.
         val looked = pins.lookup(hex(ids.getString("hostId")))!!
@@ -404,7 +404,7 @@ class ClientAuthMachineTest {
         assertTrue(out.abort)
         assertEquals(ClientAuthState.Failed, out.ui?.state)
         assertTrue(
-            out.ui!!.message.contains("not the Mac you paired", ignoreCase = true)
+            out.ui!!.message.contains("not the host you paired", ignoreCase = true)
         )
         val looked = pins.lookup(hostId)!!
         assertArrayEquals(otherPub, looked.first)
@@ -460,4 +460,58 @@ class ClientAuthMachineTest {
         assertTrue(!PermissionPolicy.shouldSendTouches(DevicePermission.VIEW_ONLY))
         assertTrue(PermissionPolicy.shouldSendTouches(DevicePermission.CONTROL))
     }
+
+    private fun loadQr(): JSONObject {
+        var dir = File("").absoluteFile
+        repeat(8) {
+            val candidate = File(dir, "protocol/fixtures/pairing-v2-qr.json")
+            if (candidate.exists()) return JSONObject(candidate.readText())
+            dir = dir.parentFile ?: return@repeat
+        }
+        return JSONObject(File("../../protocol/fixtures/pairing-v2-qr.json").readText())
+    }
+
+    @Test
+    fun qrOfferSendsRevealAndQrProofFrames() {
+        val qrFixture = loadQr()
+        val qr = QrPairingPayload.parse(qrFixture.getJSONObject("uri").getString("ipv4"))
+            .getOrThrow()
+        val machine = ClientAuthMachine(
+            vectorKeys(),
+            InMemoryHostPinStore(),
+            load().getJSONObject("ids").getString("name"),
+            "10.0.0.5",
+            scannedQr = qr,
+            ephemeralFactory = {
+                val keys = load().getJSONObject("keys")
+                hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
+            },
+            nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
+        )
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(load().getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+        assertEquals(2, out.framesToSend.size)
+        val reveal = AuthFrames.decode(out.framesToSend[0]) as AuthFrames.Decode.Ok
+        assertEquals(AuthFrames.Type.REVEAL, reveal.frame.type)
+        val qrFrame = AuthFrames.decode(out.framesToSend[1]) as AuthFrames.Decode.Ok
+        assertEquals(AuthFrames.Type.QR_PROOF, qrFrame.frame.type)
+        val expectedProof = qrFixture.getJSONObject("frames").getString("QR_PROOF")
+        assertEquals(expectedProof, out.framesToSend[1].toHex())
+        assertEquals(ClientAuthState.WaitingForMac, out.ui?.state)
+        val hostName = load().getJSONObject("ids").getString("hostName")
+        assertTrue(out.ui!!.message.contains("accept", ignoreCase = true))
+        assertTrue(out.ui!!.message.contains(hostName))
+    }
+
+    @Test
+    fun waitingForStreamOverlayTimingConstant() {
+        assertEquals(700L, PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
+    }
+
+    private fun ByteArray.toHex(): String = joinToString("") { "%02x".format(it) }
 }

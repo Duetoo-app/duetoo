@@ -12,7 +12,14 @@ interface DeviceKeyStore {
 
 interface HostPinStore {
     fun pin(hostId: ByteArray, hostPub: ByteArray, hostName: String)
+    fun recordLastConnection(
+        hostId: ByteArray,
+        address: String,
+        transport: HostTransport,
+        connectedAtMillis: Long
+    )
     fun lookup(hostId: ByteArray): Pair<ByteArray, String>?
+    fun list(): List<SavedHost>
     fun forget(hostId: ByteArray)
     fun forgetAll()
 }
@@ -37,7 +44,29 @@ data class PairingUiState(
     val permission: Int = DevicePermission.VIEW_ONLY,
     val message: String = "",
     val showViewOnlyChip: Boolean = false
-)
+) {
+    companion object {
+        const val WAITING_FOR_STREAM_OVERLAY_MS = 700L
+    }
+}
+
+object PairingClientCopy {
+    fun waitingForHost(hostName: String): String =
+        if (hostName.isNotBlank()) "Waiting for $hostName…" else "Waiting for the host…"
+
+    fun waitingForHostDecision(hostName: String): String =
+        if (hostName.isNotBlank()) {
+            "Waiting for $hostName to accept…"
+        } else {
+            "Waiting for the host to accept…"
+        }
+
+    fun enterCodeOn(hostName: String): String =
+        if (hostName.isNotBlank()) "Enter this code on $hostName" else "Enter this code on the host"
+
+    const val NOT_PINNED_HOST = "This is not the host you paired with"
+    const val NOT_QR_HOST = "This is not the host from the QR code"
+}
 
 data class ClientAuthOutput(
     val framesToSend: List<ByteArray> = emptyList(),
@@ -54,6 +83,7 @@ class ClientAuthMachine(
     private val pins: HostPinStore,
     private val deviceName: String,
     private val hostAddress: String,
+    private val scannedQr: QrPairingPayload? = null,
     private val ephemeralFactory: () -> Pair<ByteArray, ByteArray> = {
         PairingCrypto.generateEphemeral()
     },
@@ -106,7 +136,7 @@ class ClientAuthMachine(
             ui = PairingUiState(
                 state = ClientAuthState.WaitingForMac,
                 hostAddress = hostAddress,
-                message = "Waiting for Mac…"
+                message = PairingClientCopy.waitingForHostDecision("")
             )
         )
     }
@@ -133,8 +163,8 @@ class ClientAuthMachine(
             AuthFrames.Type.SESSION_END -> {
                 val reason = frame.payload.firstOrNull()?.toInt()?.and(0xFF) ?: 0
                 val message = when (reason) {
-                    2 -> "Removed from the Mac's trusted devices"
-                    1 -> "Disconnected by the Mac"
+                    2 -> "Removed from the host's trusted devices"
+                    1 -> "Disconnected by the host"
                     else -> "Disconnected"
                 }
                 state = ClientAuthState.Failed
@@ -157,11 +187,13 @@ class ClientAuthMachine(
             AuthFrames.Herr.TOO_MANY_ATTEMPTS -> ClientAuthState.TooManyAttempts
             else -> ClientAuthState.Failed
         }
+        val host = offer?.hostName.orEmpty()
         return ClientAuthOutput(
             ui = PairingUiState(
                 state = state,
-                message = AuthFrames.herrMessage(code),
-                hostAddress = hostAddress
+                message = AuthFrames.herrMessage(code, host),
+                hostAddress = hostAddress,
+                hostName = host
             ),
             abort = true
         )
@@ -169,7 +201,7 @@ class ClientAuthMachine(
 
     fun onHack(config: HandshakeReply.Config): ClientAuthOutput {
         if (!macAuthenticated) {
-            return fail("HACK before Mac authentication")
+            return fail("HACK before host authentication")
         }
         state = ClientAuthState.Approved
         return ClientAuthOutput(
@@ -205,7 +237,17 @@ class ClientAuthMachine(
         val offer = AuthFrames.Offer.decode(payload) ?: return fail("bad offer")
         val existing = pins.lookup(offer.hostId)
         if (existing != null && !existing.first.contentEquals(offer.hostPub)) {
-            return fail("This is not the Mac you paired with")
+            return fail(PairingClientCopy.NOT_PINNED_HOST)
+        }
+        val qr = scannedQr
+        if (qr != null) {
+            if (!qr.hostId.contentEquals(offer.hostId)) {
+                return fail(PairingClientCopy.NOT_QR_HOST)
+            }
+            val fp = PairingCrypto.hostFingerprint(offer.hostPub)
+            if (!fp.contentEquals(qr.fingerprint)) {
+                return fail(PairingClientCopy.NOT_QR_HOST)
+            }
         }
         this.offer = offer
         val ephPriv = ephPriv ?: return fail("no eph")
@@ -219,8 +261,28 @@ class ClientAuthMachine(
         val sas = PairingCrypto.sasDigits(T)
         this.transcript = T
         this.sessionKey = K
-        state = ClientAuthState.Code
         val reveal = ephPub + sigC
+        if (qr != null) {
+            val qrKey = PairingCrypto.qrKey(qr.token, nonceC, offer.nonceH)
+            val proof = PairingCrypto.qrProof(qrKey, T, qr.qid, keys.deviceId())
+            val qrPayload = AuthFrames.QrProof(qr.qid, proof).encode()
+            state = ClientAuthState.WaitingForMac
+            return ClientAuthOutput(
+                framesToSend = listOf(
+                    AuthFrames.encode(AuthFrames.Frame(AuthFrames.Type.REVEAL, reveal)),
+                    AuthFrames.encode(
+                        AuthFrames.Frame(AuthFrames.Type.QR_PROOF, qrPayload)
+                    )
+                ),
+                ui = PairingUiState(
+                    state = ClientAuthState.WaitingForMac,
+                    hostName = offer.hostName,
+                    hostAddress = hostAddress,
+                    message = PairingClientCopy.waitingForHostDecision(offer.hostName)
+                )
+            )
+        }
+        state = ClientAuthState.Code
         return ClientAuthOutput(
             framesToSend = listOf(
                 AuthFrames.encode(AuthFrames.Frame(AuthFrames.Type.REVEAL, reveal))
@@ -231,7 +293,7 @@ class ClientAuthMachine(
                 hostAddress = hostAddress,
                 sasFormatted = PairingCrypto.formatSas(sas),
                 secondsLeft = offer.ttlSec,
-                message = "Enter this code on your Mac"
+                message = PairingClientCopy.enterCodeOn(offer.hostName)
             )
         )
     }
@@ -243,14 +305,14 @@ class ClientAuthMachine(
         val challenge = AuthFrames.Challenge.decode(payload) ?: return fail("bad challenge")
         val pinned = pins.lookup(challenge.hostId)
         if (pinned == null) {
-            return fail("This is not the Mac you paired with")
+            return fail(PairingClientCopy.NOT_PINNED_HOST)
         }
         val (hostPub, hostName) = pinned
         val nonceC = nonceC ?: return fail("no nonce")
         val message = PairingCrypto.HOST_REAUTH + nonceC + challenge.nonceH +
             keys.deviceId() + challenge.hostId
         if (!PairingCrypto.verify(hostPub, message, challenge.hostSig)) {
-            return fail("This is not the Mac you paired with")
+            return fail(PairingClientCopy.NOT_PINNED_HOST)
         }
         val proofMsg = PairingCrypto.DEVICE_REAUTH + nonceC + challenge.nonceH +
             keys.deviceId() + challenge.hostId
@@ -297,7 +359,7 @@ class ClientAuthMachine(
             val existing = pins.lookup(offer.hostId)
             if (existing != null) {
                 if (!existing.first.contentEquals(offer.hostPub)) {
-                    return fail("This is not the Mac you paired with")
+                    return fail(PairingClientCopy.NOT_PINNED_HOST)
                 }
                 // Never overwrite an existing pin.
             } else {

@@ -69,6 +69,30 @@ class AuthFramesPayloadTest {
         assertNull(AuthFrames.Offer.decode(ByteArray(10)))
         assertNull(AuthFrames.Accept.decode(ByteArray(10)))
         assertNull(AuthFrames.Challenge.decode(ByteArray(10)))
+        assertNull(AuthFrames.QrProof.decode(ByteArray(10)))
+    }
+
+    private fun loadQrFixture(): JSONObject {
+        var dir = File("").absoluteFile
+        repeat(8) {
+            val candidate = File(dir, "protocol/fixtures/pairing-v2-qr.json")
+            if (candidate.exists()) return JSONObject(candidate.readText())
+            dir = dir.parentFile ?: return@repeat
+        }
+        val alt = File("../../protocol/fixtures/pairing-v2-qr.json")
+        require(alt.exists()) { "pairing-v2-qr.json not found" }
+        return JSONObject(alt.readText())
+    }
+
+    @Test
+    fun qrProofFrameDecodesFromFixture() {
+        val frames = loadQrFixture().getJSONObject("frames")
+        val bytes = hex(frames.getString("QR_PROOF"))
+        val decoded = AuthFrames.decode(bytes) as AuthFrames.Decode.Ok
+        assertEquals(AuthFrames.Type.QR_PROOF, decoded.frame.type)
+        val proof = AuthFrames.QrProof.decode(decoded.frame.payload)
+        assertNotNull(proof)
+        assertEquals(40, decoded.frame.payload.size)
     }
 
     @Test
@@ -83,6 +107,8 @@ class AuthFramesPayloadTest {
             AuthFrames.Herr.AUTH_FAILED,
             AuthFrames.Herr.BUSY,
             AuthFrames.Herr.RATE_LIMITED,
+            AuthFrames.Herr.QR_INVALID,
+            AuthFrames.Herr.QR_EXPIRED,
             999
         )
         for (code in codes) {

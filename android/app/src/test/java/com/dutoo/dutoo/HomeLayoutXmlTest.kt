@@ -23,7 +23,9 @@ class HomeLayoutXmlTest {
         "cableButton",
         "autoDiscoverButton",
         "scanQrButton",
-        "forgetMacButton",
+        "savedHostsSection",
+        "savedHostsList",
+        "savedHostsEmpty",
         "statusLine",
         "progressBar"
     )

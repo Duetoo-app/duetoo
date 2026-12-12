@@ -11,10 +11,16 @@ import android.view.View
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.dutoo.dutoo.protocol.NetworkClients
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
+import com.dutoo.dutoo.protocol.QrPairingPayload
+import com.dutoo.dutoo.protocol.SavedHostRow
+import com.dutoo.dutoo.protocol.SavedHostsPresenter
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
@@ -28,12 +34,16 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scanQrButton: MaterialButton
     private lateinit var autoDiscoverButton: MaterialButton
     private lateinit var cableButton: MaterialButton
-    private lateinit var forgetMacButton: MaterialButton
+    private lateinit var savedHostsSection: View
+    private lateinit var savedHostsList: RecyclerView
+    private lateinit var savedHostsEmpty: TextView
     private lateinit var progressBar: ProgressBar
     private lateinit var statusLine: TextView
     private var cableAdb = false
     
     private val discovery by lazy { DiscoveryService(this) }
+    private val hostPinStore by lazy { PrefsHostPinStore(this) }
+    private lateinit var savedHostsAdapter: SavedHostsAdapter
     
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,9 +65,23 @@ class MainActivity : AppCompatActivity() {
         scanQrButton = findViewById(R.id.scanQrButton)
         autoDiscoverButton = findViewById(R.id.autoDiscoverButton)
         cableButton = findViewById(R.id.cableButton)
-        forgetMacButton = findViewById(R.id.forgetMacButton)
+        savedHostsSection = findViewById(R.id.savedHostsSection)
+        savedHostsList = findViewById(R.id.savedHostsList)
+        savedHostsEmpty = findViewById(R.id.savedHostsEmpty)
         progressBar = findViewById(R.id.progressBar)
         statusLine = findViewById(R.id.statusLine)
+        savedHostsAdapter = SavedHostsAdapter(
+            onReconnect = { row ->
+                val target = row.reconnectAddress.ifBlank { ipInput.text?.toString() ?: "" }
+                if (target.isNotBlank()) {
+                    ipInput.setText(target)
+                    connectToHost(target)
+                }
+            },
+            onForget = { forgetSavedHost(it) }
+        )
+        savedHostsList.layoutManager = LinearLayoutManager(this)
+        savedHostsList.adapter = savedHostsAdapter
         
         connectButton.setOnClickListener {
             val host = ipInput.text?.toString()?.trim() ?: ""
@@ -88,11 +112,6 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        forgetMacButton.setOnClickListener {
-            PrefsHostPinStore(this).forgetAll()
-            Toast.makeText(this, R.string.forgot_this_mac, Toast.LENGTH_SHORT).show()
-        }
-        
         // Load saved IP
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val savedIp = prefs.getString("last_ip", "")
@@ -100,15 +119,29 @@ class MainActivity : AppCompatActivity() {
     }
     
     private fun handleIntent(intent: Intent) {
-        // Handle deep link from QR code
         if (intent.action == Intent.ACTION_VIEW) {
             intent.data?.let { uri ->
-                // Format: duetoo://192.168.1.100:7100
-                val host = "${uri.host}:${uri.port}"
-                ipInput.setText(host)
-                connectToHost(host)
+                val raw = uri.toString()
+                if (raw.startsWith("duetoo://pair")) {
+                    QrPairingPayload.parse(raw).onSuccess { payload ->
+                        ipInput.setText("${payload.address}:${payload.port}")
+                    }
+                    return@let
+                }
+                val host = when {
+                    uri.port > 0 -> "${uri.host}:${uri.port}"
+                    else -> uri.host.orEmpty()
+                }
+                if (host.isNotEmpty()) {
+                    ipInput.setText(host)
+                }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSavedHosts()
     }
     
     override fun onStart() {
@@ -228,6 +261,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
     
+    private fun refreshSavedHosts() {
+        val rows = SavedHostsPresenter.rows(hostPinStore.list())
+        savedHostsAdapter.submit(rows)
+        savedHostsEmpty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        savedHostsList.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+    }
+
+    private fun forgetSavedHost(row: SavedHostRow) {
+        AlertDialog.Builder(this)
+            .setMessage(getString(R.string.saved_host_forget_confirm, row.displayName))
+            .setPositiveButton(R.string.saved_host_forget) { _, _ ->
+                val id = row.hostIdHex.decodeHexBytes() ?: return@setPositiveButton
+                hostPinStore.forget(id)
+                Toast.makeText(
+                    this,
+                    getString(R.string.saved_host_forgot, row.displayName),
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshSavedHosts()
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
     private fun setLoading(loading: Boolean) {
         progressBar.visibility = if (loading) View.VISIBLE else View.GONE
         connectButton.isEnabled = !loading
@@ -237,5 +294,16 @@ class MainActivity : AppCompatActivity() {
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }
+    }
+}
+
+private fun String.decodeHexBytes(): ByteArray? {
+    if (length % 2 != 0) return null
+    return try {
+        ByteArray(length / 2) { i ->
+            substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+    } catch (_: NumberFormatException) {
+        null
     }
 }
