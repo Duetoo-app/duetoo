@@ -7,21 +7,21 @@ import DuetooCore
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var virtualDisplayManager: VirtualDisplayManager?
-    private var screenCaptureManager: ScreenCaptureManager?
+    var screenCaptureManager: ScreenCaptureManager?
     private var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
 
-    private var isStreaming = false
+    var isStreaming = false
     private var lastHello: HelloMessage?
     /// Capture size currently driving the virtual display / encoder.
     private var streamingPlan: DisplayPlan?
-    private var chosenProfile: ChosenProfile = .baseline(level: 31)
+    var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
     private var signalSources: [DispatchSourceSignal] = []
     private var teardownTask: Task<Void, Never>?
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
-    private var sessionGeneration = 0
+    var sessionGeneration = 0
     private var pairingPanel: PairingPanelController?
     private var incomingPrompt: IncomingRequestPromptController?
     private var keychainNotice: String?
@@ -30,6 +30,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.bool(forKey: "duetoo.pauseIncomingRequests") }
         set { UserDefaults.standard.set(newValue, forKey: "duetoo.pauseIncomingRequests") }
     }
+    /// Spec 013 Decision 5 — off unless UserDefaults `duetoo.latencyProbe` is set.
+    var latencyProbeEnabled: Bool = UserDefaults.standard.bool(
+        forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
+    )
+    var screenParamsObserver: NSObjectProtocol?
 
     private var isTerminating: Bool { quitController.isTerminating }
 
@@ -47,7 +52,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         signalSources = quitController.installSignals()
         startNetworkServer()
         observeTestCommands()
+        observeDisplayConfigurationChanges()
         DuetooLog.log("Duetoo launched, listening on 7100")
+    }
+
+    deinit {
+        if let screenParamsObserver {
+            NotificationCenter.default.removeObserver(screenParamsObserver)
+        }
     }
 
     func applicationShouldTerminate(
@@ -130,7 +142,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateMenu()
     }
 
-    private func updateMenu() {
+    func updateMenu() {
         let rows = networkServer?.deviceRows() ?? []
         let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
         statusItem?.menu = StatusMenuBuilder.build(
@@ -140,7 +152,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 deviceRows: rows,
                 pairingWindowSeconds: remaining,
                 keychainNotice: keychainNotice,
-                incomingRequestsPaused: incomingRequestsPaused
+                incomingRequestsPaused: incomingRequestsPaused,
+                latencyProbeEnabled: latencyProbeEnabled
             ),
             actions: StatusMenuActions(
                 stopStreaming: #selector(stopStreaming),
@@ -151,7 +164,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 quit: #selector(quit),
                 pairNewDevice: #selector(pairNewDevice),
                 pauseIncomingRequests: #selector(togglePauseIncomingRequests),
-                deviceAction: #selector(deviceMenuAction(_:))
+                deviceAction: #selector(deviceMenuAction(_:)),
+                toggleLatencyProbe: #selector(toggleLatencyProbe)
             )
         )
     }
@@ -588,16 +602,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        let capture = ScreenCaptureManager(
-            displayID: displayID,
-            profileLevel: chosenProfile.videoToolboxLevel,
-            frameRate: 60
-        )
-        let onFail: (Error) -> Void = { [weak self] _ in
-            Task { @MainActor in self?.handleCaptureFailure(generation: generation) }
-        }
-        capture.onCaptureFailed = onFail
-        capture.onStreamStoppedWithError = onFail
+        let capture = makeScreenCapture(displayID: displayID, generation: generation)
         screenCaptureManager = capture
 
         networkServer?.onTouchEvent = { [weak self] event in
@@ -622,17 +627,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @MainActor
-    private func handleCaptureFailure(generation: Int) {
-        guard generation == sessionGeneration else { return }
-        routeLifecycle(.stopRequested)
-    }
-
     @objc private func stopStreaming() {
         routeLifecycle(.stopRequested)
     }
 
-    private func routeLifecycle(_ event: StreamLifecycle.Event) {
+    func routeLifecycle(_ event: StreamLifecycle.Event) {
         let effects = lifecycle.handle(event)
         if effects.contains(.requestKeyframe) {
             screenCaptureManager?.requestKeyFrame()

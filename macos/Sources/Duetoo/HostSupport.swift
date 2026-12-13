@@ -1,5 +1,6 @@
 import Cocoa
 import SwiftUI
+import DuetooCore
 
 enum HostSupport {
     static func loadMenuBarTemplate() -> NSImage? {
@@ -72,6 +73,16 @@ enum HostSupport {
         alert.messageText = "Error"
         alert.informativeText = message
         alert.alertStyle = .critical
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    /// Spec 013 Decision 6 — fail-closed when display topology invalidates bind.
+    static func showHotPlugStopAlert() {
+        let alert = NSAlert()
+        alert.messageText = "Streaming Stopped"
+        alert.informativeText = CaptureQueueConfig.hotPlugStopMessage
+        alert.alertStyle = .warning
         alert.addButton(withTitle: "OK")
         alert.runModal()
     }
