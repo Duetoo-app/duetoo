@@ -31,6 +31,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var isTerminating: Bool { quitController.isTerminating }
 
+    /// Spec §8.1 — survive listener restart (forget denylist, cooldowns, window).
+    private let pairingPolicy = PairingPolicy()
+    private let incomingPolicy = IncomingRequestPolicy()
+    private let deviceDenylist = DeviceDenylist()
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
         virtualDisplayManager = VirtualDisplayManager()
@@ -161,7 +166,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startNetworkServer() {
-        let server = NetworkServer(port: 7100)
+        let server = NetworkServer(
+            port: 7100,
+            policy: pairingPolicy,
+            incomingPolicy: incomingPolicy,
+            denylist: deviceDenylist
+        )
         wireNetworkServer(server)
         server.start()
         networkServer = server
@@ -206,7 +216,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onIncomingPrompt = { [weak self] request in
             self?.presentIncomingPrompt(request)
         }
-        server.onAutoStart = { [weak self] trigger in
+        server.onAutoStart = { [weak self] trigger, startStreaming in
+            self?.pendingStartStreamingImmediately = startStreaming
             self?.maybeAutoStart(trigger: trigger)
         }
         server.setIncomingPaused(incomingRequestsPaused)
@@ -296,11 +307,38 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let created = self?.networkServer?.createQrSession() else { return }
                 let deadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
                 self?.pairingPanel?.updateQR(uri: created.uri, deadlineNanos: deadline)
+            },
+            onOptionsChanged: { [weak self] permission, remember, startStreaming in
+                self?.syncQrPanelOptions(
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
             }
         )
         pairingPanel = panel
         panel.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
+        syncQrPanelOptions(
+            permission: .viewOnly,
+            remember: true,
+            startStreaming: true
+        )
+    }
+
+    private func syncQrPanelOptions(
+        permission: DevicePermission,
+        remember: Bool,
+        startStreaming: Bool
+    ) {
+        pendingStartStreamingImmediately = startStreaming
+        networkServer?.setQrPanelOptions(
+            QrPanelOptions(
+                permission: permission,
+                remember: remember,
+                startStreamingImmediately: startStreaming
+            )
+        )
     }
 
     private func presentPairingPanel(_ request: PairingPanelRequest) {
@@ -329,7 +367,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.pairingPanel = nil
                 self?.updateMenu()
             },
-            onNewQRCode: nil
+            onNewQRCode: nil,
+            onOptionsChanged: { [weak self] permission, remember, startStreaming in
+                self?.syncQrPanelOptions(
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            }
         )
         pairingPanel = panel
         panel.showWindow(nil)
@@ -343,7 +388,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         remember: Bool,
         startStreaming: Bool
     ) {
-        pendingStartStreamingImmediately = startStreaming
+        syncQrPanelOptions(
+            permission: permission,
+            remember: remember,
+            startStreaming: startStreaming
+        )
         networkServer?.setQrApprovalOptions(
             sessionKey: key,
             permission: permission,

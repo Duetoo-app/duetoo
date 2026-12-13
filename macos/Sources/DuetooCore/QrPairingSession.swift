@@ -55,7 +55,8 @@ public final class QrPairingSessionStore {
         case expired
     }
 
-    public func consume(qid: Data, now: UInt64) -> ConsumeResult {
+    /// Peek the token for HMAC verification without burning the session (FR-085).
+    public func peekToken(qid: Data, now: UInt64) -> ConsumeResult {
         guard let session = active else { return .expired }
         guard session.qid == qid else { return .invalid }
         if session.used { return .invalid }
@@ -63,9 +64,23 @@ public final class QrPairingSessionStore {
             invalidate()
             return .expired
         }
-        let token = session.qrToken
-        active = nil
-        return .ok(token: token)
+        return .ok(token: session.qrToken)
+    }
+
+    /// Mark the active session used after a successful proof (FR-085 / FR-090).
+    public func commit(qid: Data) {
+        guard let session = active, session.qid == qid else { return }
+        invalidate()
+    }
+
+    /// Legacy helper: peek then immediately commit (tests / callers that
+    /// already verified out-of-band). Prefer peekToken + commit.
+    public func consume(qid: Data, now: UInt64) -> ConsumeResult {
+        let peeked = peekToken(qid: qid, now: now)
+        if case .ok = peeked {
+            commit(qid: qid)
+        }
+        return peeked
     }
 
     public func peekActive(now: UInt64) -> QrPairingSession? {

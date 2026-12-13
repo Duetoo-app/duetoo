@@ -17,6 +17,7 @@
     <string name="connecting">Connecting…</string>
     <string name="connected">Connected</string>
     <string name="disconnected">Disconnected</string>
+    <string name="disconnected_from_host">Disconnected from host</string>
     <string name="connection_failed">Can’t reach %1$s. Open Duetoo on the host and stay on the same Wi-Fi.</string>
     <string name="waiting_for_stream">Connected — waiting for host to start streaming</string>
     <string name="ip_hint">192.168.1.100:7100</string>

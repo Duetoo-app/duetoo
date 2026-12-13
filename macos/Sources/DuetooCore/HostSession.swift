@@ -234,6 +234,10 @@ public final class HostSession {
     /// Accept on the incoming-connection prompt → send OFFER (FR-076).
     public func acceptIncoming(now: UInt64) -> HostSessionOutput {
         guard state == .awaitingHostDecision else { return .empty }
+        // Only the session the visible prompt was shown for may Accept.
+        guard incoming.visiblePrompt?.sessionToken == sessionToken else {
+            return .empty
+        }
         _ = incoming.acceptVisible(now: now)
         if !policy.tryClaimPending(session: sessionToken, now: now) {
             // Pairing window / claim for code path.
@@ -246,6 +250,9 @@ public final class HostSession {
     /// Decline on the incoming-connection prompt → HERR 0x0004 (FR-077).
     public func declineIncoming(now: UInt64) -> HostSessionOutput {
         guard state == .awaitingHostDecision else { return .empty }
+        guard incoming.visiblePrompt?.sessionToken == sessionToken else {
+            return .empty
+        }
         _ = incoming.declineVisible(now: now)
         return fail(
             .pairingDenied,
@@ -543,7 +550,16 @@ public final class HostSession {
                 log: "incoming rate limited \(deviceName) \(remoteAddress)",
                 now: now
             )
-        case .enqueue, .showPrompt:
+        case .enqueue:
+            // Stay silent on UI — only the visible prompt may be shown (FR-078).
+            state = .awaitingHostDecision
+            pendingDeadline = now &+ limits.incomingQueueWaitSeconds * 1_000_000_000
+            return HostSessionOutput(events: [
+                .securityLog(
+                    "incoming queued for \(deviceName) \(remoteAddress)"
+                )
+            ])
+        case .showPrompt:
             state = .awaitingHostDecision
             pendingDeadline = now &+ limits.incomingPromptTimeoutSeconds * 1_000_000_000
             let queued = incoming.queuedCount
@@ -561,6 +577,12 @@ public final class HostSession {
                 )
             ])
         }
+    }
+
+    /// Called when this session is promoted from the queue to the visible prompt.
+    public func noteIncomingPromptVisible(deadlineNanos: UInt64) {
+        guard state == .awaitingHostDecision else { return }
+        pendingDeadline = deadlineNanos
     }
 
     private func beginChallenge(trusted: TrustRecord, now: UInt64) -> HostSessionOutput {
@@ -934,10 +956,19 @@ public final class HostSession {
         if state == .awaitingHostDecision,
            let deadline = pendingDeadline,
            now >= deadline {
-            _ = incoming.timeoutVisible(now: now)
+            if incoming.visiblePrompt?.sessionToken == sessionToken {
+                _ = incoming.timeoutVisible(now: now)
+                return fail(
+                    .pairingExpired,
+                    log: "incoming prompt timed out \(deviceName) \(remoteAddress)",
+                    now: now
+                )
+            }
+            // Queued (not visible): 90 s wait → busy, do not touch visible.
+            incoming.remove(sessionToken: sessionToken, now: now)
             return fail(
-                .pairingExpired,
-                log: "incoming prompt timed out \(deviceName) \(remoteAddress)",
+                .busy,
+                log: "incoming queue wait expired \(deviceName) \(remoteAddress)",
                 now: now
             )
         }
@@ -1034,7 +1065,8 @@ public final class HostSession {
               let qrStore = qrSessions else {
             return fail(.authFailed, log: "QR_PROOF in wrong state", now: now)
         }
-        switch qrStore.consume(qid: qrProof.qid, now: now) {
+        // Verify HMAC against a peeked token; commit only on success (FR-085).
+        switch qrStore.peekToken(qid: qrProof.qid, now: now) {
         case .expired:
             return fail(
                 .qrExpired,
@@ -1070,8 +1102,9 @@ public final class HostSession {
                     now: now
                 )
             }
+            qrStore.commit(qid: qrProof.qid)
             incoming.recordApproved(address: remoteAddress, deviceId: deviceId)
-            // Permission / Remember snapshotted from the panel (defaults ON).
+            // Live panel toggles (permission / Remember / auto-start).
             return finishPairing(
                 permission: qrApprovalPermission,
                 remember: qrApprovalRemember,

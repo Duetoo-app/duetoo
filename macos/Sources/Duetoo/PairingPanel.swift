@@ -43,6 +43,7 @@ struct PairingPanelView: View {
     var onDecline: () -> Void
     var onClose: () -> Void
     var onNewQRCode: () -> Void
+    var onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -53,9 +54,13 @@ struct PairingPanelView: View {
             } else {
                 scanQRTab
             }
-            permissionPill
-            toggles
-            footerButtons
+            PairingPanelOptionsChrome(
+                viewModel: viewModel,
+                onPair: onPair,
+                onDecline: onDecline,
+                onClose: onClose,
+                onOptionsChanged: onOptionsChanged
+            )
         }
         .padding(20)
         .frame(width: 460)
@@ -64,8 +69,22 @@ struct PairingPanelView: View {
             if viewModel.model.tab == .enterCode {
                 codeFocused = true
             }
+            emitOptionsChanged()
+        }
+        .onChange(of: viewModel.model.permission) { _, _ in emitOptionsChanged() }
+        .onChange(of: viewModel.model.remember) { _, _ in emitOptionsChanged() }
+        .onChange(of: viewModel.model.startStreamingImmediately) { _, _ in
+            emitOptionsChanged()
         }
         .onExitCommand { onDecline() }
+    }
+
+    private func emitOptionsChanged() {
+        onOptionsChanged?(
+            viewModel.model.permission,
+            viewModel.model.remember,
+            viewModel.model.startStreamingImmediately
+        )
     }
 
     private var header: some View {
@@ -258,20 +277,40 @@ struct PairingPanelView: View {
             .accessibilityHidden(true)
     }
 
+}
+
+/// Permission pill, Remember / auto-start toggles, and footer actions.
+private struct PairingPanelOptionsChrome: View {
+    @ObservedObject var viewModel: PairingPanelViewModel
+    var onPair: () -> Void
+    var onDecline: () -> Void
+    var onClose: () -> Void
+    var onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            permissionPill
+            toggles
+            footerButtons
+        }
+    }
+
+    private func emitOptionsChanged() {
+        onOptionsChanged?(
+            viewModel.model.permission,
+            viewModel.model.remember,
+            viewModel.model.startStreamingImmediately
+        )
+    }
+
     private var permissionPill: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Access")
                 .font(BrandTheme.secondaryFont())
                 .foregroundStyle(BrandTheme.muted)
             HStack(spacing: 0) {
-                permissionSegment(
-                    "View-only",
-                    permission: .viewOnly
-                )
-                permissionSegment(
-                    "Allow Input/Control",
-                    permission: .control
-                )
+                permissionSegment("View-only", permission: .viewOnly)
+                permissionSegment("Allow Input/Control", permission: .control)
             }
             .padding(4)
             .background(BrandTheme.inkRaised)
@@ -287,6 +326,7 @@ struct PairingPanelView: View {
         let selected = viewModel.model.permission == permission
         return Button {
             viewModel.model.permission = permission
+            emitOptionsChanged()
         } label: {
             Text(title)
                 .font(BrandTheme.secondaryFont().weight(selected ? .semibold : .regular))
@@ -306,14 +346,20 @@ struct PairingPanelView: View {
                 title: "Remember this device",
                 isOn: Binding(
                     get: { viewModel.model.remember },
-                    set: { viewModel.model.remember = $0 }
+                    set: {
+                        viewModel.model.remember = $0
+                        emitOptionsChanged()
+                    }
                 )
             )
             BrandToggle(
                 title: "Start streaming immediately",
                 isOn: Binding(
                     get: { viewModel.model.startStreamingImmediately },
-                    set: { viewModel.model.startStreamingImmediately = $0 }
+                    set: {
+                        viewModel.model.startStreamingImmediately = $0
+                        emitOptionsChanged()
+                    }
                 )
             )
         }
@@ -384,6 +430,7 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
     ) -> Void
     private let onReject: (ObjectIdentifier) -> Void
     private let onNewQRCode: (() -> Void)?
+    private let onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)?
     private var pairingDeadlineNanos: UInt64
     private var qrDeadlineNanos: UInt64?
     private var countdownTimer: Timer?
@@ -403,7 +450,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
             Bool
         ) -> Void,
         onReject: @escaping (ObjectIdentifier) -> Void,
-        onNewQRCode: (() -> Void)? = nil
+        onNewQRCode: (() -> Void)? = nil,
+        onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)? = nil
     ) {
         var model = PairingPanelModel.initial(reason: openReason)
         if let request {
@@ -427,11 +475,26 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         self.onSubmit = onSubmit
         self.onReject = onReject
         self.onNewQRCode = onNewQRCode
+        self.onOptionsChanged = onOptionsChanged
         self.pairingDeadlineNanos = pairingDeadlineNanos
             ?? request?.deadlineNanos
             ?? DispatchTime.now().uptimeNanoseconds &+ 120 * 1_000_000_000
         self.qrDeadlineNanos = qrDeadlineNanos
 
+        let panel = Self.makeChromePanel()
+        super.init(window: panel)
+        panel.delegate = self
+        installRootView(viewModel: vm)
+        startCountdown()
+        // Sync initial panel defaults into the host QR approval snapshot.
+        onOptionsChanged?(
+            vm.model.permission,
+            vm.model.remember,
+            vm.model.startStreamingImmediately
+        )
+    }
+
+    private static func makeChromePanel() -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
@@ -445,19 +508,21 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         panel.level = .floating
         panel.backgroundColor = NSColor(BrandTheme.ink)
         panel.center()
+        return panel
+    }
 
-        super.init(window: panel)
-        panel.delegate = self
-
+    private func installRootView(viewModel: PairingPanelViewModel) {
         let root = PairingPanelView(
-            viewModel: vm,
+            viewModel: viewModel,
             onPair: { [weak self] in self?.pairTapped() },
             onDecline: { [weak self] in self?.declineTapped() },
             onClose: { [weak self] in self?.closeWithoutReject() },
-            onNewQRCode: { [weak self] in self?.onNewQRCode?() }
+            onNewQRCode: { [weak self] in self?.onNewQRCode?() },
+            onOptionsChanged: { [weak self] permission, remember, start in
+                self?.onOptionsChanged?(permission, remember, start)
+            }
         )
-        panel.contentView = NSHostingView(rootView: root)
-        startCountdown()
+        window?.contentView = NSHostingView(rootView: root)
     }
 
     @available(*, unavailable)

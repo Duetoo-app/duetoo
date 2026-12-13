@@ -68,7 +68,8 @@ class NetworkServer {
     var onDeviceListChanged: (() -> Void)?
     var onPairingRequest: ((PairingPanelRequest) -> Void)?
     var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
-    var onAutoStart: ((AutoStartTrigger) -> Void)?
+    /// (trigger, startStreamingImmediately from live panel / session).
+    var onAutoStart: ((AutoStartTrigger, Bool) -> Void)?
     var onSecurityNotice: ((String) -> Void)?
     var onReleaseMouse: (() -> Void)?
     var onForgetFailed: ((Data) -> Void)?
@@ -185,6 +186,22 @@ class NetworkServer {
         onQueue { self.qrSessions.invalidate() }
     }
 
+    /// App/panel-owned snapshot of QR / pairing toggles (FR-088).
+    private var qrPanelOptions = QrPanelOptions.default
+
+    func setQrPanelOptions(_ options: QrPanelOptions) {
+        onQueue {
+            self.qrPanelOptions = options
+            self.applyQrPanelOptionsToSessions()
+        }
+    }
+
+    var currentQrPanelOptions: QrPanelOptions {
+        var value = QrPanelOptions.default
+        onQueue { value = self.qrPanelOptions }
+        return value
+    }
+
     func setQrApprovalOptions(
         sessionKey: ObjectIdentifier,
         permission: DevicePermission,
@@ -192,11 +209,29 @@ class NetworkServer {
         startStreamingImmediately: Bool
     ) {
         onQueue {
-            guard let session = self.sessions[sessionKey] else { return }
-            session.qrApprovalPermission = permission
-            session.qrApprovalRemember = remember
-            session.startStreamingImmediately = startStreamingImmediately
+            self.qrPanelOptions = QrPanelOptions(
+                permission: permission,
+                remember: remember,
+                startStreamingImmediately: startStreamingImmediately
+            )
+            if let session = self.sessions[sessionKey] {
+                self.apply(options: self.qrPanelOptions, to: session)
+            } else {
+                self.applyQrPanelOptionsToSessions()
+            }
         }
+    }
+
+    private func applyQrPanelOptionsToSessions() {
+        for session in sessions.values {
+            apply(options: qrPanelOptions, to: session)
+        }
+    }
+
+    private func apply(options: QrPanelOptions, to session: HostSession) {
+        session.qrApprovalPermission = options.permission
+        session.qrApprovalRemember = options.remember
+        session.startStreamingImmediately = options.startStreamingImmediately
     }
 
     func closePairingWindow() {
@@ -260,6 +295,7 @@ class NetworkServer {
                   let connection = self.connections[sessionKey] else { return }
             let out = session.acceptIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
+            self.emitPromotedIncomingPromptIfNeeded()
             self.notifyDeviceList()
         }
     }
@@ -270,8 +306,36 @@ class NetworkServer {
                   let connection = self.connections[sessionKey] else { return }
             let out = session.declineIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
+            self.emitPromotedIncomingPromptIfNeeded()
             self.notifyDeviceList()
         }
+    }
+
+    /// Session key of the incoming prompt last pushed to the UI.
+    private var lastEmittedIncomingPromptKey: ObjectIdentifier?
+
+    /// After Accept/Decline/timeout, show the next queued prompt (FR-078).
+    private func emitPromotedIncomingPromptIfNeeded() {
+        guard let next = incomingPolicy.visiblePrompt,
+              let session = sessions[next.sessionToken] else {
+            lastEmittedIncomingPromptKey = nil
+            return
+        }
+        // Do not re-emit the same visible prompt (Accept on wrong session, etc.).
+        if lastEmittedIncomingPromptKey == next.sessionToken { return }
+        lastEmittedIncomingPromptKey = next.sessionToken
+        session.noteIncomingPromptVisible(deadlineNanos: next.deadlineNanos)
+        let request = IncomingPromptRequest(
+            deviceId: next.deviceId,
+            name: next.name,
+            address: next.address,
+            transport: next.transport,
+            deadlineNanos: next.deadlineNanos,
+            queuedCount: next.queuedCount,
+            sessionKey: next.sessionToken
+        )
+        let callback = onIncomingPrompt
+        DispatchQueue.main.async { callback?(request) }
     }
 
     /// Rebuild a pairing panel request for a pending device (Enter Code menu).
@@ -499,6 +563,7 @@ class NetworkServer {
                         self?.budget.release(address: addr)
                     }
                 )
+                self.apply(options: self.qrPanelOptions, to: session)
                 self.connections[key] = connection
                 self.sessions[key] = session
                 self.receiverIDs[key] = UUID().uuidString
@@ -561,9 +626,14 @@ class NetworkServer {
     private func handleReceivedData(_ data: Data, on connection: NWConnection) {
         let key = ObjectIdentifier(connection)
         guard let session = sessions[key] else { return }
+        // Live panel toggles must win at QR_PROOF / approval time (FR-088).
+        apply(options: qrPanelOptions, to: session)
         let becameReady = !session.isReady
         let result = session.receive(data, now: monotonic())
         applyOutput(result, key: key, connection: connection, becameReady: becameReady)
+        if result.closeConnection {
+            emitPromotedIncomingPromptIfNeeded()
+        }
     }
 
     private func applyOutput(
@@ -590,9 +660,11 @@ class NetworkServer {
                 refreshTrustedCache()
                 let negotiatedCallback = onNegotiated
                 let autoStart = onAutoStart
+                let startStreaming = session?.startStreamingImmediately
+                    ?? qrPanelOptions.startStreamingImmediately
                 DispatchQueue.main.async {
                     negotiatedCallback?(hello, reply)
-                    autoStart?(trigger)
+                    autoStart?(trigger, startStreaming)
                 }
                 if case .ack = reply,
                    becameReady || (session?.isReady == true),
@@ -604,6 +676,7 @@ class NetworkServer {
             case .needsIncomingPrompt(
                 let deviceId, let name, let address, let transport, let deadline, let queued
             ):
+                lastEmittedIncomingPromptKey = key
                 let request = IncomingPromptRequest(
                     deviceId: deviceId,
                     name: name,
@@ -716,12 +789,17 @@ class NetworkServer {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             let now = self.monotonic()
+            var promoted = false
             for (key, session) in Array(self.sessions) {
                 guard let connection = self.connections[key] else { continue }
                 let out = session.tick(now: now)
                 if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
                     self.applyOutput(out, key: key, connection: connection)
+                    if out.closeConnection { promoted = true }
                 }
+            }
+            if promoted {
+                self.emitPromotedIncomingPromptIfNeeded()
             }
             _ = self.policy.windowSnapshot(now: now)
         }

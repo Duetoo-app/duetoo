@@ -80,7 +80,7 @@ struct IncomingRequestPromptView: View {
     }
 }
 
-/// Non-activating floating prompt (FR-078 UI shell; host wiring TODO in AppDelegate).
+/// Non-activating floating prompt (FR-078); wired from AppDelegate.presentIncomingPrompt.
 final class IncomingRequestPromptController: NSWindowController, NSWindowDelegate {
     private let viewModel: IncomingRequestPromptViewModel
     private let deadlineNanos: UInt64

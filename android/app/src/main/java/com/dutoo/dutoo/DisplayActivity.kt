@@ -195,7 +195,7 @@ class DisplayActivity : AppCompatActivity() {
                 runOnUiThread {
                     Toast.makeText(
                         this@DisplayActivity,
-                        "Disconnected from Mac",
+                        getString(R.string.disconnected_from_host),
                         Toast.LENGTH_SHORT
                     ).show()
                     finish()

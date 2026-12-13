@@ -20,6 +20,24 @@ class HostAgnosticCopyTest {
     }
 
     @Test
+    fun displayActivityHasNoStandaloneMacLiterals() {
+        val file = sequenceOf(
+            File("src/main/java/com/dutoo/dutoo/DisplayActivity.kt"),
+            File("app/src/main/java/com/dutoo/dutoo/DisplayActivity.kt")
+        ).first { it.isFile }
+        // Ban host-specific toast/copy string literals (FR-082 / S4).
+        val pattern = Pattern.compile("\"([^\"]*)\"")
+        val matcher = pattern.matcher(file.readText())
+        while (matcher.find()) {
+            val literal = matcher.group(1) ?: continue
+            assertFalse(
+                "DisplayActivity.kt has host-specific Mac literal: \"$literal\"",
+                hasStandaloneMac(literal)
+            )
+        }
+    }
+
+    @Test
     fun herrMessagesHaveNoStandaloneMac() {
         val codes = listOf(
             AuthFrames.Herr.UNSUPPORTED_VERSION,
