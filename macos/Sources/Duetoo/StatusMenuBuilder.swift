@@ -8,19 +8,29 @@ struct StatusMenuActions {
     let showQRCode: Selector
     let showAbout: Selector
     let quit: Selector
+    /// Spec 013 Decision 5 — debug/QA latency probe toggle (nil hides item).
+    let toggleLatencyProbe: Selector?
 }
 
 enum StatusMenuBuilder {
     static func build(
         isStreaming: Bool,
         plan: DisplayPlan,
-        actions: StatusMenuActions
+        actions: StatusMenuActions,
+        latencyProbeEnabled: Bool = false
     ) -> NSMenu {
         let menu = NSMenu()
         if isStreaming {
             appendStreamingItems(menu, actions: actions)
         } else {
             appendIdleItems(menu, plan: plan, actions: actions)
+        }
+        if let toggle = actions.toggleLatencyProbe {
+            menu.addItem(NSMenuItem.separator())
+            let title = latencyProbeEnabled
+                ? "Latency Probe: On"
+                : "Latency Probe: Off"
+            menu.addItem(NSMenuItem(title: title, action: toggle, keyEquivalent: ""))
         }
         menu.addItem(NSMenuItem.separator())
         menu.addItem(
