@@ -1,16 +1,7 @@
 import Foundation
 import CoreGraphics
 import CoreVideo
-import ObjectiveC
 import DuetooCore
-
-// MARK: - Private API access
-// CGVirtualDisplay* are private Objective-C classes in CoreGraphics.
-
-private func allocObject(_ className: String) -> AnyObject? {
-    guard let cls = NSClassFromString(className) as? NSObject.Type else { return nil }
-    return (cls as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
-}
 
 /// Outcome of creating a Duetoo virtual display panel.
 struct VirtualDisplayCreateResult: Equatable {
@@ -32,20 +23,18 @@ class VirtualDisplayManager {
         var virtualDisplay: AnyObject
         var displayID: CGDirectDisplayID
         var name: String
+        var logicalWidth: Int
+        var logicalHeight: Int
     }
 
     private var panels: [String: Panel] = [:]
     private var savedBuiltInID: CGDirectDisplayID?
     private var savedBuiltInMode: CGDisplayMode?
-    /// Serials must stay unique across recent destroy/recreate races.
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
 
-    deinit {
-        removeAllDisplays()
-    }
+    deinit { removeAllDisplays() }
 
-    /// Legacy single-panel API — key `"primary-mirror"`, name `"Duetoo"`.
     func createDisplay(width: Int, height: Int, scale: Int) -> CGDirectDisplayID? {
         createDisplayDetailed(
             key: DisplaySourceID.primaryMirror.raw,
@@ -56,7 +45,6 @@ class VirtualDisplayManager {
         ).displayID
     }
 
-    /// Creates (or replaces) a named virtual display for a display source key.
     func createDisplay(
         key: String,
         name: String,
@@ -73,7 +61,6 @@ class VirtualDisplayManager {
         ).displayID
     }
 
-    /// Same as `createDisplay` but surfaces the underlying private-API failure.
     func createDisplayDetailed(
         key: String,
         name: String,
@@ -84,25 +71,25 @@ class VirtualDisplayManager {
         removeDisplay(key: key)
         settleAfterDestroyIfNeeded()
         if panels.isEmpty { rememberBuiltInMode() }
-
-        let attempt = { [self] () -> VirtualDisplayCreateResult in
-            self.attemptCreate(
-                key: key,
-                name: name,
-                width: width,
-                height: height,
-                scale: scale
-            )
-        }
-        let first = attempt()
+        let first = attemptCreate(
+            key: key,
+            name: name,
+            width: width,
+            height: height,
+            scale: scale
+        )
         if first.displayID != nil { return first }
-        // WindowServer often returns spawnProxy kr=0x5 if we recreate too soon
-        // after destroy; wait and retry once with a fresh serial.
         DuetooLog.log(
             "Virtual display create retry after: \(first.failureReason ?? "unknown")"
         )
         Thread.sleep(forTimeInterval: 0.55)
-        return attempt()
+        return attemptCreate(
+            key: key,
+            name: name,
+            width: width,
+            height: height,
+            scale: scale
+        )
     }
 
     private func attemptCreate(
@@ -124,7 +111,7 @@ class VirtualDisplayManager {
         guard width > 0, height > 0, scale > 0 else {
             return .failed("invalid size \(width)x\(height) @\(scale)x")
         }
-        guard let descriptor = makeDescriptor(
+        guard let descriptor = VirtualDisplayFactory.makeDescriptor(
             name: name,
             pixelsWide: pixelsWide,
             pixelsHigh: pixelsHigh,
@@ -132,21 +119,42 @@ class VirtualDisplayManager {
         ) else {
             return .failed("CGVirtualDisplayDescriptor alloc/init failed")
         }
-        guard let display = makeDisplay(descriptor: descriptor) else {
+        guard let display = VirtualDisplayFactory.makeDisplay(descriptor: descriptor)
+        else {
             return .failed(
                 "CGVirtualDisplay initWithDescriptor failed " +
                 "(spawnProxy/WindowServer; often recreate-too-soon after destroy)"
             )
         }
-        guard let settings = makeSettings(width: width, height: height, scale: scale) else {
+        guard let settings = VirtualDisplayFactory.makeSettings(
+            width: width,
+            height: height,
+            scale: scale
+        ) else {
             return .failed("CGVirtualDisplayMode/Settings alloc failed")
         }
-        guard applySettings(settings, to: display) else {
+        guard VirtualDisplayFactory.applySettings(settings, to: display) else {
             return .failed(
                 "applySettings failed for \(width)x\(height) @\(scale)x " +
                 "maxPixels=\(pixelsWide)x\(pixelsHigh)"
             )
         }
+        return finalizeCreatedPanel(
+            key: key,
+            name: name,
+            width: width,
+            height: height,
+            display: display
+        )
+    }
+
+    private func finalizeCreatedPanel(
+        key: String,
+        name: String,
+        width: Int,
+        height: Int,
+        display: NSObject
+    ) -> VirtualDisplayCreateResult {
         guard let idNumber = display.value(forKey: "displayID") as? NSNumber else {
             return .failed("virtual display missing displayID after applySettings")
         }
@@ -154,90 +162,31 @@ class VirtualDisplayManager {
         guard displayID != 0 else {
             return .failed("virtual displayID was 0 after applySettings")
         }
-        panels[key] = Panel(virtualDisplay: display, displayID: displayID, name: name)
-        separateDisplays()
-        Thread.sleep(forTimeInterval: 0.35)
-        DuetooLog.log("Virtual display [\(key)] created id=\(displayID)")
-        return .ok(displayID)
-    }
-
-    private func makeDescriptor(
-        name: String,
-        pixelsWide: UInt32,
-        pixelsHigh: UInt32,
-        serial: UInt32
-    ) -> NSObject? {
-        guard let alloc = allocObject("CGVirtualDisplayDescriptor"),
-              let descriptor = (alloc.perform(NSSelectorFromString("init")))?
-                .takeUnretainedValue() as? NSObject else {
-            DuetooLog.log("Failed to create virtual display descriptor")
-            return nil
-        }
-        descriptor.setValue(name, forKey: "name")
-        descriptor.setValue(NSNumber(value: pixelsWide), forKey: "maxPixelsWide")
-        descriptor.setValue(NSNumber(value: pixelsHigh), forKey: "maxPixelsHigh")
-        descriptor.setValue(
-            NSValue(size: NSSize(
-                width: Double(pixelsWide) / 220.0 * 25.4,
-                height: Double(pixelsHigh) / 220.0 * 25.4
-            )),
-            forKey: "sizeInMillimeters"
+        panels[key] = Panel(
+            virtualDisplay: display,
+            displayID: displayID,
+            name: name,
+            logicalWidth: width,
+            logicalHeight: height
         )
-        // Distinct vendor/product from accidental collisions with other tools.
-        descriptor.setValue(NSNumber(value: 0x4455), forKey: "productID") // 'DU'
-        descriptor.setValue(NSNumber(value: 0x544F), forKey: "vendorID") // 'TO'
-        descriptor.setValue(NSNumber(value: serial), forKey: "serialNum")
-        descriptor.setValue(DispatchQueue.main, forKey: "queue")
-        return descriptor
-    }
-
-    private func makeDisplay(descriptor: NSObject) -> NSObject? {
-        guard let alloc = allocObject("CGVirtualDisplay"),
-              let display = alloc
-                .perform(NSSelectorFromString("initWithDescriptor:"), with: descriptor)?
-                .takeRetainedValue() as? NSObject else {
-            DuetooLog.log("Failed to create virtual display")
-            return nil
+        guard arrangeAsIndependentPanels() else {
+            panels.removeValue(forKey: key)
+            lastDestroyAt = Date()
+            return .failed(DisplayArrangementPolicy.hardwareMirrorFailureReason)
         }
-        return display
-    }
-
-    private func makeSettings(width: Int, height: Int, scale: Int) -> NSObject? {
-        guard let modeAlloc = allocObject("CGVirtualDisplayMode"),
-              let settingsAlloc = allocObject("CGVirtualDisplaySettings"),
-              let settings = settingsAlloc.perform(NSSelectorFromString("init"))?
-                .takeUnretainedValue() as? NSObject else {
-            DuetooLog.log("Failed to create virtual display settings")
-            return nil
-        }
-        typealias ModeInit = @convention(c) (
-            AnyObject, Selector, UInt32, UInt32, Double
-        ) -> Unmanaged<AnyObject>
-        let modeSel = NSSelectorFromString("initWithWidth:height:refreshRate:")
-        guard let modeCls = NSClassFromString("CGVirtualDisplayMode"),
-              let modeImp = class_getMethodImplementation(modeCls, modeSel) else {
-            DuetooLog.log("Failed to find CGVirtualDisplayMode init")
-            return nil
-        }
-        let mode = unsafeBitCast(modeImp, to: ModeInit.self)(
-            modeAlloc, modeSel, UInt32(width), UInt32(height), 60.0
-        ).takeRetainedValue()
-        settings.setValue(NSNumber(value: scale > 1 ? 1 : 0), forKey: "hiDPI")
-        settings.setValue([mode], forKey: "modes")
-        return settings
-    }
-
-    private func applySettings(_ settings: NSObject, to display: NSObject) -> Bool {
-        typealias ApplyFn = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
-        let applySel = NSSelectorFromString("applySettings:")
-        guard let applyImp = class_getMethodImplementation(type(of: display), applySel) else {
-            return false
-        }
-        let ok = unsafeBitCast(applyImp, to: ApplyFn.self)(display, applySel, settings)
-        if !ok.boolValue {
-            DuetooLog.log("applySettings failed")
-        }
-        return ok.boolValue
+        Thread.sleep(forTimeInterval: 0.25)
+        let bounds = CGDisplayBounds(displayID)
+        DuetooLog.log(
+            "Virtual display [\(key)] created id=\(displayID) " +
+            String(
+                format: "bounds=(%.0f,%.0f %.0fx%.0f)",
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height
+            )
+        )
+        return .ok(displayID)
     }
 
     func removeDisplay(key: String) {
@@ -247,16 +196,16 @@ class VirtualDisplayManager {
         if panels.isEmpty {
             restoreBuiltInMode()
         } else {
-            separateDisplays()
+            // Sibling teardown often shoves remaining panels to negative X.
+            // Force a re-place after a short settle (don't trust "already good").
+            Thread.sleep(forTimeInterval: 0.2)
+            _ = arrangeAsIndependentPanels(forceReplace: true)
         }
     }
 
-    /// Removes every Duetoo virtual display and restores built-in mode.
     func removeAllDisplays() {
         let keys = Array(panels.keys)
-        for key in keys {
-            panels.removeValue(forKey: key)
-        }
+        for key in keys { panels.removeValue(forKey: key) }
         if !keys.isEmpty {
             lastDestroyAt = Date()
             DuetooLog.log("Removing all virtual displays (\(keys.count))")
@@ -264,10 +213,7 @@ class VirtualDisplayManager {
         }
     }
 
-    /// Legacy — removes all panels (Spec 011 single-display teardown).
-    func removeDisplay() {
-        removeAllDisplays()
-    }
+    func removeDisplay() { removeAllDisplays() }
 
     func displayID(for key: String) -> CGDirectDisplayID? {
         panels[key]?.displayID
@@ -300,19 +246,26 @@ class VirtualDisplayManager {
         }
     }
 
-    private func separateDisplays() {
-        guard let builtIn = savedBuiltInID else { return }
-        var config: CGDisplayConfigRef?
-        guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
-        CGConfigureDisplayMirrorOfDisplay(config, builtIn, 0)
-        for panel in panels.values {
-            CGConfigureDisplayMirrorOfDisplay(config, panel.displayID, 0)
+    @discardableResult
+    private func arrangeAsIndependentPanels(
+        forceReplace: Bool = false
+    ) -> Bool {
+        guard let builtIn = savedBuiltInID else { return false }
+        let refs = panels.map { key, panel in
+            VirtualDisplayArranger.PanelRef(
+                key: key,
+                displayID: panel.displayID,
+                logicalWidth: panel.logicalWidth,
+                logicalHeight: panel.logicalHeight
+            )
         }
-        if let mode = savedBuiltInMode {
-            CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
-        }
-        let result = CGCompleteDisplayConfiguration(config, .forSession)
-        DuetooLog.log("Separated displays: \(result.rawValue)")
+        return VirtualDisplayArranger.arrange(
+            builtIn: builtIn,
+            builtInMode: savedBuiltInMode,
+            panels: refs,
+            forceReplace: forceReplace,
+            log: { DuetooLog.log($0) }
+        )
     }
 
     private func restoreBuiltInMode() {
@@ -326,9 +279,7 @@ class VirtualDisplayManager {
             "Restored built-in mode \(mode.width)x\(mode.height): \(result.rawValue)"
         )
     }
-}
 
-extension VirtualDisplayManager {
     static func availableDisplays() -> [(id: CGDirectDisplayID, name: String)] {
         var displays: [CGDirectDisplayID] = Array(repeating: 0, count: 16)
         var displayCount: UInt32 = 0

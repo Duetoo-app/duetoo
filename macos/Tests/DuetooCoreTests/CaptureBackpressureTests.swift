@@ -56,4 +56,25 @@ final class CaptureBackpressureTests: XCTestCase {
         XCTAssertEqual(policy.inFlightCount, 0)
         XCTAssertFalse(policy.hasPending)
     }
+
+    func test_abandonPendingEncode_freesStuckInFlightSlot() {
+        var policy = CaptureBackpressure()
+        _ = policy.onSampleArrived()
+        _ = policy.onSampleArrived()
+        XCTAssertEqual(policy.onEncodeFinished(), .encodePending)
+        policy.abandonPendingEncode()
+        XCTAssertEqual(policy.inFlightCount, 0)
+        XCTAssertFalse(policy.hasPending)
+        XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
+    }
+
+    func test_dropNewestWhileBusy_completionReturnsIdle() {
+        var policy = CaptureBackpressure()
+        XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
+        XCTAssertEqual(policy.onSampleArrived(), .keepAsPending)
+        policy.dropNewestWhileBusy()
+        XCTAssertFalse(policy.hasPending)
+        XCTAssertEqual(policy.onEncodeFinished(), .idle)
+        XCTAssertEqual(policy.inFlightCount, 0)
+    }
 }

@@ -141,7 +141,23 @@ final class DisplayPipelineHub {
             onAlert("Failed to create virtual display for \(name): \(detail)")
             return
         }
-        startPipeline(sourceId: sourceId, displayID: displayID, plan: plan)
+        // Mirror: capture + touch the built-in desktop (virtual panel stays for
+        // Displays list / covering plan only). Capturing two CGVirtualDisplays
+        // with ScreenCaptureKit starves Complete frames on the older stream.
+        // Extend: capture the virtual panel itself.
+        let captureID = sourceId.isPrimaryMirror
+            ? CGMainDisplayID()
+            : displayID
+        DuetooLog.log(
+            "Capture target \(sourceId.raw) virtual=\(displayID) " +
+            "capture=\(captureID)"
+        )
+        startPipeline(
+            sourceId: sourceId,
+            displayID: captureID,
+            plan: plan,
+            bounceSiblings: true
+        )
     }
 
     private func displayName(for sourceId: DisplaySourceID) -> String {
@@ -157,7 +173,8 @@ final class DisplayPipelineHub {
     private func startPipeline(
         sourceId: DisplaySourceID,
         displayID: CGDirectDisplayID,
-        plan: DisplayPlan
+        plan: DisplayPlan,
+        bounceSiblings: Bool
     ) {
         sessionGeneration += 1
         let generation = sessionGeneration
@@ -180,9 +197,43 @@ final class DisplayPipelineHub {
                 "Pipeline acquired \(sourceId.raw) " +
                 "\(plan.pixelWidth)x\(plan.pixelHeight) display=\(displayID)"
             )
+            if bounceSiblings {
+                // A new SCStream often starves existing virtual-display streams
+                // of Complete frames — bounce siblings so Mirror keeps encoding.
+                restartSiblingCaptures(except: sourceId)
+            }
         } catch {
             virtualDisplayManager.removeDisplay(key: sourceId.raw)
             onAlert("Failed to start capture: \(error)")
+        }
+    }
+
+    private func restartSiblingCaptures(except sourceId: DisplaySourceID) {
+        let siblings = pipelines.filter { $0.key != sourceId }
+        guard !siblings.isEmpty else { return }
+        for (id, pipeline) in siblings {
+            let displayID = pipeline.displayID
+            let plan = pipeline.plan
+            let old = pipeline.capture
+            pipelines.removeValue(forKey: id)
+            DuetooLog.log(
+                "Restarting sibling capture \(id.raw) display=\(displayID)"
+            )
+            Task {
+                await old.stopCapture()
+                await MainActor.run {
+                    guard self.binder.allBindings().contains(where: {
+                        $0.sourceId == id
+                    }) else { return }
+                    guard self.pipelines[id] == nil else { return }
+                    self.startPipeline(
+                        sourceId: id,
+                        displayID: displayID,
+                        plan: plan,
+                        bounceSiblings: false
+                    )
+                }
+            }
         }
     }
 

@@ -550,6 +550,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
         incomingPrompt?.markResolved()
         incomingPrompt?.close()
+        // Debug-only opt-in (never on by default). Enables agent / lab automation
+        // without weakening release pairing: requires explicit defaults or env.
+        if Self.debugAutoAcceptIncomingEnabled {
+            DuetooLog.log(
+                "debugAutoAcceptIncoming — accepting \(request.name) " +
+                "\(request.address)"
+            )
+            pendingStartStreamingImmediately = true
+            networkServer?.acceptIncoming(sessionKey: request.sessionKey)
+            updateMenu()
+            return
+        }
         let snapshot = IncomingPromptSnapshot(
             deviceId: request.deviceId,
             name: request.name,
@@ -583,6 +595,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         incomingPrompt = panel
         panel.showWindow(nil)
+    }
+
+    /// Explicit lab opt-in only: `defaults write com.dutoo.dutoo duetoo.debugAutoAcceptIncoming -bool YES`
+    /// or launch with `DUETOO_DEBUG_AUTO_ACCEPT=1`. Off by default.
+    private static var debugAutoAcceptIncomingEnabled: Bool {
+        if ProcessInfo.processInfo.environment["DUETOO_DEBUG_AUTO_ACCEPT"] == "1" {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: "duetoo.debugAutoAcceptIncoming")
     }
 
     @objc private func deviceMenuAction(_ sender: NSMenuItem) {

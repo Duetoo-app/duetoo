@@ -67,6 +67,8 @@ class VideoEncoder {
         completion: @escaping (Data) -> Void
     ) {
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
+            // Must invoke completion so callers can clear in-flight slots.
+            completion(Data())
             return
         }
 
@@ -79,7 +81,11 @@ class VideoEncoder {
 
         self.callback = completion
 
-        guard let session = compressionSession else { return }
+        guard let session = compressionSession else {
+            // Create failed — still clear caller backpressure.
+            completion(Data())
+            return
+        }
 
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
@@ -91,7 +97,7 @@ class VideoEncoder {
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true as CFBoolean] as CFDictionary
             : nil
 
-        VTCompressionSessionEncodeFrame(
+        let status = VTCompressionSessionEncodeFrame(
             session,
             imageBuffer: imageBuffer,
             presentationTimeStamp: presentationTime,
@@ -100,6 +106,9 @@ class VideoEncoder {
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )
+        if status != noErr {
+            completion(Data())
+        }
     }
     
     private func createCompressionSession(width: Int, height: Int) {
