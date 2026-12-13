@@ -182,6 +182,19 @@ class NetworkServer {
         return result
     }
 
+    /// HELLO sizes for sessions that can already receive video (multi-client plan).
+    func readyClientHellos() -> [HelloMessage] {
+        var result: [HelloMessage] = []
+        queue.sync {
+            for session in sessions.values where session.canReceiveVideo {
+                if let hello = session.hello {
+                    result.append(hello)
+                }
+            }
+        }
+        return result
+    }
+
     func invalidateQrSession() {
         onQueue { self.qrSessions.invalidate() }
     }

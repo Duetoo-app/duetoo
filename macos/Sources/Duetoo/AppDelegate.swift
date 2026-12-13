@@ -13,6 +13,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var isStreaming = false
     private var lastHello: HelloMessage?
+    /// Capture size currently driving the virtual display / encoder.
+    private var streamingPlan: DisplayPlan?
     private var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
     private var signalSources: [DispatchSourceSignal] = []
@@ -198,6 +200,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         server.onReceiverReady = { [weak self] id in
             self?.routeLifecycle(.receiverReady(id))
+            // Larger joiner (e.g. MatePad after phone) must upgrade capture.
+            self?.ensureStreamingCoversClients()
         }
         server.onReceiverDisconnected = { [weak self] id, reason in
             switch reason {
@@ -233,8 +237,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             startStreamingImmediately: pendingStartStreamingImmediately,
             isStreaming: isStreaming
         )
-        guard decision == .start else { return }
+        guard decision == .start else {
+            // Already streaming — still upgrade if this client needs more pixels.
+            ensureStreamingCoversClients()
+            return
+        }
         startStreamingMatched()
+    }
+
+    /// Single capture sized for the largest ready client (no upscale-to-MatePad).
+    private func ensureStreamingCoversClients() {
+        let plan = currentPlan()
+        if !isStreaming { return }
+        guard let current = streamingPlan else { return }
+        guard MultiClientDisplayPolicy.shouldUpgrade(from: current, to: plan) else {
+            return
+        }
+        DuetooLog.log(
+            "Upgrading stream \(current.pixelWidth)x\(current.pixelHeight) → " +
+            "\(plan.pixelWidth)x\(plan.pixelHeight) for larger client"
+        )
+        restartStreaming(to: plan)
     }
 
     private func wireSecurityAndMouse(_ server: NetworkServer) {
@@ -517,12 +540,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentPlan() -> DisplayPlan {
+        let hellos = networkServer?.readyClientHellos() ?? []
+        if !hellos.isEmpty {
+            return MultiClientDisplayPolicy.plan(coveringHellos: hellos)
+        }
         guard let hello = lastHello else { return .fallback }
         return DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
     }
 
     @objc private func startStreamingHiDPI() {
         startStreaming(width: 1280, height: 800, scale: 2)
+    }
+
+    private func restartStreaming(to plan: DisplayPlan) {
+        let generation = sessionGeneration
+        Task { @MainActor in
+            await self.applyStopCapture(expectedGeneration: generation)
+            self.applyRemoveVirtualDisplay(expectedGeneration: generation)
+            self.streamingPlan = nil
+            self.startStreaming(
+                width: plan.logicalWidth,
+                height: plan.logicalHeight,
+                scale: plan.scale
+            )
+            self.screenCaptureManager?.requestKeyFrame()
+        }
     }
 
     private func startStreaming(width: Int, height: Int, scale: Int) {
@@ -532,9 +574,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Invalidate any in-flight auto-stop so it cannot remove this display.
+        // Invalidate any in-flight auto-stop so it cannot remove a newer display.
         sessionGeneration += 1
         let generation = sessionGeneration
+        let plan = DisplayPlan(logicalWidth: width, logicalHeight: height, scale: scale)
 
         guard let displayID = virtualDisplayManager?.createDisplay(
             width: width,
@@ -568,6 +611,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             try capture.startCapture()
             _ = lifecycle.handle(.startRequested)
             isStreaming = true
+            streamingPlan = plan
             updateMenu()
             DuetooLog.log(
                 "Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)"
@@ -637,6 +681,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
+        streamingPlan = nil
         updateMenu()
         await capture?.stopCapture()
         DuetooLog.log("Streaming stopped")
