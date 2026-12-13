@@ -1,10 +1,10 @@
 import Foundation
 
-/// Chooses one virtual-display / encode size for all connected clients.
+/// Chooses one virtual-display / encode size for Mirror clients.
 ///
-/// Spec 012 multi-viewer uses a single capture pipeline (Spec 013 may add
-/// per-session encode later). Until then: size for the **largest** client so
-/// a MatePad is never fed a phone-sized upscaled stream.
+/// Spec 012 multi-viewer used a single capture pipeline. Spec 014 keeps that
+/// rule for the **Mirror cohort** only; Extend peers use their own plan and
+/// must not inflate Mirror covering.
 public enum MultiClientDisplayPolicy {
     public static func covering(_ plans: [DisplayPlan]) -> DisplayPlan {
         guard var best = plans.first else { return .fallback }
@@ -12,6 +12,16 @@ public enum MultiClientDisplayPolicy {
             best = plan
         }
         return best
+    }
+
+    /// Mirror-only covering; `extendPlansIgnored` is accepted for call-site
+    /// clarity and intentionally unused.
+    public static func covering(
+        mirrorPlans: [DisplayPlan],
+        extendPlansIgnored: [DisplayPlan]
+    ) -> DisplayPlan {
+        _ = extendPlansIgnored
+        return covering(mirrorPlans)
     }
 
     public static func plan(coveringHellos hellos: [HelloMessage]) -> DisplayPlan {

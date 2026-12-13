@@ -59,4 +59,16 @@ final class MultiClientDisplayPolicyTests: XCTestCase {
         let matePad = DisplayPlan.matching(widthPx: 2800, heightPx: 1752)
         XCTAssertEqual(plan, matePad)
     }
+
+    /// Spec 014: Mirror covering ignores Extend HELLO sizes.
+    func test_coveringMirrorHellosIgnoresExtendPlans() {
+        let phone = DisplayPlan.matching(widthPx: 1080, heightPx: 2400)
+        let matePad = DisplayPlan.matching(widthPx: 2800, heightPx: 1752)
+        let covered = MultiClientDisplayPolicy.covering(
+            mirrorPlans: [phone],
+            extendPlansIgnored: [matePad]
+        )
+        XCTAssertEqual(covered, phone)
+    }
 }
+

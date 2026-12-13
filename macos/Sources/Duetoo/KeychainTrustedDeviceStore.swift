@@ -76,6 +76,14 @@ final class KeychainTrustedDeviceStore: TrustedDeviceStore {
         try upsert(record)
     }
 
+    func updateDisplayMode(deviceId: Data, displayMode: DisplayMode) throws {
+        guard var record = try get(deviceId: deviceId) else {
+            throw TrustedStoreError.notFound
+        }
+        record.displayMode = displayMode
+        try upsert(record)
+    }
+
     // MARK: - Blob I/O
 
     private func loadBlob() throws -> [TrustRecord] {
@@ -88,11 +96,11 @@ final class KeychainTrustedDeviceStore: TrustedDeviceStore {
             // Transient / permanent Keychain error — throw, do not poison isAvailable.
             throw TrustedStoreError.unavailable
         }
-        return decodeAll(data)
+        return TrustRecordCodec.decode(data)
     }
 
     private func saveBlob(_ records: [TrustRecord]) throws {
-        let payload = encodeAll(records)
+        let payload = TrustRecordCodec.encode(records)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: TrustedDevicesV2Keychain.service
@@ -113,45 +121,6 @@ final class KeychainTrustedDeviceStore: TrustedDeviceStore {
             }
         } else if updateStatus != errSecSuccess {
             throw TrustedStoreError.unavailable
-        }
-    }
-
-    private struct Payload: Codable {
-        var name: String
-        var devicePub: Data
-        var permission: UInt8
-        var createdAt: UInt64
-        var deviceId: Data
-    }
-
-    private func encodeAll(_ records: [TrustRecord]) -> Data {
-        let payloads = records.map {
-            Payload(
-                name: $0.name,
-                devicePub: $0.devicePub,
-                permission: $0.permission.rawValue,
-                createdAt: $0.createdAt,
-                deviceId: $0.deviceId
-            )
-        }
-        return (try? JSONEncoder().encode(payloads)) ?? Data("[]".utf8)
-    }
-
-    private func decodeAll(_ data: Data) -> [TrustRecord] {
-        guard let payloads = try? JSONDecoder().decode([Payload].self, from: data) else {
-            return []
-        }
-        return payloads.compactMap { payload -> TrustRecord? in
-            guard let permission = DevicePermission(rawValue: payload.permission) else {
-                return nil
-            }
-            return TrustRecord(
-                deviceId: payload.deviceId,
-                devicePub: payload.devicePub,
-                name: payload.name,
-                permission: permission,
-                createdAt: payload.createdAt
-            )
         }
     }
 }

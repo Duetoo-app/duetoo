@@ -1,6 +1,6 @@
 import Foundation
 
-public struct DisplayPlan: Equatable {
+public struct DisplayPlan: Equatable, Sendable {
     public var logicalWidth: Int
     public var logicalHeight: Int
     public var scale: Int

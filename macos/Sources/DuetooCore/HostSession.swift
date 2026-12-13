@@ -86,6 +86,8 @@ public struct HostSessionOutput: Equatable {
 public final class HostSession {
     public private(set) var state: HostSessionState = .awaitHello
     public private(set) var permission: DevicePermission = .viewOnly
+    /// Spec 014 — Mirror/Extend; restored from TrustRecord when remembered.
+    public private(set) var displayMode: DisplayMode = .mirror
     public private(set) var deviceId: Data?
     public private(set) var deviceName: String = ""
     public private(set) var hello: HelloMessage?
@@ -357,6 +359,17 @@ public final class HostSession {
         )
     }
 
+    public func setDisplayMode(_ mode: DisplayMode) -> HostSessionOutput {
+        displayMode = mode
+        if let deviceId, trustOnAccept || (try? store.get(deviceId: deviceId)) != nil {
+            try? store.updateDisplayMode(deviceId: deviceId, displayMode: mode)
+        }
+        guard state == .streaming else { return .empty }
+        return HostSessionOutput(
+            framesToSend: [AuthFrames.encodeDisplayMode(mode)]
+        )
+    }
+
     public func setPermission(_ permission: DevicePermission) -> HostSessionOutput {
         guard state == .streaming else { return .empty }
         let previous = self.permission
@@ -613,6 +626,7 @@ public final class HostSession {
 
     private func beginChallenge(trusted: TrustRecord, now: UInt64) -> HostSessionOutput {
         permission = trusted.permission
+        displayMode = trusted.displayMode
         trustOnAccept = true
         deviceName = trusted.name
         let nonce = crypto.randomBytes(32)
@@ -845,13 +859,17 @@ public final class HostSession {
         var effectiveTrusted = trusted
         if trusted {
             do {
+                let priorMode = (try? store.get(deviceId: deviceId))?.displayMode
+                    ?? DisplayModePolicy.defaultMode
                 try store.upsert(TrustRecord(
                     deviceId: deviceId,
                     devicePub: devicePub,
                     name: deviceName,
                     permission: permission,
-                    createdAt: now
+                    createdAt: now,
+                    displayMode: priorMode
                 ))
+                displayMode = priorMode
             } catch TrustedStoreError.capacityReached {
                 effectiveTrusted = false
             } catch {

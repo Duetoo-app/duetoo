@@ -6,19 +6,23 @@ public struct TrustRecord: Equatable, Sendable {
     public var name: String
     public var permission: DevicePermission
     public var createdAt: UInt64
+    /// Spec 014 — remembered Mirror/Extend; missing on legacy blobs ⇒ Mirror.
+    public var displayMode: DisplayMode
 
     public init(
         deviceId: Data,
         devicePub: Data,
         name: String,
         permission: DevicePermission,
-        createdAt: UInt64
+        createdAt: UInt64,
+        displayMode: DisplayMode = .mirror
     ) {
         self.deviceId = deviceId
         self.devicePub = devicePub
         self.name = name
         self.permission = permission
         self.createdAt = createdAt
+        self.displayMode = displayMode
     }
 }
 
@@ -49,6 +53,7 @@ public protocol TrustedDeviceStore: AnyObject {
     func upsert(_ record: TrustRecord) throws
     func delete(deviceId: Data) throws
     func updatePermission(deviceId: Data, permission: DevicePermission) throws
+    func updateDisplayMode(deviceId: Data, displayMode: DisplayMode) throws
 }
 
 /// In-memory store for unit tests and fail-closed fallback.
@@ -101,6 +106,18 @@ public final class InMemoryTrustedDeviceStore: TrustedDeviceStore {
             throw TrustedStoreError.notFound
         }
         record.permission = permission
+        records[deviceId] = record
+    }
+
+    public func updateDisplayMode(
+        deviceId: Data,
+        displayMode: DisplayMode
+    ) throws {
+        guard isAvailable else { throw TrustedStoreError.unavailable }
+        guard var record = records[deviceId] else {
+            throw TrustedStoreError.notFound
+        }
+        record.displayMode = displayMode
         records[deviceId] = record
     }
 }
