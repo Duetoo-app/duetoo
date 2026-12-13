@@ -22,14 +22,23 @@ class VideoEncoder {
     fileprivate var callback: ((Data) -> Void)?
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
-    
+    private let forceKeyFrameLock = NSLock()
+    private var forceNextKeyFrame = false
+
     private let encoderQueue = DispatchQueue(
         label: "com.tabletdisplay.encoder",
         qos: .userInitiated
     )
-    
+
     init() {
         setupEncoder()
+    }
+
+    /// Ask the next encode for an IDR (mid-stream joiner / second device).
+    func requestKeyFrame() {
+        forceKeyFrameLock.lock()
+        forceNextKeyFrame = true
+        forceKeyFrameLock.unlock()
     }
     
     deinit {
@@ -58,17 +67,23 @@ class VideoEncoder {
         self.callback = completion
         
         guard let session = compressionSession else { return }
-        
+
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-        
-        let flags: VTEncodeInfoFlags = []
-        
+
+        forceKeyFrameLock.lock()
+        let forceKey = forceNextKeyFrame
+        if forceKey { forceNextKeyFrame = false }
+        forceKeyFrameLock.unlock()
+        let frameProperties: CFDictionary? = forceKey
+            ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true as CFBoolean] as CFDictionary
+            : nil
+
         VTCompressionSessionEncodeFrame(
             session,
             imageBuffer: imageBuffer,
             presentationTimeStamp: presentationTime,
             duration: .invalid,
-            frameProperties: nil,
+            frameProperties: frameProperties,
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )

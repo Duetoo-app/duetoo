@@ -298,15 +298,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 )
             },
             onReject: { [weak self] key in
-                self?.networkServer?.invalidateQrSession()
+                self?.invalidateQrAndClearPanel()
                 self?.networkServer?.rejectPairing(sessionKey: key)
-                self?.pairingPanel = nil
                 self?.updateMenu()
             },
             onNewQRCode: { [weak self] in
-                guard let created = self?.networkServer?.createQrSession() else { return }
-                let deadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
-                self?.pairingPanel?.updateQR(uri: created.uri, deadlineNanos: deadline)
+                self?.refreshProactiveQrCode()
             },
             onOptionsChanged: { [weak self] permission, remember, startStreaming in
                 self?.syncQrPanelOptions(
@@ -314,6 +311,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     remember: remember,
                     startStreaming: startStreaming
                 )
+            },
+            onDismiss: { [weak self] in
+                // Closing QR / Pair New Device must not leave a stale QR token
+                // that busy-rejects later unknown devices.
+                self?.invalidateQrAndClearPanel()
             }
         )
         pairingPanel = panel
@@ -324,6 +326,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             remember: true,
             startStreaming: true
         )
+    }
+
+    private func invalidateQrAndClearPanel() {
+        networkServer?.invalidateQrSession()
+        pairingPanel = nil
+    }
+
+    private func refreshProactiveQrCode() {
+        guard let created = networkServer?.createQrSession() else { return }
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
+        pairingPanel?.updateQR(uri: created.uri, deadlineNanos: deadline)
     }
 
     private func syncQrPanelOptions(
@@ -577,14 +590,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func routeLifecycle(_ event: StreamLifecycle.Event) {
         let effects = lifecycle.handle(event)
-        guard !effects.isEmpty else { return }
-        let restart = effects.contains(.keepListening)
-            && effects.contains(.closeReceiverSockets)
-        let allowExit = effects.contains(.allowExit)
+        if effects.contains(.requestKeyframe) {
+            screenCaptureManager?.requestKeyFrame()
+        }
+        let teardown = effects.filter { $0 != .requestKeyframe }
+        guard !teardown.isEmpty else { return }
+        let restart = teardown.contains(.keepListening)
+            && teardown.contains(.closeReceiverSockets)
+        let allowExit = teardown.contains(.allowExit)
         let generation = sessionGeneration
         teardownTask = Task { @MainActor in
             await self.applyEffects(
-                effects,
+                teardown,
                 restartListener: restart && !allowExit,
                 generation: generation
             )
@@ -607,7 +624,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 await applyCloseReceiverSockets(restartListener: restartListener)
             case .keepListening:
                 applyKeepListening()
-            case .allowExit:
+            case .allowExit, .requestKeyframe:
                 break
             }
         }

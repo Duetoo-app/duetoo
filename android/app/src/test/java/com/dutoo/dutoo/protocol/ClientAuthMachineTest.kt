@@ -7,6 +7,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -469,6 +470,39 @@ class ClientAuthMachineTest {
             dir = dir.parentFile ?: return@repeat
         }
         return JSONObject(File("../../protocol/fixtures/pairing-v2-qr.json").readText())
+    }
+
+    @Test
+    fun qrOfferNeverEntersTypedCodeState() {
+        val qrFixture = loadQr()
+        val qr = QrPairingPayload.parse(qrFixture.getJSONObject("uri").getString("ipv4"))
+            .getOrThrow()
+        val machine = ClientAuthMachine(
+            vectorKeys(),
+            InMemoryHostPinStore(),
+            load().getJSONObject("ids").getString("name"),
+            "10.0.0.5",
+            scannedQr = qr,
+            ephemeralFactory = {
+                val keys = load().getJSONObject("keys")
+                hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
+            },
+            nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
+        )
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(load().getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+        assertNotEquals(
+            "QR scan must not fall into typed OTP UI",
+            ClientAuthState.Code,
+            out.ui?.state
+        )
+        assertEquals(ClientAuthState.WaitingForMac, out.ui?.state)
+        assertTrue(out.ui?.sasFormatted.isNullOrEmpty())
     }
 
     @Test

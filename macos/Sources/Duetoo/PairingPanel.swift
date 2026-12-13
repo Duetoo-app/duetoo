@@ -431,6 +431,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
     private let onReject: (ObjectIdentifier) -> Void
     private let onNewQRCode: (() -> Void)?
     private let onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)?
+    /// Fired when the panel closes without a pending session reject (e.g. QR tab).
+    private let onDismiss: (() -> Void)?
     private var pairingDeadlineNanos: UInt64
     private var qrDeadlineNanos: UInt64?
     private var countdownTimer: Timer?
@@ -451,7 +453,8 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         ) -> Void,
         onReject: @escaping (ObjectIdentifier) -> Void,
         onNewQRCode: (() -> Void)? = nil,
-        onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)? = nil
+        onOptionsChanged: ((DevicePermission, Bool, Bool) -> Void)? = nil,
+        onDismiss: (() -> Void)? = nil
     ) {
         var model = PairingPanelModel.initial(reason: openReason)
         if let request {
@@ -476,6 +479,7 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         self.onReject = onReject
         self.onNewQRCode = onNewQRCode
         self.onOptionsChanged = onOptionsChanged
+        self.onDismiss = onDismiss
         self.pairingDeadlineNanos = pairingDeadlineNanos
             ?? request?.deadlineNanos
             ?? DispatchTime.now().uptimeNanoseconds &+ 120 * 1_000_000_000
@@ -612,13 +616,18 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
 
     private func closeWithoutReject() {
         resolved = true
+        onDismiss?()
         close()
     }
 
     func windowWillClose(_ notification: Notification) {
         countdownTimer?.invalidate()
-        if !resolved, let sessionKey {
-            onReject(sessionKey)
+        if !resolved {
+            if let sessionKey {
+                onReject(sessionKey)
+            } else {
+                onDismiss?()
+            }
         }
     }
 

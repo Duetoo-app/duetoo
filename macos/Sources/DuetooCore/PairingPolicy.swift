@@ -58,9 +58,18 @@ public final class PairingPolicy {
 
     public var hasPending: Bool { pendingSessionToken != nil }
 
-    public func tryClaimPending(session: ObjectIdentifier, now: UInt64) -> Bool {
+    /// Claim the single pending-pairing slot.
+    /// - Parameter requireOpenWindow: When false (active QR path), allow a claim
+    ///   even if the Pair New Device window has already closed.
+    public func tryClaimPending(
+        session: ObjectIdentifier,
+        now: UInt64,
+        requireOpenWindow: Bool = true
+    ) -> Bool {
         _ = windowSnapshot(now: now)
-        guard windowSnapshot(now: now).isOpen else { return false }
+        if requireOpenWindow {
+            guard windowSnapshot(now: now).isOpen else { return false }
+        }
         if let existing = pendingSessionToken, existing != session {
             return false
         }

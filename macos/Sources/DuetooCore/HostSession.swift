@@ -208,25 +208,45 @@ public final class HostSession {
 
         buffer.append(data)
 
-        switch state {
-        case .awaitHello:
-            output.merge(handleHello(now: now))
-        case .awaitIdent:
-            output.merge(handleIdent(now: now))
-        case .challenged:
-            output.merge(handleProof(now: now))
-        case .awaitingHostDecision:
-            output.merge(handleAwaitingHostDecisionBytes(now: now))
-        case .offered:
-            output.merge(handleReveal(now: now))
-        case .pendingApproval:
-            output.merge(handlePendingApprovalBytes(now: now))
-        case .acceptSent, .authenticated:
-            break
-        case .streaming:
-            output.merge(handleStreamingBytes())
-        case .closed:
-            break
+        // Drain across state transitions so REVEAL+QR_PROOF in one TCP read
+        // completes the QR one-shot without opening the typed-code panel.
+        var guardCount = 0
+        while !output.closeConnection, state != .closed, guardCount < 8 {
+            guardCount += 1
+            let before = state
+            let beforeCount = buffer.count
+            switch state {
+            case .awaitHello:
+                output.merge(handleHello(now: now))
+            case .awaitIdent:
+                output.merge(handleIdent(now: now))
+            case .challenged:
+                output.merge(handleProof(now: now))
+            case .awaitingHostDecision:
+                output.merge(handleAwaitingHostDecisionBytes(now: now))
+            case .offered:
+                output.merge(handleReveal(now: now))
+            case .pendingApproval:
+                output.merge(handlePendingApprovalBytes(now: now))
+            case .acceptSent, .authenticated:
+                break
+            case .streaming:
+                output.merge(handleStreamingBytes())
+            case .closed:
+                break
+            }
+            if state == before, buffer.count == beforeCount { break }
+            if state == .streaming || state == .acceptSent { break }
+        }
+        // QR one-shot: drop pairing-panel event if we already authenticated.
+        if output.events.contains(where: {
+            if case .authenticated = $0 { return true }
+            return false
+        }) {
+            output.events.removeAll {
+                if case .needsPairingPanel = $0 { return true }
+                return false
+            }
         }
         return output
     }
@@ -514,7 +534,13 @@ public final class HostSession {
         let qrActive = qrSessions?.peekActive(now: now) != nil
         let windowOpen = policy.windowSnapshot(now: now).isOpen
         if windowOpen || qrActive {
-            if !policy.tryClaimPending(session: sessionToken, now: now) {
+            // QR may outlive the pairing window (panel closed / window expired).
+            // Still allow the claim so we don't HERR busy and hang the tablet.
+            if !policy.tryClaimPending(
+                session: sessionToken,
+                now: now,
+                requireOpenWindow: windowOpen
+            ) {
                 return fail(
                     .busy,
                     log: "pairing busy; rejected \(deviceName) \(remoteAddress)",

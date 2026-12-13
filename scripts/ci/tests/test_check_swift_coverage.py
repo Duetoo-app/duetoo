@@ -479,8 +479,10 @@ class AndroidGatedHelperTests(unittest.TestCase):
         mod = self._load()
         globs = mod.gated_file_globs(self.GATES)
         # Spec 010 baseline (10) + Spec 012 protocol/fixture globs
-        # (+ Rev 2 QrPairingPayload + SavedHostsPresenter).
-        self.assertEqual(len(globs), 20)
+        # (+ Rev 2 QrPairingPayload + SavedHostsPresenter
+        #  + multi-device ClientAuthTimeoutPolicy).
+        self.assertEqual(len(globs), 21)
+        self.assertIn("**/protocol/ClientAuthTimeoutPolicy.kt", globs)
         args = mod.diff_cover_include_args(globs)
         # Exactly one --include, followed by every glob (diff-cover store+nargs=+)
         self.assertEqual(args[0], "--include")

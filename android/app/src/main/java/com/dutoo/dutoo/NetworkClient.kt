@@ -2,6 +2,8 @@ package com.dutoo.dutoo
 
 import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.ClientAuthMachine
+import com.dutoo.dutoo.protocol.ClientAuthState
+import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostPinStore
@@ -14,6 +16,7 @@ import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -73,6 +76,8 @@ class NetworkClient(
             return@withContext
         }
         opened.tcpNoDelay = true
+        // Short read timeout so Connecting / WaitingForMac can expire cleanly.
+        opened.soTimeout = 1_000
         val input = DataInputStream(opened.getInputStream())
         val output = DataOutputStream(opened.getOutputStream())
         synchronized(this) {
@@ -99,6 +104,7 @@ class NetworkClient(
             pairingUi = it
             onPairingUi(it)
         }
+        val waitStartedAt = System.currentTimeMillis()
 
         val parser = HostStreamParser()
         val chunk = ByteArray(64 * 1024)
@@ -134,6 +140,8 @@ class NetworkClient(
                         if (!configured) {
                             configured = true
                             isConnected = true
+                            // Streaming reads can block longer once approved.
+                            opened.soTimeout = 0
                             onConfigured(hs)
                         }
                     }
@@ -151,6 +159,27 @@ class NetworkClient(
                     for (video in demux.videoFrames) {
                         onVideoFrame(video)
                     }
+                }
+            } catch (e: SocketTimeoutException) {
+                // Short soTimeout polls while Connecting / WaitingForMac.
+                if (configured) throw e
+                if (ClientAuthTimeoutPolicy.shouldFail(
+                        state = machine.currentState,
+                        elapsedMs = System.currentTimeMillis() - waitStartedAt
+                    )
+                ) {
+                    val timedOut = PairingUiState(
+                        state = ClientAuthState.Failed,
+                        message = ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                        hostAddress = host
+                    )
+                    pairingUi = timedOut
+                    onPairingUi(timedOut)
+                    disconnect()
+                    throw java.io.IOException(
+                        ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                        e
+                    )
                 }
             } catch (e: Exception) {
                 if (isConnected && !closed) {

@@ -230,6 +230,7 @@ class ClientAuthMachine(
     }
 
     val currentPermission: Int get() = permission
+    val currentState: ClientAuthState get() = state
 
     private fun onOffer(payload: ByteArray): ClientAuthOutput {
         if (state != ClientAuthState.WaitingForMac) {
