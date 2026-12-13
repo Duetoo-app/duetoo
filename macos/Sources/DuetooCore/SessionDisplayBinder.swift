@@ -95,6 +95,20 @@ public struct SessionDisplayBinder: Equatable, Sendable {
             }
         }
 
+        // Idempotent rebind (auto-start + onReceiverReady both call bind): never
+        // release+reacquire the same source — that races CGVirtualDisplay destroy.
+        if let existing = bindings[deviceId],
+           existing.mode == mode,
+           existing.canReceiveVideo == canReceiveVideo {
+            return rebindSameMode(
+                existing: existing,
+                deviceId: deviceId,
+                mode: mode,
+                plan: plan,
+                canReceiveVideo: canReceiveVideo
+            )
+        }
+
         var effects: [Effect] = []
         if let existing = bindings[deviceId] {
             effects.append(contentsOf: releaseEffects(for: existing))
@@ -117,6 +131,40 @@ public struct SessionDisplayBinder: Equatable, Sendable {
             effects.append(.notifyMode(deviceId, mode))
         }
         return BindResult(binding: binding, effects: effects, refusalReason: nil)
+    }
+
+    private mutating func rebindSameMode(
+        existing: SessionDisplayBinding,
+        deviceId: Data,
+        mode: DisplayMode,
+        plan: DisplayPlan,
+        canReceiveVideo: Bool
+    ) -> BindResult {
+        var updated = existing
+        updated.plan = plan
+        bindings[deviceId] = updated
+        var effects: [Effect] = []
+        if canReceiveVideo {
+            let sourceId = existing.sourceId
+            if mode == .mirror {
+                let covering = mirrorCoveringPlan()
+                if let current = sourcePlans[sourceId],
+                   MultiClientDisplayPolicy.shouldUpgrade(from: current, to: covering) {
+                    sourcePlans[sourceId] = covering
+                    effects.append(.upgradeSource(sourceId, plan: covering))
+                }
+                effects.append(.requestKeyframe(sourceId))
+            } else {
+                if let current = sourcePlans[sourceId],
+                   MultiClientDisplayPolicy.shouldUpgrade(from: current, to: plan) {
+                    sourcePlans[sourceId] = plan
+                    effects.append(.upgradeSource(sourceId, plan: plan))
+                }
+                effects.append(.requestKeyframe(sourceId))
+            }
+            effects.append(.notifyMode(deviceId, mode))
+        }
+        return BindResult(binding: updated, effects: effects, refusalReason: nil)
     }
 
     public mutating func setMode(

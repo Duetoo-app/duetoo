@@ -12,6 +12,20 @@ private func allocObject(_ className: String) -> AnyObject? {
     return (cls as AnyObject).perform(NSSelectorFromString("alloc"))?.takeUnretainedValue()
 }
 
+/// Outcome of creating a Duetoo virtual display panel.
+struct VirtualDisplayCreateResult: Equatable {
+    var displayID: CGDirectDisplayID?
+    var failureReason: String?
+
+    static func ok(_ id: CGDirectDisplayID) -> VirtualDisplayCreateResult {
+        VirtualDisplayCreateResult(displayID: id, failureReason: nil)
+    }
+
+    static func failed(_ reason: String) -> VirtualDisplayCreateResult {
+        VirtualDisplayCreateResult(displayID: nil, failureReason: reason)
+    }
+}
+
 /// Manages one or more concurrent Duetoo virtual displays (Spec 014).
 class VirtualDisplayManager {
     private struct Panel {
@@ -23,20 +37,23 @@ class VirtualDisplayManager {
     private var panels: [String: Panel] = [:]
     private var savedBuiltInID: CGDirectDisplayID?
     private var savedBuiltInMode: CGDisplayMode?
+    /// Serials must stay unique across recent destroy/recreate races.
+    private var nextSerial: UInt32 = 1
+    private var lastDestroyAt: Date?
 
     deinit {
         removeAllDisplays()
     }
 
-    /// Legacy single-panel API — key `"primary"`, name `"Duetoo"`.
+    /// Legacy single-panel API — key `"primary-mirror"`, name `"Duetoo"`.
     func createDisplay(width: Int, height: Int, scale: Int) -> CGDirectDisplayID? {
-        createDisplay(
+        createDisplayDetailed(
             key: DisplaySourceID.primaryMirror.raw,
             name: DisplayModePolicy.primaryDisplayName,
             width: width,
             height: height,
             scale: scale
-        )
+        ).displayID
     }
 
     /// Creates (or replaces) a named virtual display for a display source key.
@@ -47,37 +64,108 @@ class VirtualDisplayManager {
         height: Int,
         scale: Int
     ) -> CGDirectDisplayID? {
+        createDisplayDetailed(
+            key: key,
+            name: name,
+            width: width,
+            height: height,
+            scale: scale
+        ).displayID
+    }
+
+    /// Same as `createDisplay` but surfaces the underlying private-API failure.
+    func createDisplayDetailed(
+        key: String,
+        name: String,
+        width: Int,
+        height: Int,
+        scale: Int
+    ) -> VirtualDisplayCreateResult {
         removeDisplay(key: key)
+        settleAfterDestroyIfNeeded()
         if panels.isEmpty { rememberBuiltInMode() }
+
+        let attempt = { [self] () -> VirtualDisplayCreateResult in
+            self.attemptCreate(
+                key: key,
+                name: name,
+                width: width,
+                height: height,
+                scale: scale
+            )
+        }
+        let first = attempt()
+        if first.displayID != nil { return first }
+        // WindowServer often returns spawnProxy kr=0x5 if we recreate too soon
+        // after destroy; wait and retry once with a fresh serial.
+        DuetooLog.log(
+            "Virtual display create retry after: \(first.failureReason ?? "unknown")"
+        )
+        Thread.sleep(forTimeInterval: 0.55)
+        return attempt()
+    }
+
+    private func attemptCreate(
+        key: String,
+        name: String,
+        width: Int,
+        height: Int,
+        scale: Int
+    ) -> VirtualDisplayCreateResult {
         let pixelsWide = UInt32(width * scale)
         let pixelsHigh = UInt32(height * scale)
+        let serial = nextSerial
+        nextSerial &+= 1
         DuetooLog.log(
             "Creating virtual display [\(key)] \(name): " +
-            "\(width)x\(height) @ \(scale)x (\(pixelsWide)x\(pixelsHigh))"
+            "\(width)x\(height) @ \(scale)x (\(pixelsWide)x\(pixelsHigh)) " +
+            "serial=\(serial)"
         )
+        guard width > 0, height > 0, scale > 0 else {
+            return .failed("invalid size \(width)x\(height) @\(scale)x")
+        }
         guard let descriptor = makeDescriptor(
             name: name,
             pixelsWide: pixelsWide,
-            pixelsHigh: pixelsHigh
-        ),
-        let display = makeDisplay(descriptor: descriptor),
-        let settings = makeSettings(width: width, height: height, scale: scale),
-        applySettings(settings, to: display),
-        let idNumber = display.value(forKey: "displayID") as? NSNumber else {
-            return nil
+            pixelsHigh: pixelsHigh,
+            serial: serial
+        ) else {
+            return .failed("CGVirtualDisplayDescriptor alloc/init failed")
+        }
+        guard let display = makeDisplay(descriptor: descriptor) else {
+            return .failed(
+                "CGVirtualDisplay initWithDescriptor failed " +
+                "(spawnProxy/WindowServer; often recreate-too-soon after destroy)"
+            )
+        }
+        guard let settings = makeSettings(width: width, height: height, scale: scale) else {
+            return .failed("CGVirtualDisplayMode/Settings alloc failed")
+        }
+        guard applySettings(settings, to: display) else {
+            return .failed(
+                "applySettings failed for \(width)x\(height) @\(scale)x " +
+                "maxPixels=\(pixelsWide)x\(pixelsHigh)"
+            )
+        }
+        guard let idNumber = display.value(forKey: "displayID") as? NSNumber else {
+            return .failed("virtual display missing displayID after applySettings")
         }
         let displayID = CGDirectDisplayID(idNumber.uint32Value)
+        guard displayID != 0 else {
+            return .failed("virtual displayID was 0 after applySettings")
+        }
         panels[key] = Panel(virtualDisplay: display, displayID: displayID, name: name)
         separateDisplays()
         Thread.sleep(forTimeInterval: 0.35)
         DuetooLog.log("Virtual display [\(key)] created id=\(displayID)")
-        return displayID
+        return .ok(displayID)
     }
 
     private func makeDescriptor(
         name: String,
         pixelsWide: UInt32,
-        pixelsHigh: UInt32
+        pixelsHigh: UInt32,
+        serial: UInt32
     ) -> NSObject? {
         guard let alloc = allocObject("CGVirtualDisplayDescriptor"),
               let descriptor = (alloc.perform(NSSelectorFromString("init")))?
@@ -95,9 +183,10 @@ class VirtualDisplayManager {
             )),
             forKey: "sizeInMillimeters"
         )
-        descriptor.setValue(NSNumber(value: 0x4D4C), forKey: "productID")
-        descriptor.setValue(NSNumber(value: 0x4D4C), forKey: "vendorID")
-        descriptor.setValue(NSNumber(value: UInt32(panels.count + 1)), forKey: "serialNum")
+        // Distinct vendor/product from accidental collisions with other tools.
+        descriptor.setValue(NSNumber(value: 0x4455), forKey: "productID") // 'DU'
+        descriptor.setValue(NSNumber(value: 0x544F), forKey: "vendorID") // 'TO'
+        descriptor.setValue(NSNumber(value: serial), forKey: "serialNum")
         descriptor.setValue(DispatchQueue.main, forKey: "queue")
         return descriptor
     }
@@ -153,6 +242,7 @@ class VirtualDisplayManager {
 
     func removeDisplay(key: String) {
         guard panels.removeValue(forKey: key) != nil else { return }
+        lastDestroyAt = Date()
         DuetooLog.log("Removing virtual display [\(key)]")
         if panels.isEmpty {
             restoreBuiltInMode()
@@ -168,6 +258,7 @@ class VirtualDisplayManager {
             panels.removeValue(forKey: key)
         }
         if !keys.isEmpty {
+            lastDestroyAt = Date()
             DuetooLog.log("Removing all virtual displays (\(keys.count))")
             restoreBuiltInMode()
         }
@@ -189,6 +280,15 @@ class VirtualDisplayManager {
 
     var allDisplayIDs: [CGDirectDisplayID] {
         panels.values.map(\.displayID)
+    }
+
+    private func settleAfterDestroyIfNeeded() {
+        guard let lastDestroyAt else { return }
+        let elapsed = Date().timeIntervalSince(lastDestroyAt)
+        let need: TimeInterval = 0.45
+        if elapsed < need {
+            Thread.sleep(forTimeInterval: need - elapsed)
+        }
     }
 
     private func rememberBuiltInMode() {

@@ -127,25 +127,38 @@ final class DisplayPipelineHub {
             upgrade(sourceId: sourceId, plan: plan)
             return
         }
-        let name: String
-        if sourceId.isPrimaryMirror {
-            name = DisplayModePolicy.primaryDisplayName
-        } else {
-            let deviceId = binder.allBindings()
-                .first { $0.sourceId == sourceId }?.deviceId
-            let deviceName = deviceId.flatMap { deviceNames[$0] } ?? "Device"
-            name = DisplayModePolicy.extendDisplayName(deviceName: deviceName)
-        }
-        guard let displayID = virtualDisplayManager.createDisplay(
+        let name = displayName(for: sourceId)
+        let created = virtualDisplayManager.createDisplayDetailed(
             key: sourceId.raw,
             name: name,
             width: plan.logicalWidth,
             height: plan.logicalHeight,
             scale: plan.scale
-        ) else {
-            onAlert("Failed to create virtual display for \(name)")
+        )
+        guard let displayID = created.displayID else {
+            let detail = created.failureReason ?? "unknown error"
+            DuetooLog.log("Failed virtual display for \(name): \(detail)")
+            onAlert("Failed to create virtual display for \(name): \(detail)")
             return
         }
+        startPipeline(sourceId: sourceId, displayID: displayID, plan: plan)
+    }
+
+    private func displayName(for sourceId: DisplaySourceID) -> String {
+        if sourceId.isPrimaryMirror {
+            return DisplayModePolicy.primaryDisplayName
+        }
+        let deviceId = binder.allBindings()
+            .first { $0.sourceId == sourceId }?.deviceId
+        let deviceName = deviceId.flatMap { deviceNames[$0] } ?? "Device"
+        return DisplayModePolicy.extendDisplayName(deviceName: deviceName)
+    }
+
+    private func startPipeline(
+        sourceId: DisplaySourceID,
+        displayID: CGDirectDisplayID,
+        plan: DisplayPlan
+    ) {
         sessionGeneration += 1
         let generation = sessionGeneration
         let capture = makeCapture(displayID, generation)
