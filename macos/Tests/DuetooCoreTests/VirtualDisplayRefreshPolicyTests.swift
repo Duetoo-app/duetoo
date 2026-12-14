@@ -49,5 +49,15 @@ final class VirtualDisplayRefreshPolicyTests: XCTestCase {
                 isPrimaryMirror: false
             )
         )
+        XCTAssertFalse(
+            VirtualDisplayRefreshPolicy.needsArtificialRefresh(
+                sourceIsMirror: true
+            )
+        )
+        XCTAssertTrue(
+            VirtualDisplayRefreshPolicy.needsArtificialRefresh(
+                sourceIsMirror: false
+            )
+        )
     }
 }

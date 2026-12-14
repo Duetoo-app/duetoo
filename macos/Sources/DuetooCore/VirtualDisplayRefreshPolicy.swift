@@ -26,6 +26,12 @@ public enum VirtualDisplayRefreshPolicy {
     public static func needsArtificialRefresh(
         isPrimaryMirror: Bool
     ) -> Bool {
+        // Extend virtual panels need artificial refresh; Mirror captures main.
         !isPrimaryMirror
+    }
+
+    /// Spec 016 Phase D — per-session Mirror sources also capture main.
+    public static func needsArtificialRefresh(sourceIsMirror: Bool) -> Bool {
+        !sourceIsMirror
     }
 }
