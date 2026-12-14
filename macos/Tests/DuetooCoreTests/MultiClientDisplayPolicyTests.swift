@@ -41,14 +41,14 @@ final class MultiClientDisplayPolicyTests: XCTestCase {
     func test_plansFromHellosMatchCovering() {
         let hellos = [
             HelloMessage(
-                version: 2,
+                version: 3,
                 widthPx: 1080,
                 heightPx: 2400,
                 densityDpi: 480,
                 profiles: []
             ),
             HelloMessage(
-                version: 2,
+                version: 3,
                 widthPx: 2800,
                 heightPx: 1752,
                 densityDpi: 280,

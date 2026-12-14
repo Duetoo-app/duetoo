@@ -1,0 +1,72 @@
+{
+    "version": 3,
+    "suiteId": 1,
+    "labels": {
+        "root": "DUETOO-v3/root",
+        "reconnectSession": "DUETOO-v3/reconnect-session",
+        "keyHostToDevice": "DUETOO-v3/key-host-to-device",
+        "keyDeviceToHost": "DUETOO-v3/key-device-to-host",
+        "nonceSalt": "DUETOO-v3/nonce-salt"
+    },
+    "types": {
+        "CRYPTO_ON": 13,
+        "KEY_OFFER": 14,
+        "KEY_CONFIRM": 16
+    },
+    "ids": {
+        "deviceId": "0102030405060708090a0b0c0d0e0f10",
+        "hostId": "1112131415161718191a1b1c1d1e1f20",
+        "nonceC": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0",
+        "nonceH": "d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0",
+        "sessionKeyK": "8127cecf7fe632a94d6a8f502e5fa9013e62d75eda4e203faa6667101f87cf4d"
+    },
+    "keys": {
+        "ephCPriv": "0000000000000000000000000000000000000000000000000000000000000010",
+        "ephCPub": "0476a94d138a6b41858b821c629836315fcd28392eff6ca038a5eb4787e1277c6ea985fe61341f260e6cb0a1b5e11e87208599a0040fc78baa0e9ddd724b8c5110",
+        "ephHPriv": "0000000000000000000000000000000000000000000000000000000000000020",
+        "ephHPub": "042377c7d690a242ca6c45074e8ea5beefaa557fd5b68371d9d1475bd52a7ed0e147a13fb98413a4393f8d90e9bf901b7e6658a6cdecf46716e7c067b1ddb8d2b2",
+        "ecdhZ": "04c490528be759e4e8897bbd818d459aa416b9ae0b3c5dfc3469cea39f3f98de"
+    },
+    "derived": {
+        "kRootFirstPair": "738bbb9c7c940fd20b795d239ffd0040ed26f1b00332108d104df06f1da405d7",
+        "kRootReconnect": "3fe5a27664b37cf104117eb821d1389019f0af702c16d1df5120d750d561e95f",
+        "keyHostToDevice": "8aa91c4148b09d8cdb4b71fc71b22d6ce0463470c9580c9aea7f60d9295bbc67",
+        "keyDeviceToHost": "5d04d329dec13dbe44b7ccebdbd58ba891fdbbc923688be8ee358e5b7e6c795c",
+        "nonceSaltHostToDevice": "743ef2a1",
+        "nonceSaltDeviceToHost": "3d41ab96",
+        "reconnectKeyHostToDevice": "8d3d445fe215c9d962ad6bb4f414be179f1c96b3f024e280c8b9ab6309b0d497",
+        "reconnectKeyDeviceToHost": "c1968225a88ba8e6ea482c4a993a4112b92129adb09211d6ca097c0a740aefc4",
+        "reconnectNonceSaltHostToDevice": "d78ba9c8",
+        "reconnectNonceSaltDeviceToHost": "9d519fed"
+    },
+    "plaintexts": {
+        "vidfAnnexB": "000000016742001eaa",
+        "touch13": "003f0000003e8000003f800000",
+        "permissionUpdate": "01"
+    },
+    "aead": {
+        "vidfNonce0": "743ef2a10000000000000000",
+        "vidfCiphertextAndTag": "e288d25b8e0050579ca449b9827ec8559122bf76865e01fa9d",
+        "touchNonce0": "3d41ab960000000000000000",
+        "touchCiphertextAndTag": "b146b5a93f2cc51ad0871afffab600d233598c9fbd4ac307545f371c48",
+        "permissionNonce1": "743ef2a10000000000000001",
+        "permissionCiphertextAndTag": "e39bb02681b54402234bc35bafb7dff0f4"
+    },
+    "frames": {
+        "CRYPTO_ON_HOST": "444155540d00020101",
+        "CRYPTO_ON_DEVICE": "444155540d00020102",
+        "KEY_OFFER": "444155540e0041042377c7d690a242ca6c45074e8ea5beefaa557fd5b68371d9d1475bd52a7ed0e147a13fb98413a4393f8d90e9bf901b7e6658a6cdecf46716e7c067b1ddb8d2b2",
+        "KEY_CONFIRM": "444155541000410476a94d138a6b41858b821c629836315fcd28392eff6ca038a5eb4787e1277c6ea985fe61341f260e6cb0a1b5e11e87208599a0040fc78baa0e9ddd724b8c5110",
+        "VIDF_ENCRYPTED": "5649444600000025743ef2a10000000000000000e288d25b8e0050579ca449b9827ec8559122bf76865e01fa9d",
+        "ETCH_ENCRYPTED": "4554434800293d41ab960000000000000000b146b5a93f2cc51ad0871afffab600d233598c9fbd4ac307545f371c48",
+        "PERMISSION_UPDATE_ENCRYPTED": "4441555415001d743ef2a10000000000000001e39bb02681b54402234bc35bafb7dff0f4"
+    },
+    "sequence": [
+        "HELLO_v3",
+        "IDENT_through_ACCEPT_or_CHALLENGE_PROOF",
+        "KEY_OFFER_KEY_CONFIRM_if_trusted_reconnect",
+        "CRYPTO_ON_both",
+        "HACK_cleartext",
+        "encrypted_VIDF_ETCH_DAUT"
+    ]
+}

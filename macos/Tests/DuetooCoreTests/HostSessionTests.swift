@@ -9,10 +9,12 @@ final class HostSessionTests: XCTestCase {
     private var incoming: IncomingRequestPolicy!
     private var identity: HostIdentity!
     private var vectors: PairingVectors!
+    private var transport: TransportVectors!
     private var now: UInt64 = 1_000_000_000
 
     override func setUpWithError() throws {
         vectors = try PairingVectorLoader.load()
+        transport = try TransportVectorLoader.load()
         crypto = ScriptedCrypto()
         store = InMemoryTrustedDeviceStore()
         policy = PairingPolicy()
@@ -51,6 +53,24 @@ final class HostSessionTests: XCTestCase {
         )
         XCTAssertNil(session.hello)
         XCTAssertFalse(session.isReady)
+    }
+
+    func test_v2HelloRejectedOnV3Host() {
+        let session = makeSession()
+        let hello = Handshake.encodeHello(HelloMessage(
+            version: 2,
+            widthPx: 1920,
+            heightPx: 1080,
+            densityDpi: 160,
+            profiles: [AvcProfile(profile: 100, level: 40)]
+        ))
+        let out = session.receive(hello, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(
+            out.framesToSend.first.map { [UInt8]($0) },
+            herrBytes(code: 1)
+        )
+        XCTAssertFalse(session.canReceiveVideo)
     }
 
     func test_unknownDeviceWhenPausedGetsHerr0003() {
@@ -124,10 +144,13 @@ final class HostSessionTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(outcome.result, .accepted)
+        XCTAssertEqual(session.state, .awaitingCryptoAck)
+        XCTAssertFalse(session.canReceiveVideo)
+        let finished = completeTransport(session)
         XCTAssertTrue(session.canReceiveVideo)
         XCTAssertTrue(session.isReady)
         XCTAssertTrue(
-            outcome.output.events.contains(where: {
+            finished.events.contains(where: {
                 if case .authenticated = $0 { return true }
                 return false
             })
@@ -302,9 +325,32 @@ final class HostSessionTests: XCTestCase {
         XCTAssertEqual(session.state, .challenged)
         // Build a fresh valid PROOF against challenge nonce
         let proof = try makeProof(for: session)
+        crypto.enqueuePrivateKey(transport.keys.ephHPriv.hexData)
         out.merge(session.receive(proof, now: now))
+        XCTAssertEqual(session.state, .awaitingKeyConfirm)
+        XCTAssertFalse(session.canReceiveVideo)
+        out.merge(completeTransport(session))
         XCTAssertTrue(session.canReceiveVideo)
         XCTAssertEqual(session.permission, .control)
+    }
+
+    func test_trustedReconnectWithoutKeyConfirmNeverStreams() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession()
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV2(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        crypto.enqueuePrivateKey(transport.keys.ephHPriv.hexData)
+        _ = session.receive(try makeProof(for: session), now: now)
+        XCTAssertEqual(session.state, .awaitingKeyConfirm)
+        XCTAssertFalse(session.canReceiveVideo)
+        XCTAssertNil(session.encodeVideoPacket(Data([0x00])))
     }
 
     func test_trustedWrongKeyFails() throws {
@@ -405,9 +451,24 @@ final class HostSessionTests: XCTestCase {
             remember: false,
             now: now
         )
-        let out = session.receive(makeTouchPacket(), now: now)
+        _ = completeTransport(session)
+        let out = session.receive(makeEncryptedTouch(counter: 0), now: now)
         XCTAssertTrue(out.touches.isEmpty)
         XCTAssertTrue(session.canReceiveVideo)
+    }
+
+    func test_cleartextTouchAfterCryptoFailsClosed() {
+        let session = pairedPending()
+        _ = session.submitCode(
+            PairingCrypto.formatSAS(vectors.derived.sas),
+            permission: .control,
+            remember: false,
+            now: now
+        )
+        _ = completeTransport(session)
+        let out = session.receive(makeTouchPacket(), now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertTrue(out.touches.isEmpty)
     }
 
     func test_permissionChangeAppliesToNextPacket() {
@@ -418,6 +479,7 @@ final class HostSessionTests: XCTestCase {
             remember: false,
             now: now
         )
+        _ = completeTransport(session)
         let change = session.setPermission(.control)
         XCTAssertTrue(
             change.events.contains(where: {
@@ -425,7 +487,7 @@ final class HostSessionTests: XCTestCase {
                 return false
             })
         )
-        let out = session.receive(makeTouchPacket(), now: now)
+        let out = session.receive(makeEncryptedTouch(counter: 0), now: now)
         XCTAssertEqual(out.touches.count, 1)
         let down = session.setPermission(.viewOnly)
         XCTAssertTrue(
@@ -444,6 +506,7 @@ final class HostSessionTests: XCTestCase {
             remember: true,
             now: now
         )
+        _ = completeTransport(session)
         XCTAssertNotNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
         let outcome = session.forgetAndDisconnect(now: now)
         XCTAssertTrue(outcome.output.closeConnection)
@@ -466,7 +529,9 @@ final class HostSessionTests: XCTestCase {
         _ = session.receive(helloV2(), now: now)
         _ = session.receive(vectors.frames.IDENT.hexData, now: now)
         let proof = try makeProof(for: session)
+        crypto.enqueuePrivateKey(transport.keys.ephHPriv.hexData)
         _ = session.receive(proof, now: now)
+        _ = completeTransport(session)
         XCTAssertTrue(session.canReceiveVideo)
 
         store.deleteFails = true
@@ -612,6 +677,7 @@ final class HostSessionTests: XCTestCase {
             remember: false,
             now: now
         )
+        _ = completeTransport(session)
         let out = session.disconnect(reason: .disconnectedByMac)
         XCTAssertTrue(
             out.events.contains(where: {
@@ -884,6 +950,7 @@ final class HostSessionTests: XCTestCase {
             remember: true,
             now: now
         )
+        _ = completeTransport(session)
         _ = session.setPermission(.control)
         XCTAssertEqual(
             try store.get(deviceId: vectors.ids.deviceId.hexData)?.permission,
@@ -899,6 +966,7 @@ final class HostSessionTests: XCTestCase {
             remember: false,
             now: now
         )
+        _ = completeTransport(session)
         let abort = AuthFrames.encodeAbort(.userCancelled)
         let out = session.receive(abort, now: now)
         XCTAssertTrue(out.closeConnection)
@@ -913,6 +981,7 @@ final class HostSessionTests: XCTestCase {
             remember: false,
             now: now
         )
+        _ = completeTransport(session)
         // DAUT magic with truncated/invalid frame.
         var junk = Data()
         junk.append(contentsOf: [0x44, 0x41, 0x55, 0x54, 0xFF, 0x00, 0x01, 0x00])
@@ -1003,6 +1072,8 @@ final class HostSessionTests: XCTestCase {
         )
         let out = session.receive(frame, now: now)
         XCTAssertFalse(out.closeConnection)
+        XCTAssertEqual(session.state, .awaitingCryptoAck)
+        _ = completeTransport(session)
         XCTAssertTrue(session.canReceiveVideo)
         XCTAssertTrue(session.isReady)
         XCTAssertNil(qrStore.active)
@@ -1118,6 +1189,7 @@ final class HostSessionTests: XCTestCase {
             sessionToken: token,
             identity: identity,
             crypto: crypto,
+            aead: crypto,
             store: store,
             policy: policy,
             incoming: incoming,
@@ -1129,7 +1201,7 @@ final class HostSessionTests: XCTestCase {
 
     private func helloV2() -> Data {
         Handshake.encodeHello(HelloMessage(
-            version: 2,
+            version: 3,
             widthPx: 2560,
             heightPx: 1600,
             densityDpi: 280,
@@ -1178,6 +1250,44 @@ final class HostSessionTests: XCTestCase {
         appendFloat(0.5)
         appendFloat(1.0)
         return data
+    }
+
+    @discardableResult
+    private func completeTransport(_ session: HostSession) -> HostSessionOutput {
+        var out = HostSessionOutput()
+        if session.state == .awaitingKeyConfirm {
+            out.merge(
+                session.receive(transport.frames.KEY_CONFIRM.hexData, now: now)
+            )
+        }
+        if session.state == .awaitingCryptoAck {
+            out.merge(
+                session.receive(transport.frames.CRYPTO_ON_DEVICE.hexData, now: now)
+            )
+        }
+        return out
+    }
+
+    private func makeEncryptedTouch(counter: UInt64) -> Data {
+        let kRoot = TransportCrypto.rootFromSessionKey(
+            crypto: crypto,
+            sessionKey: vectors.derived.sessionKeyK.hexData
+        )
+        let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
+        let device = SessionCryptoState(
+            schedule: schedule,
+            aead: crypto,
+            roleIsHost: false
+        )
+        // Advance send counter to the requested value.
+        for _ in 0..<counter {
+            _ = try? device.seal(kind: .touch, plaintext: makeTouchPacket())
+        }
+        let sealed = try! device.seal(kind: .touch, plaintext: makeTouchPacket())
+        return EncryptedRecord.encodeTouch(
+            nonce: sealed.nonce,
+            ciphertextAndTag: sealed.ciphertextAndTag
+        )
     }
 
     private func herrBytes(code: UInt16) -> [UInt8] {

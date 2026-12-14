@@ -10,10 +10,12 @@ final class InterimReviewB1B3Tests: XCTestCase {
     private var incoming: IncomingRequestPolicy!
     private var identity: HostIdentity!
     private var vectors: PairingVectors!
+    private var transport: TransportVectors!
     private var now: UInt64 = 1_000_000_000
 
     override func setUpWithError() throws {
         vectors = try PairingVectorLoader.load()
+        transport = try TransportVectorLoader.load()
         crypto = ScriptedCrypto()
         store = InMemoryTrustedDeviceStore()
         policy = PairingPolicy()
@@ -197,6 +199,7 @@ final class InterimReviewB1B3Tests: XCTestCase {
             )
         )
         let ok = session2.receive(good, now: now)
+        _ = completeTransport(session2)
         XCTAssertTrue(session2.canReceiveVideo)
         XCTAssertFalse(ok.closeConnection)
         XCTAssertNil(qrStore.active)
@@ -236,6 +239,7 @@ final class InterimReviewB1B3Tests: XCTestCase {
             )
         )
         _ = session.receive(frame, now: now)
+        _ = completeTransport(session)
         XCTAssertTrue(session.canReceiveVideo)
         XCTAssertEqual(session.permission, .control)
         XCTAssertNil(try store.get(deviceId: vectors.ids.deviceId.hexData))
@@ -243,6 +247,19 @@ final class InterimReviewB1B3Tests: XCTestCase {
     }
 
     // MARK: - Helpers
+
+
+    @discardableResult
+    private func completeTransport(_ session: HostSession) -> HostSessionOutput {
+        var out = HostSessionOutput()
+        if session.state == .awaitingKeyConfirm {
+            out.merge(session.receive(transport.frames.KEY_CONFIRM.hexData, now: now))
+        }
+        if session.state == .awaitingCryptoAck {
+            out.merge(session.receive(transport.frames.CRYPTO_ON_DEVICE.hexData, now: now))
+        }
+        return out
+    }
 
     private func makeSession(
         token: ObjectIdentifier = ObjectIdentifier(NSObject()),
@@ -254,6 +271,7 @@ final class InterimReviewB1B3Tests: XCTestCase {
             sessionToken: token,
             identity: identity,
             crypto: crypto,
+            aead: crypto,
             store: store,
             policy: policy,
             incoming: incoming,
@@ -264,7 +282,7 @@ final class InterimReviewB1B3Tests: XCTestCase {
 
     private func helloV2() -> Data {
         Handshake.encodeHello(HelloMessage(
-            version: 2,
+            version: 3,
             widthPx: 2560,
             heightPx: 1600,
             densityDpi: 280,

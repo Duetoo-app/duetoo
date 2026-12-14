@@ -3,7 +3,7 @@ import DuetooCore
 import DuetooCrypto
 
 /// Wraps CryptoKit with scripted `randomBytes` / `generatePrivateKey` for tests.
-final class ScriptedCrypto: PairingCryptoProvider {
+final class ScriptedCrypto: PairingCryptoProvider, AeadCryptoProvider {
     private let inner = CryptoKitPairingProvider()
     private var randomQueue: [Data] = []
     private var privateKeyQueue: [Data] = []
@@ -64,5 +64,33 @@ final class ScriptedCrypto: PairingCryptoProvider {
     func verify(publicKey: Data, message: Data, signature: Data) -> Bool {
         if verifyAlwaysFalse { return false }
         return inner.verify(publicKey: publicKey, message: message, signature: signature)
+    }
+
+    func sealChaChaPoly(
+        key: Data,
+        nonce: Data,
+        plaintext: Data,
+        aad: Data
+    ) throws -> Data {
+        try inner.sealChaChaPoly(
+            key: key,
+            nonce: nonce,
+            plaintext: plaintext,
+            aad: aad
+        )
+    }
+
+    func openChaChaPoly(
+        key: Data,
+        nonce: Data,
+        ciphertextAndTag: Data,
+        aad: Data
+    ) throws -> Data {
+        try inner.openChaChaPoly(
+            key: key,
+            nonce: nonce,
+            ciphertextAndTag: ciphertextAndTag,
+            aad: aad
+        )
     }
 }

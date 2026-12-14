@@ -190,7 +190,7 @@ final class AuthFramesTests: XCTestCase {
         )
 
         let herr = AuthFrames.encodeHerr(
-            version: 2,
+            version: 3,
             code: .pairingClosed
         )
         XCTAssertFalse(herr.isEmpty)

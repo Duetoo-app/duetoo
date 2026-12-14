@@ -14,7 +14,13 @@ public enum AuthFrames {
         case qrProof = 0x04
         /// Spec 014 host→client Mirror/Extend notify (no HELLO bump).
         case displayMode = 0x0C
+        /// Spec 015 — traffic AEAD confirm (ChaCha20-Poly1305).
+        case cryptoOn = 0x0D
+        /// Spec 015 — trusted-reconnect host ephemeral ECDH offer.
+        case keyOffer = 0x0E
         case abort = 0x0F
+        /// Spec 015 — trusted-reconnect device ephemeral ECDH confirm.
+        case keyConfirm = 0x10
         case offer = 0x11
         case accept = 0x12
         case challenge = 0x13

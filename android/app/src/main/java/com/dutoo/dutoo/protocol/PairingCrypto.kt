@@ -52,7 +52,9 @@ object PairingCrypto {
         info: ByteArray,
         length: Int = 32
     ): ByteArray {
-        val prk = hmacSha256(salt, ikm)
+        // RFC 5869: empty salt → HashLen zeros (JCA rejects empty SecretKeySpec).
+        val effectiveSalt = if (salt.isEmpty()) ByteArray(32) else salt
+        val prk = hmacSha256(effectiveSalt, ikm)
         var t = ByteArray(0)
         var okm = ByteArray(0)
         var counter = 1

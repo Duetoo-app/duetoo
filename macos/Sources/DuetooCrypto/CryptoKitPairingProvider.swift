@@ -3,8 +3,8 @@ import CryptoKit
 import Security
 import DuetooCore
 
-/// CryptoKit implementation of `PairingCryptoProvider` (macOS).
-public final class CryptoKitPairingProvider: PairingCryptoProvider {
+/// CryptoKit implementation of pairing + AEAD (macOS).
+public final class CryptoKitPairingProvider: PairingCryptoProvider, AeadCryptoProvider {
     public init() {}
 
     public func sha256(_ data: Data) -> Data {
@@ -94,4 +94,50 @@ public final class CryptoKitPairingProvider: PairingCryptoProvider {
         key.rawRepresentation
     }
 
+    public func sealChaChaPoly(
+        key: Data,
+        nonce: Data,
+        plaintext: Data,
+        aad: Data
+    ) throws -> Data {
+        guard key.count == 32, nonce.count == 12 else {
+            throw TransportCryptoError.invalidKey
+        }
+        let symmetric = SymmetricKey(data: key)
+        let chaChaNonce = try ChaChaPoly.Nonce(data: nonce)
+        let box = try ChaChaPoly.seal(
+            plaintext,
+            using: symmetric,
+            nonce: chaChaNonce,
+            authenticating: aad
+        )
+        return box.ciphertext + box.tag
+    }
+
+    public func openChaChaPoly(
+        key: Data,
+        nonce: Data,
+        ciphertextAndTag: Data,
+        aad: Data
+    ) throws -> Data {
+        guard key.count == 32, nonce.count == 12,
+              ciphertextAndTag.count >= 16 else {
+            throw TransportCryptoError.openFailed
+        }
+        let symmetric = SymmetricKey(data: key)
+        let chaChaNonce = try ChaChaPoly.Nonce(data: nonce)
+        // Copy slices — CryptoKit may trap on non-contiguous Data views.
+        let tag = Data(ciphertextAndTag.suffix(16))
+        let ciphertext = Data(ciphertextAndTag.dropLast(16))
+        do {
+            let box = try ChaChaPoly.SealedBox(
+                nonce: chaChaNonce,
+                ciphertext: ciphertext,
+                tag: tag
+            )
+            return try ChaChaPoly.open(box, using: symmetric, authenticating: aad)
+        } catch {
+            throw TransportCryptoError.openFailed
+        }
+    }
 }

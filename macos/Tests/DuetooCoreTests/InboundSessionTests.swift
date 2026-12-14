@@ -6,7 +6,7 @@ final class InboundSessionTests: XCTestCase {
         let session = InboundSession()
         XCTAssertFalse(session.isReady)
         let hello = Handshake.encodeHello(HelloMessage(
-            version: 2,
+            version: 3,
             widthPx: 1280,
             heightPx: 720,
             densityDpi: 160,

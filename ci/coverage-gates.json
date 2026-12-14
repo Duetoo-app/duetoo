@@ -65,7 +65,13 @@
             "com.dutoo.dutoo.protocol.SavedHost*",
             "com.dutoo.dutoo.protocol.SavedHostRow*",
             "com.dutoo.dutoo.protocol.HostTransport*",
-            "com.dutoo.dutoo.protocol.PairingClientCopy*"
+            "com.dutoo.dutoo.protocol.PairingClientCopy*",
+            "com.dutoo.dutoo.protocol.TransportCrypto*",
+            "com.dutoo.dutoo.protocol.EncryptedRecord*",
+            "com.dutoo.dutoo.protocol.TransportFrames*",
+            "com.dutoo.dutoo.protocol.TrafficKeySchedule*",
+            "com.dutoo.dutoo.protocol.TransportDirection*",
+            "com.dutoo.dutoo.protocol.EncryptedRecordKind*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -87,6 +93,7 @@
             "**/protocol/InMemoryStores.kt",
             "**/protocol/QrPairingPayload.kt",
             "**/protocol/SavedHostsPresenter.kt",
+            "**/protocol/TransportCrypto.kt",
             "**/protocol/fixtures/**",
             "protocol/fixtures/**"
           ],

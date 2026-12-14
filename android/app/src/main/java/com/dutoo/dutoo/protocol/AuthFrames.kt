@@ -16,7 +16,16 @@ object AuthFrames {
 
         /** Spec 014 host→client Mirror/Extend notify. */
         const val DISPLAY_MODE: Int = 0x0C
+
+        /** Spec 015 — traffic AEAD confirm. */
+        const val CRYPTO_ON: Int = 0x0D
+
+        /** Spec 015 — trusted-reconnect host ephemeral ECDH. */
+        const val KEY_OFFER: Int = 0x0E
         const val ABORT: Int = 0x0F
+
+        /** Spec 015 — trusted-reconnect device ephemeral ECDH. */
+        const val KEY_CONFIRM: Int = 0x10
         const val OFFER: Int = 0x11
         const val ACCEPT: Int = 0x12
         const val CHALLENGE: Int = 0x13
@@ -84,6 +93,7 @@ object AuthFrames {
         if (data.size < 7 + length) return Decode.NeedMore
         if (type !in setOf(
                 Type.IDENT, Type.REVEAL, Type.PROOF, Type.QR_PROOF, Type.DISPLAY_MODE,
+                Type.CRYPTO_ON, Type.KEY_OFFER, Type.KEY_CONFIRM,
                 Type.ABORT,
                 Type.OFFER, Type.ACCEPT, Type.CHALLENGE, Type.AUTH_OK,
                 Type.PERMISSION_UPDATE, Type.SESSION_END

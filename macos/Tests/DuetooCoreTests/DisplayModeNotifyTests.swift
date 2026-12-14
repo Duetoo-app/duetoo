@@ -30,9 +30,9 @@ final class DisplayModeNotifyTests: XCTestCase {
     }
 
     func test_decodeUnknownSubtypeStillRejectsUnknown_notDisplayMode() {
-        // 0x0D is unused — decode must reject so demux can skip safely.
+        // 0x05 is unused (0x0D is Spec 015 CRYPTO_ON) — reject unknown subtypes.
         var data = Data()
-        data.append(contentsOf: [0x44, 0x41, 0x55, 0x54, 0x0D, 0x00, 0x01, 0x00])
+        data.append(contentsOf: [0x44, 0x41, 0x55, 0x54, 0x05, 0x00, 0x01, 0x00])
         if case .frame = AuthFrames.decode(data) {
             XCTFail("unknown subtype must not decode as a frame")
         }

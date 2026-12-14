@@ -44,6 +44,30 @@ class ClientAuthMachineTest {
         )
     }
 
+    private fun loadTransport(): JSONObject {
+        var dir = File("").absoluteFile
+        repeat(8) {
+            val candidate = File(dir, "protocol/fixtures/transport-v3.json")
+            if (candidate.exists()) return JSONObject(candidate.readText())
+            dir = dir.parentFile ?: return@repeat
+        }
+        val alt = File("../../protocol/fixtures/transport-v3.json")
+        require(alt.exists()) { "transport-v3.json not found" }
+        return JSONObject(alt.readText())
+    }
+
+    private fun completeCrypto(machine: ClientAuthMachine): ClientAuthOutput {
+        return machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.CRYPTO_ON,
+                TransportFrames.CryptoOn(
+                    TransportCrypto.SUITE_CHACHA,
+                    TransportCrypto.ROLE_HOST
+                ).encode()
+            )
+        )
+    }
+
     /** Machine with vector ephC + nonceC so OFFER/ACCEPT KATs apply. */
     private fun vectorMachine(
         pins: HostPinStore = InMemoryHostPinStore()
@@ -85,7 +109,7 @@ class ClientAuthMachineTest {
 
     private fun completeVectorOffer(machine: ClientAuthMachine): ClientAuthOutput {
         val v = load()
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         return machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
@@ -95,7 +119,7 @@ class ClientAuthMachineTest {
     }
 
     @Test
-    fun startSendsHelloV2AndIdent() {
+    fun startSendsHelloV3AndIdent() {
         val machine = ClientAuthMachine(
             SoftDeviceKeyStore(),
             InMemoryHostPinStore(),
@@ -108,7 +132,7 @@ class ClientAuthMachineTest {
         assertEquals(2, out.framesToSend.size)
         assertEquals(0x48, out.framesToSend[0][0].toInt() and 0xFF)
         assertEquals(0x00.toByte(), out.framesToSend[0][4])
-        assertEquals(0x02.toByte(), out.framesToSend[0][5])
+        assertEquals(0x03.toByte(), out.framesToSend[0][5])
         val ident = AuthFrames.decode(out.framesToSend[1]) as AuthFrames.Decode.Ok
         assertEquals(AuthFrames.Type.IDENT, ident.frame.type)
         assertEquals(ClientAuthState.WaitingForMac, out.ui?.state)
@@ -146,7 +170,7 @@ class ClientAuthMachineTest {
             ids.getString("name"),
             "10.0.0.5"
         )
-        val begun = machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        val begun = machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val identFrame = AuthFrames.decode(begun.framesToSend[1]) as AuthFrames.Decode.Ok
         val ident = AuthFrames.Ident.decode(identFrame.frame.payload)!!
         val nonceH = PairingCrypto.randomBytes(32)
@@ -172,11 +196,24 @@ class ClientAuthMachineTest {
                 byteArrayOf(DevicePermission.CONTROL.toByte(), 1)
             )
         )
-        assertEquals(ClientAuthState.Approved, authOk.ui?.state)
+        assertEquals(ClientAuthState.WaitingForMac, authOk.ui?.state)
         assertEquals(DevicePermission.CONTROL, machine.currentPermission)
         assertFalse(authOk.ui!!.showViewOnlyChip)
 
-        // After AUTH_OK (authenticated), HACK is allowed.
+        val t = loadTransport()
+        val keyOffer = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.KEY_OFFER,
+                hex(t.getJSONObject("keys").getString("ephHPub"))
+            )
+        )
+        assertEquals(1, keyOffer.framesToSend.size)
+        val confirm = AuthFrames.decode(keyOffer.framesToSend[0]) as AuthFrames.Decode.Ok
+        assertEquals(AuthFrames.Type.KEY_CONFIRM, confirm.frame.type)
+        val cryptoOn = completeCrypto(machine)
+        assertEquals(1, cryptoOn.framesToSend.size)
+        assertTrue(machine.isTransportReady)
+
         val hack = machine.onHack(HandshakeReply.Config(1920, 1080, 100, 40, 30))
         assertFalse(hack.abort)
         assertEquals(ClientAuthState.Approved, hack.ui?.state)
@@ -185,24 +222,43 @@ class ClientAuthMachineTest {
 
     @Test
     fun permissionUpdateAndSessionEndAndCancel() {
-        val machine = ClientAuthMachine(
-            SoftDeviceKeyStore(),
-            InMemoryHostPinStore(),
-            "Tab",
-            "1.1.1.1"
+        val machine = vectorMachine()
+        completeVectorOffer(machine)
+        machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        completeCrypto(machine)
+        val v = loadTransport()
+        val ids = v.getJSONObject("ids")
+        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")))
+        val host = TransportCrypto.SessionCryptoState(
+            TransportCrypto.schedule(kRoot),
+            roleIsHost = true
+        )
+        val (nonce, ct) = host.seal(
+            EncryptedRecordKind.CONTROL,
+            byteArrayOf(DevicePermission.CONTROL.toByte()),
+            AuthFrames.Type.PERMISSION_UPDATE
+        )
         val perm = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.PERMISSION_UPDATE,
-                byteArrayOf(DevicePermission.CONTROL.toByte())
+                EncryptedRecord.encodeSealedDautPayload(nonce, ct)
             )
         )
         assertEquals(DevicePermission.CONTROL, machine.currentPermission)
         assertFalse(perm.ui!!.showViewOnlyChip)
 
+        val (endNonce, endCt) = host.seal(
+            EncryptedRecordKind.CONTROL,
+            byteArrayOf(2),
+            AuthFrames.Type.SESSION_END
+        )
         val end = machine.onControlFrame(
-            AuthFrames.Frame(AuthFrames.Type.SESSION_END, byteArrayOf(2))
+            AuthFrames.Frame(
+                AuthFrames.Type.SESSION_END,
+                EncryptedRecord.encodeSealedDautPayload(endNonce, endCt)
+            )
         )
         assertTrue(end.abort)
         assertEquals(ClientAuthState.Failed, end.ui?.state)
@@ -227,7 +283,7 @@ class ClientAuthMachineTest {
             "Tab",
             "1.2.3.4"
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onHerr(AuthFrames.Herr.PAIRING_CLOSED)
         assertEquals(ClientAuthState.Failed, out.ui?.state)
         assertTrue(out.ui?.message?.contains("isn't accepting new devices") == true)
@@ -249,7 +305,7 @@ class ClientAuthMachineTest {
             "Tab",
             "1.2.3.4"
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onHack(
             HandshakeReply.Config(1920, 1080, 100, 40, 30)
         )
@@ -268,6 +324,8 @@ class ClientAuthMachineTest {
         )
         assertFalse(accepted.abort)
         assertEquals(ClientAuthState.Approved, accepted.ui?.state)
+        completeCrypto(machine)
+        assertTrue(machine.isTransportReady)
 
         val hack = machine.onHack(HandshakeReply.Config(1920, 1080, 100, 40, 30))
         assertFalse(hack.abort)
@@ -283,7 +341,7 @@ class ClientAuthMachineTest {
             "Tab",
             "1.2.3.4"
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.AUTH_OK,
@@ -320,7 +378,7 @@ class ClientAuthMachineTest {
             "Impostor Mac"
         )
         val machine = vectorMachine(pins)
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
@@ -430,7 +488,7 @@ class ClientAuthMachineTest {
     @Test
     fun outOfStateAcceptAborts() {
         val machine = vectorMachine()
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         // Still WaitingForMac — ACCEPT before OFFER/Code must fail.
         val out = machine.onControlFrame(
             AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
@@ -489,7 +547,7 @@ class ClientAuthMachineTest {
             },
             nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
@@ -522,7 +580,7 @@ class ClientAuthMachineTest {
             },
             nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         val out = machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
@@ -559,7 +617,7 @@ class ClientAuthMachineTest {
             },
             nonceFactory = { hex(load().getJSONObject("ids").getString("nonceC")) }
         )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
         machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.OFFER,
@@ -575,54 +633,58 @@ class ClientAuthMachineTest {
 
     @Test
     fun displayModeNotifyUpdatesUi() {
-        val machine = ClientAuthMachine(
-            SoftDeviceKeyStore(),
-            InMemoryHostPinStore(),
-            "Tab",
-            "1.1.1.1"
-        )
-        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
-        // Before Approved: still accept DISPLAY_MODE and surface it on ui.
-        val early = machine.onControlFrame(
-            AuthFrames.Frame(
-                AuthFrames.Type.DISPLAY_MODE,
-                byteArrayOf(AuthFrames.DisplayMode.EXTEND.toByte())
-            )
-        )
-        assertEquals(AuthFrames.DisplayMode.EXTEND, early.ui?.displayMode)
-        assertNotEquals(ClientAuthState.Approved, early.ui?.state)
-
-        // Invalid payload leaves prior mode.
-        val invalid = machine.onControlFrame(
-            AuthFrames.Frame(AuthFrames.Type.DISPLAY_MODE, byteArrayOf(9))
-        )
-        assertEquals(AuthFrames.DisplayMode.EXTEND, invalid.ui?.displayMode)
-
-        // Reach Approved via vector ACCEPT, then Mirror/Extend notifies.
         val approved = vectorMachine()
         completeVectorOffer(approved)
         val accepted = approved.onControlFrame(
             AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
         )
         assertEquals(ClientAuthState.Approved, accepted.ui?.state)
+        completeCrypto(approved)
 
+        val v = loadTransport()
+        val kRoot = TransportCrypto.rootFromSessionKey(
+            hex(v.getJSONObject("ids").getString("sessionKeyK"))
+        )
+        val host = TransportCrypto.SessionCryptoState(
+            TransportCrypto.schedule(kRoot),
+            roleIsHost = true
+        )
+        val (mNonce, mCt) = host.seal(
+            EncryptedRecordKind.CONTROL,
+            byteArrayOf(AuthFrames.DisplayMode.MIRROR.toByte()),
+            AuthFrames.Type.DISPLAY_MODE
+        )
         val mirror = approved.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.DISPLAY_MODE,
-                byteArrayOf(AuthFrames.DisplayMode.MIRROR.toByte())
+                EncryptedRecord.encodeSealedDautPayload(mNonce, mCt)
             )
         )
         assertEquals(ClientAuthState.Approved, mirror.ui?.state)
         assertEquals(AuthFrames.DisplayMode.MIRROR, mirror.ui?.displayMode)
 
+        val (eNonce, eCt) = host.seal(
+            EncryptedRecordKind.CONTROL,
+            byteArrayOf(AuthFrames.DisplayMode.EXTEND.toByte()),
+            AuthFrames.Type.DISPLAY_MODE
+        )
         val extend = approved.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.DISPLAY_MODE,
-                byteArrayOf(AuthFrames.DisplayMode.EXTEND.toByte())
+                EncryptedRecord.encodeSealedDautPayload(eNonce, eCt)
             )
         )
         assertEquals(ClientAuthState.Approved, extend.ui?.state)
         assertEquals(AuthFrames.DisplayMode.EXTEND, extend.ui?.displayMode)
+
+        // Cleartext DISPLAY_MODE after CRYPTO_ON fails closed.
+        val cleartext = approved.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.DISPLAY_MODE,
+                byteArrayOf(AuthFrames.DisplayMode.MIRROR.toByte())
+            )
+        )
+        assertTrue(cleartext.abort)
     }
 
     @Test

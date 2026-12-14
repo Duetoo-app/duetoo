@@ -47,7 +47,7 @@ class NetworkServer {
     private let sendWatchdog: SendAckWatchdog
     private let monotonic: () -> UInt64
 
-    private let crypto: PairingCryptoProvider
+    private let crypto: PairingCryptoProvider & AeadCryptoProvider
     private let store: TrustedDeviceStore
     /// App-lifetime pairing / denylist / incoming policy (Rev 2 §8.1).
     private let policy: PairingPolicy
@@ -86,7 +86,7 @@ class NetworkServer {
         monotonic: @escaping () -> UInt64 = {
             DispatchTime.now().uptimeNanoseconds
         },
-        crypto: PairingCryptoProvider = CryptoKitPairingProvider(),
+        crypto: PairingCryptoProvider & AeadCryptoProvider = CryptoKitPairingProvider(),
         store: TrustedDeviceStore? = nil,
         policy: PairingPolicy = PairingPolicy(),
         incomingPolicy: IncomingRequestPolicy = IncomingRequestPolicy(),
@@ -657,6 +657,7 @@ class NetworkServer {
                     sessionToken: key,
                     identity: self.identity,
                     crypto: self.crypto,
+                    aead: self.crypto,
                     store: self.store,
                     policy: self.policy,
                     incoming: self.incomingPolicy,
@@ -789,13 +790,12 @@ class NetworkServer {
                         DispatchQueue.main.async { cap?(deviceId) }
                         connection.cancel()
                     } else {
-                        let modeFrame = AuthFrames.encodeDisplayMode(
-                            session?.displayMode ?? .mirror
-                        )
-                        connection.send(
-                            content: modeFrame,
-                            completion: .contentProcessed { _ in }
-                        )
+                        if let modeFrame = session?.sealedDisplayModeNotify() {
+                            connection.send(
+                                content: modeFrame,
+                                completion: .contentProcessed { _ in }
+                            )
+                        }
                         let ready = onReceiverReady
                         let helloCopy = hello
                         DispatchQueue.main.async {
@@ -867,13 +867,6 @@ class NetworkServer {
     }
 
     private func broadcastOnQueue(_ videoData: Data, onlyDeviceIds: Set<Data>?) {
-        var packet = Data()
-        let magic: UInt32 = 0x5649_4446
-        withUnsafeBytes(of: magic.bigEndian) { packet.append(contentsOf: $0) }
-        let size = UInt32(videoData.count)
-        withUnsafeBytes(of: size.bigEndian) { packet.append(contentsOf: $0) }
-        packet.append(videoData)
-
         let now = monotonic()
         for (key, connection) in Array(connections) {
             guard let session = sessions[key], session.canReceiveVideo else {
@@ -884,6 +877,10 @@ class NetworkServer {
                       onlyDeviceIds.contains(deviceId) else {
                     continue
                 }
+            }
+            // Spec 015 / FR-013: seal per session key (never fan-out one blob).
+            guard let packet = session.encodeVideoPacket(videoData) else {
+                continue
             }
             if let started = pendingSendStarted[key],
                sendWatchdog.isTimedOut(startedAt: started, now: now) {

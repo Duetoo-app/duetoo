@@ -347,7 +347,7 @@ class DisplayActivity : AppCompatActivity() {
     private fun helloForThisDisplay(): HelloMessage {
         val metrics: DisplayMetrics = resources.displayMetrics
         return HelloMessage(
-            version = 2,
+            version = 3,
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
             densityDpi = metrics.densityDpi,
