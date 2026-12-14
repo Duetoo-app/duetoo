@@ -6,6 +6,9 @@ public struct TouchEvent: Equatable {
         case move = 1
         case up = 2
         case scroll = 3
+        case rightDown = 4
+        case rightUp = 5
+        case pinch = 6
     }
 
     public var type: EventType
@@ -39,8 +42,10 @@ public enum TouchPackets {
             let y = readFloat(bytes, offset + 5)
             let pressure = readFloat(bytes, offset + 9)
             offset += size
-            guard let type = TouchEvent.EventType(rawValue: typeByte),
-                  x >= 0, x <= 1, y >= 0, y <= 1 else {
+            guard let type = TouchEvent.EventType(rawValue: typeByte) else {
+                continue
+            }
+            guard coordinatesValid(type: type, x: x, y: y, pressure: pressure) else {
                 continue
             }
             events.append(TouchEvent(
@@ -51,6 +56,23 @@ public enum TouchPackets {
             ))
         }
         return TouchParse(events: events, leftover: Data(bytes[offset...]))
+    }
+
+    /// SCROLL may carry a signed delta in `y` outside 0…1 (Spec 018 / M3).
+    /// PINCH keeps centroid in x,y and signed scale delta in pressure.
+    private static func coordinatesValid(
+        type: TouchEvent.EventType,
+        x: Float,
+        y: Float,
+        pressure: Float
+    ) -> Bool {
+        guard x.isFinite, y.isFinite, pressure.isFinite else { return false }
+        switch type {
+        case .scroll:
+            return true
+        case .down, .move, .up, .rightDown, .rightUp, .pinch:
+            return x >= 0 && x <= 1 && y >= 0 && y <= 1
+        }
     }
 
     private static func readFloat(_ bytes: [UInt8], _ offset: Int) -> Float {

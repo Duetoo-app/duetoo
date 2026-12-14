@@ -143,22 +143,53 @@ class MainActivity : AppCompatActivity() {
             autoDiscover()
         }
 
-        cableButton.setOnClickListener {
-            if (CableLink.problem(adb = cableAdb, portOpen = true) == CableProblem.DEBUGGING_OFF) {
-                statusLine.text = getString(R.string.cable_debugging)
-                return@setOnClickListener
-            }
-            connectToHost(
-                CableLink.HOST,
-                remember = false,
-                failureMessage = getString(R.string.cable_tunnel)
-            )
-        }
+        cableButton.setOnClickListener { onCableButtonClicked() }
 
         // Load saved IP
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val savedIp = prefs.getString("last_ip", "")
         ipInput.setText(savedIp)
+    }
+
+    private fun onCableButtonClicked() {
+        val button = CableButtonDecision(
+            buttonVisible = cableButton.visibility == View.VISIBLE,
+            assumeAdbEnabled = cableAdb
+        )
+        val blocked = CableConnectPolicy.onCableTapped(button, tunnelOpen = null)
+        if (blocked.state == CableConnectState.DEBUGGING_OFF) {
+            statusLine.text = getString(R.string.cable_debugging)
+            return
+        }
+        statusLine.text = getString(R.string.cable_probing)
+        lifecycleScope.launch {
+            val open = withContext(Dispatchers.IO) {
+                CableTunnelProbe.isOpen(
+                    CableLink.HOST,
+                    CableConnectPolicy.PROBE_TIMEOUT_MS
+                )
+            }
+            applyCableProbeResult(button, open)
+        }
+    }
+
+    private fun applyCableProbeResult(button: CableButtonDecision, open: Boolean) {
+        when (CableConnectPolicy.onCableTapped(button, tunnelOpen = open).state) {
+            CableConnectState.TUNNEL_CLOSED -> {
+                statusLine.text = getString(R.string.cable_tunnel)
+            }
+            CableConnectState.CONNECTING -> {
+                connectToHost(
+                    CableLink.HOST,
+                    remember = false,
+                    failureMessage = getString(R.string.cable_tunnel)
+                )
+            }
+            CableConnectState.DEBUGGING_OFF -> {
+                statusLine.text = getString(R.string.cable_debugging)
+            }
+            else -> Unit
+        }
     }
 
     private fun handleIntent(intent: Intent) {
