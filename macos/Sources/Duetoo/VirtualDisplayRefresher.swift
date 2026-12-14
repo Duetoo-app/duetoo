@@ -29,13 +29,29 @@ final class VirtualDisplayRefresher {
             )
             return
         }
-        let sf = screen.frame
+        let screenFrame = screen.frame
+        self.window = makeRefreshWindow(on: screenFrame)
+        let interval = VirtualDisplayRefreshPolicy.tickIntervalSeconds
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            self?.pulse()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+        DuetooLog.log(
+            "VirtualDisplayRefresher start display=\(displayID) " +
+            "screen=\(Int(screenFrame.origin.x)),\(Int(screenFrame.origin.y)) " +
+            "\(Int(screenFrame.size.width))x\(Int(screenFrame.size.height)) " +
+            "interval=\(interval) cocoaFrame"
+        )
+    }
+
+    private func makeRefreshWindow(on screenFrame: NSRect) -> NSWindow {
         let policyFrame = DisplayArrangementPolicy.refreshWindowFrame(
             screenFrame: DisplayArrangementPolicy.Rect(
-                x: Int(sf.origin.x),
-                y: Int(sf.origin.y),
-                width: Int(sf.size.width),
-                height: Int(sf.size.height)
+                x: Int(screenFrame.origin.x),
+                y: Int(screenFrame.origin.y),
+                width: Int(screenFrame.size.width),
+                height: Int(screenFrame.size.height)
             )
         )
         let frame = NSRect(
@@ -62,20 +78,7 @@ final class VirtualDisplayRefresher {
         // Pin to the target screen before ordering front.
         win.setFrameOrigin(frame.origin)
         win.orderFrontRegardless()
-        self.window = win
-
-        let interval = VirtualDisplayRefreshPolicy.tickIntervalSeconds
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
-            self?.pulse()
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        self.timer = timer
-        DuetooLog.log(
-            "VirtualDisplayRefresher start display=\(displayID) " +
-            "screen=\(Int(sf.origin.x)),\(Int(sf.origin.y)) " +
-            "\(Int(sf.size.width))x\(Int(sf.size.height)) " +
-            "interval=\(interval) cocoaFrame"
-        )
+        return win
     }
 
     func stop() {
@@ -92,13 +95,13 @@ final class VirtualDisplayRefresher {
             NSColor(calibratedRed: 0.12, green: 0.04, blue: 0.04, alpha: 1),
             NSColor(calibratedRed: 0.04, green: 0.12, blue: 0.04, alpha: 1),
             NSColor(calibratedRed: 0.04, green: 0.04, blue: 0.14, alpha: 1),
-            NSColor(calibratedRed: 0.14, green: 0.10, blue: 0.02, alpha: 1),
+            NSColor(calibratedRed: 0.14, green: 0.10, blue: 0.02, alpha: 1)
         ]
         window.backgroundColor = colors[tick % colors.count]
-        var f = window.frame
-        f.origin.x += (tick % 2 == 0) ? 2 : -2
-        f.origin.y += (tick % 4 < 2) ? 1 : -1
-        window.setFrame(f, display: true)
+        var frame = window.frame
+        frame.origin.x += (tick % 2 == 0) ? 2 : -2
+        frame.origin.y += (tick % 4 < 2) ? 1 : -1
+        window.setFrame(frame, display: true)
         window.displayIfNeeded()
         // Nudge the compositor with an opacity toggle every few ticks.
         if tick % 8 == 0 {

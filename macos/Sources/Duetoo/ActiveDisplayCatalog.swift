@@ -9,9 +9,9 @@ enum ActiveDisplayCatalog {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         CGGetActiveDisplayList(16, &ids, &count)
         var out: [DisplayIdentityPolicy.Snapshot] = []
-        for i in 0..<Int(count) {
-            let id = ids[i]
-            let b = CGDisplayBounds(id)
+        for index in 0..<Int(count) {
+            let id = ids[index]
+            let bounds = CGDisplayBounds(id)
             out.append(
                 DisplayIdentityPolicy.Snapshot(
                     id: id,
@@ -20,10 +20,10 @@ enum ActiveDisplayCatalog {
                     vendorID: CGDisplayVendorNumber(id),
                     productID: CGDisplayModelNumber(id),
                     serial: CGDisplaySerialNumber(id),
-                    originX: Int(b.origin.x),
-                    originY: Int(b.origin.y),
-                    widthPoints: Int(b.size.width),
-                    heightPoints: Int(b.size.height)
+                    originX: Int(bounds.origin.x),
+                    originY: Int(bounds.origin.y),
+                    widthPoints: Int(bounds.size.width),
+                    heightPoints: Int(bounds.size.height)
                 )
             )
         }
@@ -33,16 +33,17 @@ enum ActiveDisplayCatalog {
     static func logInventory(_ tag: String) {
         let snaps = snapshots()
         DuetooLog.log("Displays[\(tag)] count=\(snaps.count)")
-        for s in snaps {
+        for snap in snaps {
             DuetooLog.log(
-                "  id=\(s.id) role=\(s.role.rawValue) main=\(s.isMain) " +
+                "  id=\(snap.id) role=\(snap.role.rawValue) main=\(snap.isMain) " +
                 String(
                     format: "vendor=0x%04x product=0x%04x serial=%u ",
-                    s.vendorID,
-                    s.productID,
-                    s.serial
+                    snap.vendorID,
+                    snap.productID,
+                    snap.serial
                 ) +
-                "bounds=(\(s.originX),\(s.originY) \(s.widthPoints)x\(s.heightPoints))"
+                "bounds=(\(snap.originX),\(snap.originY) " +
+                "\(snap.widthPoints)x\(snap.heightPoints))"
             )
         }
     }

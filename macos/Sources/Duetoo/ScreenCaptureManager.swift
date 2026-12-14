@@ -10,7 +10,7 @@ import DuetooCore
 /// Spec 013: sample handling and encode run on a dedicated queue (never
 /// main), `queueDepth` comes from `CaptureQueueConfig`, and a pure
 /// `CaptureBackpressure` policy keeps at most one encode in flight.
-final class ScreenCaptureManager: NSObject, @unchecked Sendable {
+final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:disable:this type_body_length
     private let displayID: CGDirectDisplayID
     private var stream: SCStream?
     private var videoEncoder: VideoEncoder?

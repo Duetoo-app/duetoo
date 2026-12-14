@@ -13,7 +13,7 @@ enum VirtualDisplayArranger {
         var logicalHeight: Int
     }
 
-    static func arrange(
+    static func arrange( // swiftlint:disable:this function_body_length
         builtIn: CGDirectDisplayID,
         builtInMode: CGDisplayMode?,
         builtInOriginX: Int32? = nil,
@@ -147,7 +147,7 @@ enum VirtualDisplayArranger {
 
     /// Place every panel in one configuration transaction so macOS cannot
     /// shove panel N while we are placing panel N+1.
-    private static func placeAll(
+    private static func placeAll( // swiftlint:disable:this function_parameter_count
         panels: [PanelRef],
         startingAt: Int,
         builtIn: CGDirectDisplayID,

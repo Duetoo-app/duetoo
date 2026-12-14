@@ -96,12 +96,13 @@ public enum DisplayArrangementPolicy {
     }
 
     /// Axis-aligned overlap test (inclusive edges count as overlap).
-    public static func rectsOverlap(_ a: Rect, _ b: Rect) -> Bool {
-        let aMaxX = a.x + a.width
-        let aMaxY = a.y + a.height
-        let bMaxX = b.x + b.width
-        let bMaxY = b.y + b.height
-        return a.x < bMaxX && aMaxX > b.x && a.y < bMaxY && aMaxY > b.y
+    public static func rectsOverlap(_ lhs: Rect, _ rhs: Rect) -> Bool {
+        let lhsMaxX = lhs.x + lhs.width
+        let lhsMaxY = lhs.y + lhs.height
+        let rhsMaxX = rhs.x + rhs.width
+        let rhsMaxY = rhs.y + rhs.height
+        return lhs.x < rhsMaxX && lhsMaxX > rhs.x
+            && lhs.y < rhsMaxY && lhsMaxY > rhs.y
     }
 
     /// Panel is well-placed when independent and not overlapping any physical

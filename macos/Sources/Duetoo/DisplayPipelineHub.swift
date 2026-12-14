@@ -4,7 +4,7 @@ import DuetooCore
 
 /// Owns per-source virtual display + capture/encode pipelines (Spec 014).
 /// Call from the main thread (AppDelegate / menu / capture callbacks hop to main).
-final class DisplayPipelineHub {
+final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private struct Pipeline {
         var displayID: CGDirectDisplayID
         /// Virtual panel id (may differ from capture id for Mirror→main).
@@ -210,9 +210,11 @@ final class DisplayPipelineHub {
             try capture.startCapture()
             var refresher: VirtualDisplayRefresher?
             if needsRefresh {
-                let r = VirtualDisplayRefresher(displayID: virtualDisplayID)
-                r.start()
-                refresher = r
+                let panelRefresher = VirtualDisplayRefresher(
+                    displayID: virtualDisplayID
+                )
+                panelRefresher.start()
+                refresher = panelRefresher
             }
             pipelines[sourceId] = Pipeline(
                 displayID: displayID,
