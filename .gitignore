@@ -32,3 +32,6 @@ android/local.properties
 # brand temp
 brand/derived/*-tmp*.png
 
+
+# Local CI scratch
+macos/.build-warnings/

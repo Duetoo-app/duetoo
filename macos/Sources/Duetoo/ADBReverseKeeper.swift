@@ -1,11 +1,12 @@
 import Foundation
+import DuetooCore
 
-/// Retries `adb reverse` so a cable plugged in after launch still tunnels.
+/// Retries `adb reverse` per attached serial so phone + MatePad both tunnel.
 final class ADBReverseKeeper {
     private let port: UInt16
     private let queue: DispatchQueue
     private var timer: DispatchSourceTimer?
-    private var reverseTask: Process?
+    private var inFlight = false
 
     init(port: UInt16, queue: DispatchQueue) {
         self.port = port
@@ -28,23 +29,64 @@ final class ADBReverseKeeper {
     }
 
     private func refresh() {
-        if reverseTask?.isRunning == true { return }
+        if inFlight { return }
+        guard let adbPath = Self.resolveAdbPath() else { return }
+        inFlight = true
+        queue.async { [weak self] in
+            defer { self?.inFlight = false }
+            guard let self else { return }
+            let listed = Self.runCapturing(
+                adbPath: adbPath,
+                arguments: AdbReversePlanner.devicesArguments()
+            )
+            let serials = AdbReversePlanner.parseSerials(devicesOutput: listed)
+            let commands = AdbReversePlanner.reverseCommands(
+                port: self.port,
+                serials: serials
+            )
+            for args in commands {
+                Self.runDetached(adbPath: adbPath, arguments: args)
+            }
+        }
+    }
+
+    private static func resolveAdbPath() -> String? {
         let candidates = [
             NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
             "/opt/homebrew/bin/adb",
             "/usr/local/bin/adb"
         ]
-        guard let adbPath = candidates.first(where: {
+        return candidates.first(where: {
             FileManager.default.isExecutableFile(atPath: $0)
-        }) else {
-            return
-        }
+        })
+    }
+
+    private static func runCapturing(adbPath: String, arguments: [String]) -> String {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: adbPath)
-        task.arguments = ["reverse", "tcp:\(port)", "tcp:\(port)"]
+        task.arguments = arguments
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = Pipe()
         do {
             try task.run()
-            reverseTask = task
+            task.waitUntilExit()
+        } catch {
+            print("Could not list adb devices: \(error)")
+            return ""
+        }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    private static func runDetached(adbPath: String, arguments: [String]) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: adbPath)
+        task.arguments = arguments
+        task.standardOutput = Pipe()
+        task.standardError = Pipe()
+        do {
+            try task.run()
         } catch {
             print("Could not setup USB forwarding: \(error)")
         }

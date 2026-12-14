@@ -26,6 +26,26 @@ final class StreamLifecycleTests: XCTestCase {
         )
     }
 
+    /// Symptom 3: second/new session mid-stream needs an IDR so the joiner
+    /// is not stuck on "waiting for the host to start streaming".
+    func test_secondReceiverReadyWhileStreaming_requestsKeyframe() {
+        var lifecycle = StreamLifecycle()
+        _ = lifecycle.handle(.startRequested)
+        XCTAssertEqual(
+            lifecycle.handle(.receiverReady("phone")),
+            [.requestKeyframe]
+        )
+        XCTAssertEqual(
+            lifecycle.handle(.receiverReady("matepad")),
+            [.requestKeyframe]
+        )
+    }
+
+    func test_receiverReadyBeforeStreaming_doesNotRequestKeyframe() {
+        var lifecycle = StreamLifecycle()
+        XCTAssertEqual(lifecycle.handle(.receiverReady("early")), [])
+    }
+
     func test_receiverTimedOut_whileStreaming_stopsCaptureAndRemovesDisplay() {
         var lifecycle = StreamLifecycle()
         _ = lifecycle.handle(.startRequested)

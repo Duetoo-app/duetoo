@@ -23,6 +23,9 @@ class VideoEncoder {
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
 
+    private let forceKeyFrameLock = NSLock()
+    private var forceNextKeyFrame = false
+
     /// Single encode-owner queue (Spec 013). Shared with capture when injected.
     let encoderQueue: DispatchQueue
 
@@ -32,6 +35,13 @@ class VideoEncoder {
             qos: .userInitiated
         )
         setupEncoder()
+    }
+
+    /// Ask the next encode for an IDR (mid-stream joiner / second device).
+    func requestKeyFrame() {
+        forceKeyFrameLock.lock()
+        forceNextKeyFrame = true
+        forceKeyFrameLock.unlock()
     }
 
     deinit {
@@ -74,12 +84,20 @@ class VideoEncoder {
 
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
+        forceKeyFrameLock.lock()
+        let forceKey = forceNextKeyFrame
+        if forceKey { forceNextKeyFrame = false }
+        forceKeyFrameLock.unlock()
+        let frameProperties: CFDictionary? = forceKey
+            ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true as CFBoolean] as CFDictionary
+            : nil
+
         VTCompressionSessionEncodeFrame(
             session,
             imageBuffer: imageBuffer,
             presentationTimeStamp: presentationTime,
             duration: .invalid,
-            frameProperties: nil,
+            frameProperties: frameProperties,
             sourceFrameRefcon: nil,
             infoFlagsOut: nil
         )

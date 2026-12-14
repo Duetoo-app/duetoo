@@ -21,6 +21,8 @@ public struct StreamLifecycle: Equatable {
         case closeReceiverSockets
         case keepListening
         case allowExit
+        /// Force an IDR so a mid-stream joiner can decode immediately.
+        case requestKeyframe
     }
 
     private var isStreaming = false
@@ -35,7 +37,8 @@ public struct StreamLifecycle: Equatable {
             return []
         case .receiverReady(let id):
             readyReceivers.insert(id)
-            return []
+            // Mid-stream joiners otherwise wait forever on P-frames only.
+            return isStreaming ? [.requestKeyframe] : []
         case .receiverClosed(let id):
             return receiverGone(id)
         case .receiverTimedOut(let id):
