@@ -17,6 +17,8 @@ struct StatusMenuActions {
     let pairNewDevice: Selector
     let pauseIncomingRequests: Selector
     let deviceAction: Selector
+    /// Spec 013 Decision 5 — debug/QA latency probe toggle (nil hides item).
+    let toggleLatencyProbe: Selector?
 }
 
 struct StatusMenuModel {
@@ -26,6 +28,7 @@ struct StatusMenuModel {
     var pairingWindowSeconds: UInt64
     var keychainNotice: String?
     var incomingRequestsPaused: Bool = false
+    var latencyProbeEnabled: Bool = false
 }
 
 enum StatusMenuBuilder {
@@ -44,6 +47,13 @@ enum StatusMenuBuilder {
             appendStreamingItems(menu, actions: actions)
         } else {
             appendIdleItems(menu, plan: plan, actions: actions)
+        }
+        if let toggle = actions.toggleLatencyProbe {
+            menu.addItem(NSMenuItem.separator())
+            let title = model.latencyProbeEnabled
+                ? "Latency Probe: On"
+                : "Latency Probe: Off"
+            menu.addItem(NSMenuItem(title: title, action: toggle, keyEquivalent: ""))
         }
         menu.addItem(NSMenuItem.separator())
         appendDevices(

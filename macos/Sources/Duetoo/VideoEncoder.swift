@@ -22,15 +22,18 @@ class VideoEncoder {
     fileprivate var callback: ((Data) -> Void)?
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
+
     private let forceKeyFrameLock = NSLock()
     private var forceNextKeyFrame = false
 
-    private let encoderQueue = DispatchQueue(
-        label: "com.tabletdisplay.encoder",
-        qos: .userInitiated
-    )
+    /// Single encode-owner queue (Spec 013). Shared with capture when injected.
+    let encoderQueue: DispatchQueue
 
-    init() {
+    init(ownerQueue: DispatchQueue? = nil) {
+        self.encoderQueue = ownerQueue ?? DispatchQueue(
+            label: "com.duetoo.encoder",
+            qos: .userInitiated
+        )
         setupEncoder()
     }
 
@@ -40,32 +43,43 @@ class VideoEncoder {
         forceNextKeyFrame = true
         forceKeyFrameLock.unlock()
     }
-    
+
     deinit {
         if let session = compressionSession {
             VTCompressionSessionInvalidate(session)
         }
     }
-    
+
     private func setupEncoder() {
         // We'll set up the encoder when we get the first frame
         // This allows us to match the input format exactly
     }
-    
+
     func encode(sampleBuffer: CMSampleBuffer, completion: @escaping (Data) -> Void) {
+        // Always hop onto the owner queue so encode never runs on main
+        // even if a caller forgets (Decision 2).
+        encoderQueue.async { [weak self] in
+            self?.encodeOnQueue(sampleBuffer: sampleBuffer, completion: completion)
+        }
+    }
+
+    private func encodeOnQueue(
+        sampleBuffer: CMSampleBuffer,
+        completion: @escaping (Data) -> Void
+    ) {
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
             return
         }
-        
+
         // Create session on first frame
         if compressionSession == nil {
             let width = CVPixelBufferGetWidth(imageBuffer)
             let height = CVPixelBufferGetHeight(imageBuffer)
             createCompressionSession(width: width, height: height)
         }
-        
+
         self.callback = completion
-        
+
         guard let session = compressionSession else { return }
 
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
@@ -239,6 +253,10 @@ private let encodeOutputCallback: VTCompressionOutputCallback = {
     }
     
     if !data.isEmpty {
-        encoder.callback?(data)
+        // Hop back to the encode owner queue before touching encoder state.
+        let payload = data
+        encoder.encoderQueue.async {
+            encoder.callback?(payload)
+        }
     }
 }
