@@ -586,7 +586,11 @@ class NetworkServer {
             params.includePeerToPeer = true
 
             listener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
-            listener?.service = NWListener.Service(name: "Duetoo", type: "_duetoo._tcp")
+            listener?.service = Self.makeBonjourService(
+                computerName: HostSupport.computerName(),
+                hostPub: self.identity.publicKey,
+                crypto: self.crypto
+            )
             listener?.newConnectionHandler = { [weak self] connection in
                 self?.handleNewConnection(connection)
             }
@@ -989,6 +993,31 @@ class NetworkServer {
 extension HostSupport {
     static func computerName() -> String {
         Host.current().localizedName ?? "Mac"
+    }
+}
+
+extension NetworkServer {
+    /// Spec 017 — `_duetoo._tcp` instance name + TXT (`dn`, `id`, `v`).
+    static func makeBonjourService(
+        computerName: String,
+        hostPub: Data,
+        crypto: PairingCryptoProvider
+    ) -> NWListener.Service {
+        let instance = DiscoveryTxt.sanitizeInstanceName(computerName)
+        let fp = PairingCrypto.hostFingerprint(crypto: crypto, hostPub: hostPub)
+        let txtMap = DiscoveryTxt.encode(
+            displayName: computerName,
+            hostIdHex: DiscoveryTxt.hostIdHex(fingerprint: fp)
+        )
+        var txt = NWTXTRecord()
+        for (key, value) in txtMap {
+            txt[key] = value
+        }
+        return NWListener.Service(
+            name: instance,
+            type: "_duetoo._tcp",
+            txtRecord: txt
+        )
     }
 }
 // swiftlint:enable file_length type_body_length function_body_length cyclomatic_complexity

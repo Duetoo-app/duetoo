@@ -2,11 +2,12 @@ import Foundation
 
 /// Status-menu / panel copy for Spec 012 pairing window countdown.
 public enum PairingMenuTitles {
-    /// "Pair New Device…" or "Pair New Device… (m:ss)" while the window is open.
+    /// Idle: "Pair New Device…". While the wait window is open (Spec 017):
+    /// "Waiting for new device… (m:ss)".
     public static func pairNewDevice(remainingSeconds: UInt64) -> String {
         guard remainingSeconds > 0 else { return "Pair New Device…" }
         return String(
-            format: "Pair New Device… (%d:%02d)",
+            format: "Waiting for new device… (%d:%02d)",
             remainingSeconds / 60,
             remainingSeconds % 60
         )

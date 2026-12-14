@@ -58,6 +58,25 @@ final class BrandIdentityTests: XCTestCase {
         )
     }
 
+    func testNetworkServerAdvertisesDiscoveryTxt() throws {
+        let text = try String(
+            contentsOf: macosRoot.appendingPathComponent("Sources/Duetoo/NetworkServer.swift"),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            text.contains("makeBonjourService"),
+            "NetworkServer must build Bonjour service via makeBonjourService"
+        )
+        XCTAssertTrue(
+            text.contains("DiscoveryTxt"),
+            "Bonjour advertise must use Spec 017 DiscoveryTxt"
+        )
+        XCTAssertFalse(
+            text.contains("NWListener.Service(name: \"Duetoo\", type: \"_duetoo._tcp\")"),
+            "Fixed-name Bonjour advertise without TXT must be gone"
+        )
+    }
+
     func testMenuBarTemplateAndAppIconPresent() {
         let resources = macosRoot.appendingPathComponent("Resources")
         XCTAssertTrue(
