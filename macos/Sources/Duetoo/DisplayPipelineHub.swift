@@ -7,9 +7,12 @@ import DuetooCore
 final class DisplayPipelineHub {
     private struct Pipeline {
         var displayID: CGDirectDisplayID
+        /// Virtual panel id (may differ from capture id for Mirror→main).
+        var virtualDisplayID: CGDirectDisplayID
         var capture: ScreenCaptureManager
         var plan: DisplayPlan
         var generation: Int
+        var refresher: VirtualDisplayRefresher?
     }
 
     private let virtualDisplayManager: VirtualDisplayManager
@@ -24,6 +27,7 @@ final class DisplayPipelineHub {
     private var pipelines: [DisplaySourceID: Pipeline] = [:]
     private var deviceNames: [Data: String] = [:]
     private var sessionGeneration = 0
+    private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
@@ -92,6 +96,9 @@ final class DisplayPipelineHub {
     }
 
     func stopAll() async {
+        for pipeline in pipelines.values {
+            pipeline.refresher?.stop()
+        }
         let captures = pipelines.values.map(\.capture)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
@@ -141,20 +148,22 @@ final class DisplayPipelineHub {
             onAlert("Failed to create virtual display for \(name): \(detail)")
             return
         }
-        // Mirror: capture + touch the built-in desktop (virtual panel stays for
-        // Displays list / covering plan only). Capturing two CGVirtualDisplays
-        // with ScreenCaptureKit starves Complete frames on the older stream.
-        // Extend: capture the virtual panel itself.
+        // Mirror: capture the main workspace display (may be HDMI when it is
+        // main — Spec 013 interaction). Virtual panel stays for Displays list.
+        // Extend: capture the Duetoo virtual panel (vendor 0x544F).
+        ActiveDisplayCatalog.logInventory("acquire-\(sourceId.raw)")
         let captureID = sourceId.isPrimaryMirror
-            ? CGMainDisplayID()
+            ? ActiveDisplayCatalog.mirrorCaptureID()
             : displayID
         DuetooLog.log(
             "Capture target \(sourceId.raw) virtual=\(displayID) " +
-            "capture=\(captureID)"
+            "capture=\(captureID) " +
+            "(mirrorUsesMain=\(sourceId.isPrimaryMirror))"
         )
         startPipeline(
             sourceId: sourceId,
             displayID: captureID,
+            virtualDisplayID: displayID,
             plan: plan,
             bounceSiblings: true
         )
@@ -173,6 +182,7 @@ final class DisplayPipelineHub {
     private func startPipeline(
         sourceId: DisplaySourceID,
         displayID: CGDirectDisplayID,
+        virtualDisplayID: CGDirectDisplayID,
         plan: DisplayPlan,
         bounceSiblings: Bool
     ) {
@@ -180,18 +190,37 @@ final class DisplayPipelineHub {
         let generation = sessionGeneration
         let capture = makeCapture(displayID, generation)
         let routeSource = sourceId
+        let needsRefresh = VirtualDisplayRefreshPolicy.needsArtificialRefresh(
+            isPrimaryMirror: sourceId.isPrimaryMirror
+        )
         capture.onVideoFrame = { [weak self] data in
             DispatchQueue.main.async {
                 self?.fanOut(data: data, sourceId: routeSource)
             }
         }
+        if needsRefresh {
+            capture.enableStarveWatchdog()
+            capture.onCaptureStarved = { [weak self] in
+                DispatchQueue.main.async {
+                    self?.restartCapture(for: routeSource, reason: "starved")
+                }
+            }
+        }
         do {
             try capture.startCapture()
+            var refresher: VirtualDisplayRefresher?
+            if needsRefresh {
+                let r = VirtualDisplayRefresher(displayID: virtualDisplayID)
+                r.start()
+                refresher = r
+            }
             pipelines[sourceId] = Pipeline(
                 displayID: displayID,
+                virtualDisplayID: virtualDisplayID,
                 capture: capture,
                 plan: plan,
-                generation: generation
+                generation: generation,
+                refresher: refresher
             )
             DuetooLog.log(
                 "Pipeline acquired \(sourceId.raw) " +
@@ -208,13 +237,53 @@ final class DisplayPipelineHub {
         }
     }
 
+    private func restartCapture(for sourceId: DisplaySourceID, reason: String) {
+        guard let pipeline = pipelines[sourceId] else { return }
+        if reason == "starved" {
+            let last = lastStarveRestartAt[sourceId] ?? .distantPast
+            let gap = Date().timeIntervalSince(last)
+            if gap < VirtualDisplayRefreshPolicy.restartCooldownSeconds {
+                return
+            }
+            lastStarveRestartAt[sourceId] = Date()
+        }
+        let displayID = pipeline.displayID
+        let virtualID = pipeline.virtualDisplayID
+        let plan = pipeline.plan
+        let old = pipeline.capture
+        pipeline.refresher?.stop()
+        pipelines.removeValue(forKey: sourceId)
+        DuetooLog.log(
+            "Restarting capture \(sourceId.raw) reason=\(reason) " +
+            "display=\(displayID)"
+        )
+        Task {
+            await old.stopCapture()
+            await MainActor.run {
+                guard self.binder.allBindings().contains(where: {
+                    $0.sourceId == sourceId
+                }) else { return }
+                guard self.pipelines[sourceId] == nil else { return }
+                self.startPipeline(
+                    sourceId: sourceId,
+                    displayID: displayID,
+                    virtualDisplayID: virtualID,
+                    plan: plan,
+                    bounceSiblings: false
+                )
+            }
+        }
+    }
+
     private func restartSiblingCaptures(except sourceId: DisplaySourceID) {
         let siblings = pipelines.filter { $0.key != sourceId }
         guard !siblings.isEmpty else { return }
         for (id, pipeline) in siblings {
             let displayID = pipeline.displayID
+            let virtualID = pipeline.virtualDisplayID
             let plan = pipeline.plan
             let old = pipeline.capture
+            pipeline.refresher?.stop()
             pipelines.removeValue(forKey: id)
             DuetooLog.log(
                 "Restarting sibling capture \(id.raw) display=\(displayID)"
@@ -229,6 +298,7 @@ final class DisplayPipelineHub {
                     self.startPipeline(
                         sourceId: id,
                         displayID: displayID,
+                        virtualDisplayID: virtualID,
                         plan: plan,
                         bounceSiblings: false
                     )
@@ -247,6 +317,7 @@ final class DisplayPipelineHub {
             return
         }
         let capture = existing.capture
+        existing.refresher?.stop()
         pipelines.removeValue(forKey: sourceId)
         Task {
             await capture.stopCapture()
@@ -259,6 +330,7 @@ final class DisplayPipelineHub {
 
     private func releaseSource(_ sourceId: DisplaySourceID) {
         guard let pipeline = pipelines.removeValue(forKey: sourceId) else { return }
+        pipeline.refresher?.stop()
         let capture = pipeline.capture
         Task {
             await capture.stopCapture()

@@ -91,4 +91,124 @@ final class DisplayArrangementPolicyTests: XCTestCase {
             )
         )
     }
+
+    func test_origins_usePhysicalAnchorPastHDMIAndBuiltin() {
+        let panels = [
+            DisplayArrangementPolicy.PanelSize(
+                key: "extend-a",
+                logicalWidth: 1228,
+                logicalHeight: 800
+            )
+        ]
+        let origins = DisplayArrangementPolicy.origins(
+            anchorMaxX: 3148 + 1512,
+            panels: panels
+        )
+        XCTAssertEqual(origins.first?.x, Int32(3148 + 1512))
+        XCTAssertTrue(
+            DisplayArrangementPolicy.originsAreToTheRight(
+                anchorMaxX: 3148 + 1512,
+                panelOriginXs: [3148 + 1512]
+            )
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.originsAreToTheRight(
+                anchorMaxX: 3148 + 1512,
+                panelOriginXs: [1920]
+            )
+        )
+    }
+
+    func test_wellPlacedAmongPhysical_rejectsOverlapWithHDMI() {
+        let hdmi = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1920, height: 1080
+        )
+        let builtin = DisplayArrangementPolicy.Rect(
+            x: 1920, y: 98, width: 1512, height: 982
+        )
+        let overlapping = DisplayArrangementPolicy.Rect(
+            x: 1800, y: 0, width: 1228, height: 800
+        )
+        let clear = DisplayArrangementPolicy.Rect(
+            x: 3432, y: 0, width: 1228, height: 800
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.rectsOverlap(overlapping, hdmi)
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isWellPlacedAmongPhysical(
+                panel: overlapping,
+                physical: [hdmi, builtin]
+            )
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isWellPlacedAmongPhysical(
+                panel: clear,
+                physical: [hdmi, builtin]
+            )
+        )
+    }
+
+    func test_acceptablePlacement_rejectsGapBetweenHDMIAndBuiltin() {
+        // After OS shove: HDMI | virtual-in-gap | builtin — overlap-only
+        // would pass; session anchor still requires past original maxX.
+        let hdmi = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1920, height: 1080
+        )
+        let builtinShoved = DisplayArrangementPolicy.Rect(
+            x: 3070, y: 98, width: 1512, height: 982
+        )
+        let gapVirtual = DisplayArrangementPolicy.Rect(
+            x: 1920, y: 0, width: 1150, height: 516
+        )
+        let sessionAnchor = 3432 // HDMI+builtin before any Duetoo virtual
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isWellPlacedAmongPhysical(
+                panel: gapVirtual,
+                physical: [hdmi, builtinShoved]
+            ),
+            "gap has no overlap — overlap-only is insufficient"
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableVirtualPlacement(
+                panel: gapVirtual,
+                sessionPhysicalAnchorMaxX: sessionAnchor,
+                physical: [hdmi, builtinShoved]
+            )
+        )
+        // Must clear the shoved laptop too — 3432 overlaps builtin@3070.
+        let stillOverlapsBuiltin = DisplayArrangementPolicy.Rect(
+            x: 3432, y: 0, width: 1150, height: 516
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableVirtualPlacement(
+                panel: stillOverlapsBuiltin,
+                sessionPhysicalAnchorMaxX: sessionAnchor,
+                physical: [hdmi, builtinShoved]
+            )
+        )
+        let pastLivePhysical = DisplayArrangementPolicy.Rect(
+            x: 4582, y: 0, width: 1228, height: 800
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isAcceptableVirtualPlacement(
+                panel: pastLivePhysical,
+                sessionPhysicalAnchorMaxX: sessionAnchor,
+                physical: [hdmi, builtinShoved]
+            )
+        )
+    }
+
+    func test_refreshWindowFrame_usesCocoaScreenFrame() {
+        let screen = DisplayArrangementPolicy.Rect(
+            x: 4582, y: 0, width: 1228, height: 800
+        )
+        let frame = DisplayArrangementPolicy.refreshWindowFrame(
+            screenFrame: screen
+        )
+        XCTAssertEqual(frame.x, 4582 + 24)
+        XCTAssertEqual(frame.y, 0 + 24)
+        XCTAssertEqual(frame.width, 320)
+        XCTAssertEqual(frame.height, 180)
+    }
 }

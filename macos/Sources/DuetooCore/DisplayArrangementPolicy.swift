@@ -38,14 +38,14 @@ public enum DisplayArrangementPolicy {
         }
     }
 
-    /// Places panels left-to-right starting at the built-in display's maxX.
-    /// Prefer positive X (right of built-in) so the cursor can enter and
-    /// ScreenCaptureKit keeps producing dirty frames.
+    /// Places panels left-to-right starting at `anchorMaxX` — the right edge
+    /// of the physical desktop (built-in + HDMI/external), never assuming
+    /// main == built-in.
     public static func origins(
-        builtInWidthPoints: Int,
+        anchorMaxX: Int,
         panels: [PanelSize]
     ) -> [Origin] {
-        var x = Int32(max(builtInWidthPoints, 0))
+        var x = Int32(max(anchorMaxX, 0))
         var out: [Origin] = []
         for panel in orderedPanels(panels) {
             out.append(Origin(key: panel.key, x: x, y: 0))
@@ -54,13 +54,100 @@ public enum DisplayArrangementPolicy {
         return out
     }
 
-    /// True when every panel sits at or to the right of the built-in maxX.
+    /// Back-compat wrapper: single-display desks where anchor == built-in width.
+    public static func origins(
+        builtInWidthPoints: Int,
+        panels: [PanelSize]
+    ) -> [Origin] {
+        origins(anchorMaxX: builtInWidthPoints, panels: panels)
+    }
+
+    /// True when every panel sits at or past the physical-desktop anchor.
+    public static func originsAreToTheRight(
+        anchorMaxX: Int,
+        panelOriginXs: [Int]
+    ) -> Bool {
+        let minX = max(anchorMaxX, 0)
+        return panelOriginXs.allSatisfy { $0 >= minX }
+    }
+
     public static func originsAreToTheRight(
         builtInWidthPoints: Int,
         panelOriginXs: [Int]
     ) -> Bool {
-        let minX = max(builtInWidthPoints, 0)
-        return panelOriginXs.allSatisfy { $0 >= minX }
+        originsAreToTheRight(
+            anchorMaxX: builtInWidthPoints,
+            panelOriginXs: panelOriginXs
+        )
+    }
+
+    public struct Rect: Equatable, Sendable {
+        public var x: Int
+        public var y: Int
+        public var width: Int
+        public var height: Int
+
+        public init(x: Int, y: Int, width: Int, height: Int) {
+            self.x = x
+            self.y = y
+            self.width = width
+            self.height = height
+        }
+    }
+
+    /// Axis-aligned overlap test (inclusive edges count as overlap).
+    public static func rectsOverlap(_ a: Rect, _ b: Rect) -> Bool {
+        let aMaxX = a.x + a.width
+        let aMaxY = a.y + a.height
+        let bMaxX = b.x + b.width
+        let bMaxY = b.y + b.height
+        return a.x < bMaxX && aMaxX > b.x && a.y < bMaxY && aMaxY > b.y
+    }
+
+    /// Panel is well-placed when independent and not overlapping any physical
+    /// (built-in/HDMI) rect. Prefer this over live physicalMaxX checks — macOS
+    /// often shoves the laptop panel when a virtual display appears.
+    public static func isWellPlacedAmongPhysical(
+        panel: Rect,
+        physical: [Rect]
+    ) -> Bool {
+        !physical.contains { rectsOverlap(panel, $0) }
+    }
+
+    /// Acceptable Duetoo placement: at/past the **session** physical anchor
+    /// (captured before any virtuals) **and** not overlapping physical rects.
+    ///
+    /// A panel sitting in a gap between HDMI and the laptop (after the OS
+    /// shoves the built-in) can pass overlap-only checks — still reject it.
+    public static func isAcceptableVirtualPlacement(
+        panel: Rect,
+        sessionPhysicalAnchorMaxX: Int,
+        physical: [Rect]
+    ) -> Bool {
+        originsAreToTheRight(
+            anchorMaxX: sessionPhysicalAnchorMaxX,
+            panelOriginXs: [panel.x]
+        ) && isWellPlacedAmongPhysical(panel: panel, physical: physical)
+    }
+
+    /// Cocoa-space frame for a dirty-refresh window inside an `NSScreen.frame`.
+    /// Never pass `CGDisplayBounds` here — CG y-down vs AppKit y-up puts the
+    /// window on the wrong display and Extend SC starves.
+    public static func refreshWindowFrame(
+        screenFrame: Rect,
+        inset: Int = 24,
+        maxWidth: Int = 320,
+        maxHeight: Int = 180
+    ) -> Rect {
+        let inset = max(inset, 0)
+        let width = max(1, min(maxWidth, screenFrame.width - inset * 2))
+        let height = max(1, min(maxHeight, screenFrame.height - inset * 2))
+        return Rect(
+            x: screenFrame.x + inset,
+            y: screenFrame.y + inset,
+            width: width,
+            height: height
+        )
     }
 
     /// Virtual panel is usable for capture / cursor only when active and not

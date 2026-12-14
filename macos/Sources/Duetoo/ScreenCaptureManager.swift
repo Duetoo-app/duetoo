@@ -33,6 +33,12 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
     var onDisplayBindInvalid: (() -> Void)?
     /// Optional sink for periodic probe snapshots (debug / QA).
     var onLatencySnapshot: (([LatencyStage: LatencyStageStats]) -> Void)?
+    /// Fired when no image-bearing SC sample arrives for the starve threshold.
+    var onCaptureStarved: (() -> Void)?
+
+    private var lastImageAt: Date = .distantPast
+    private var starveTimer: DispatchSourceTimer?
+    private var starveArmed = false
 
     init(
         displayID: CGDirectDisplayID,
@@ -111,7 +117,64 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
             }
             return
         }
+        if starveWatchdogEnabled {
+            armStarveWatchdog()
+        }
         print("Screen capture started (queueDepth=\(CaptureQueueConfig.queueDepth))")
+    }
+
+    /// Enable only for virtual-panel capture (Extend). Main-display Mirror
+    /// can Idle for long stretches without being broken.
+    private var starveWatchdogEnabled = false
+
+    func enableStarveWatchdog() {
+        starveWatchdogEnabled = true
+    }
+
+    private func armStarveWatchdog() {
+        sampleHandlerQueue.async { [weak self] in
+            guard let self else { return }
+            self.lastImageAt = Date()
+            self.starveArmed = true
+            self.starveTimer?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: self.sampleHandlerQueue)
+            timer.schedule(
+                deadline: .now() + 0.5,
+                repeating: 0.5,
+                leeway: .milliseconds(100)
+            )
+            timer.setEventHandler { [weak self] in
+                self?.checkStarve()
+            }
+            self.starveTimer = timer
+            timer.resume()
+        }
+    }
+
+    private func disarmStarveWatchdog() {
+        sampleHandlerQueue.async { [weak self] in
+            self?.starveArmed = false
+            self?.starveTimer?.cancel()
+            self?.starveTimer = nil
+        }
+    }
+
+    private func checkStarve() {
+        guard starveArmed else { return }
+        let elapsed = Date().timeIntervalSince(lastImageAt)
+        guard VirtualDisplayRefreshPolicy.isCaptureStarved(
+            secondsSinceLastImage: elapsed
+        ) else { return }
+        starveArmed = false
+        starveTimer?.cancel()
+        starveTimer = nil
+        DuetooLog.log(
+            "Capture starved \(String(format: "%.1f", elapsed))s " +
+            "display=\(displayID)"
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.onCaptureStarved?()
+        }
     }
 
     func requestKeyFrame() {
@@ -133,6 +196,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
         state.lock()
         stream = nil
         state.unlock()
+        disarmStarveWatchdog()
         sampleHandlerQueue.async { [weak self] in
             self?.pendingSample = nil
             self?.backpressure = CaptureBackpressure()
@@ -225,7 +289,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
             status = -1
         }
         let hasImage = CMSampleBufferGetImageBuffer(sampleBuffer) != nil
-        if hasImage { samplesWithImage += 1 }
+        if hasImage {
+            samplesWithImage += 1
+            lastImageAt = Date()
+        }
         if samplesSeen == 1 || (hasImage && samplesWithImage == 1) ||
             samplesSeen % 600 == 0 {
             DuetooLog.log(

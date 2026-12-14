@@ -30,6 +30,10 @@ class VirtualDisplayManager {
     private var panels: [String: Panel] = [:]
     private var savedBuiltInID: CGDirectDisplayID?
     private var savedBuiltInMode: CGDisplayMode?
+    private var savedBuiltInOriginX: Int32?
+    private var savedBuiltInOriginY: Int32?
+    /// Physical desktop maxX before any Duetoo virtual — used for all places.
+    private var savedPhysicalAnchorMaxX: Int?
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
 
@@ -169,9 +173,14 @@ class VirtualDisplayManager {
             logicalWidth: width,
             logicalHeight: height
         )
-        guard arrangeAsIndependentPanels() else {
+        // Always re-lay every panel from the session physical anchor so a new
+        // Extend cannot wedge into an HDMI/builtin gap left by a prior place.
+        guard arrangeAsIndependentPanels(forceReplace: true) else {
             panels.removeValue(forKey: key)
             lastDestroyAt = Date()
+            if !panels.isEmpty {
+                _ = arrangeAsIndependentPanels(forceReplace: true)
+            }
             return .failed(DisplayArrangementPolicy.hardwareMirrorFailureReason)
         }
         Thread.sleep(forTimeInterval: 0.25)
@@ -238,11 +247,24 @@ class VirtualDisplayManager {
     }
 
     private func rememberBuiltInMode() {
-        let builtIn = CGMainDisplayID()
+        ActiveDisplayCatalog.logInventory("remember-builtin")
+        // Prefer the true laptop panel — never confuse HDMI-as-main with built-in.
+        let builtIn = ActiveDisplayCatalog.builtinID() ?? CGMainDisplayID()
         savedBuiltInID = builtIn
         savedBuiltInMode = CGDisplayCopyDisplayMode(builtIn)
+        let bounds = CGDisplayBounds(builtIn)
+        savedBuiltInOriginX = Int32(bounds.origin.x)
+        savedBuiltInOriginY = Int32(bounds.origin.y)
+        // Freeze physical anchor once — live maxX grows when OS shoves the laptop.
+        let anchor = ActiveDisplayCatalog.physicalDesktopMaxX()
+        savedPhysicalAnchorMaxX = anchor
         if let mode = savedBuiltInMode {
-            DuetooLog.log("Saved built-in \(builtIn) mode \(mode.width)x\(mode.height)")
+            let kind = CGDisplayIsBuiltin(builtIn) != 0 ? "builtin" : "fallback-main"
+            DuetooLog.log(
+                "Saved \(kind) \(builtIn) mode \(mode.width)x\(mode.height) " +
+                "origin=(\(savedBuiltInOriginX!),\(savedBuiltInOriginY!)) " +
+                "sessionPhysicalAnchor=\(anchor)"
+            )
         }
     }
 
@@ -251,6 +273,8 @@ class VirtualDisplayManager {
         forceReplace: Bool = false
     ) -> Bool {
         guard let builtIn = savedBuiltInID else { return false }
+        let anchor = savedPhysicalAnchorMaxX
+            ?? ActiveDisplayCatalog.physicalDesktopMaxX()
         let refs = panels.map { key, panel in
             VirtualDisplayArranger.PanelRef(
                 key: key,
@@ -262,22 +286,41 @@ class VirtualDisplayManager {
         return VirtualDisplayArranger.arrange(
             builtIn: builtIn,
             builtInMode: savedBuiltInMode,
+            builtInOriginX: savedBuiltInOriginX,
+            builtInOriginY: savedBuiltInOriginY,
             panels: refs,
+            sessionPhysicalAnchorMaxX: anchor,
             forceReplace: forceReplace,
             log: { DuetooLog.log($0) }
         )
     }
 
     private func restoreBuiltInMode() {
+        defer {
+            savedPhysicalAnchorMaxX = nil
+            savedBuiltInOriginX = nil
+            savedBuiltInOriginY = nil
+        }
         guard let builtIn = savedBuiltInID, let mode = savedBuiltInMode else { return }
+        // Only restore the laptop panel — do not touch HDMI arrangement/mode.
+        guard CGDisplayIsBuiltin(builtIn) != 0 else {
+            DuetooLog.log(
+                "Skip restore — saved id \(builtIn) is not built-in (HDMI desk)"
+            )
+            return
+        }
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
         CGConfigureDisplayMirrorOfDisplay(config, builtIn, 0)
+        if let ox = savedBuiltInOriginX, let oy = savedBuiltInOriginY {
+            CGConfigureDisplayOrigin(config, builtIn, ox, oy)
+        }
         CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
         let result = CGCompleteDisplayConfiguration(config, .permanently)
         DuetooLog.log(
             "Restored built-in mode \(mode.width)x\(mode.height): \(result.rawValue)"
         )
+        ActiveDisplayCatalog.logInventory("after-restore")
     }
 
     static func availableDisplays() -> [(id: CGDirectDisplayID, name: String)] {
