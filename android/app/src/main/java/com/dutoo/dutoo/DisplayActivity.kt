@@ -58,6 +58,9 @@ class DisplayActivity : AppCompatActivity() {
     private var scannedQr: QrPairingPayload? = null
     private var videoWidth = 0
     private var videoHeight = 0
+
+    /** Spec 016 Phase C — true when HACK profile is HEVC sentinel. */
+    private var negotiatedHevc = false
     private var fitted = FittedVideo(0, 0, 0, 0)
     private var appliedFit: FittedVideo? = null
     private val decoderAttach = DecoderAttach()
@@ -173,6 +176,8 @@ class DisplayActivity : AppCompatActivity() {
                         runOnUiThread {
                             videoWidth = config.widthPx
                             videoHeight = config.heightPx
+                            negotiatedHevc =
+                                config.profile == StreamCodecIds.HEVC_PROFILE_IDC
                             streamConfigured = true
                             statusText.text = getString(R.string.connected)
                             applyFit()
@@ -346,12 +351,15 @@ class DisplayActivity : AppCompatActivity() {
 
     private fun helloForThisDisplay(): HelloMessage {
         val metrics: DisplayMetrics = resources.displayMetrics
+        val profiles = AvcCapabilities.decoderProfiles().toMutableList()
+        HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
+            ?.let { profiles.add(it) }
         return HelloMessage(
             version = 3,
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
             densityDpi = metrics.densityDpi,
-            profiles = AvcCapabilities.decoderProfiles()
+            profiles = profiles
         )
     }
 
@@ -380,7 +388,12 @@ class DisplayActivity : AppCompatActivity() {
         if (!holder.surface.isValid) return
         if (!decoderAttach.onSurface(surfaceGeneration, surfaceWidth, surfaceHeight)) return
         videoDecoder?.release()
-        val decoder = VideoDecoder(holder.surface)
+        val mime = if (negotiatedHevc) {
+            android.media.MediaFormat.MIMETYPE_VIDEO_HEVC
+        } else {
+            android.media.MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+        val decoder = VideoDecoder(holder.surface, mime)
         decoder.prepare(videoWidth, videoHeight)
         videoDecoder = decoder
     }
