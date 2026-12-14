@@ -109,10 +109,15 @@ class AuthFramesPayloadTest {
             AuthFrames.Herr.RATE_LIMITED,
             AuthFrames.Herr.QR_INVALID,
             AuthFrames.Herr.QR_EXPIRED,
+            AuthFrames.Herr.TOO_MANY_RECEIVERS,
             999
         )
         for (code in codes) {
             assertTrue(AuthFrames.herrMessage(code).isNotBlank())
         }
+        assertTrue(
+            AuthFrames.herrMessage(AuthFrames.Herr.TOO_MANY_RECEIVERS)
+                .contains("maximum", ignoreCase = true)
+        )
     }
 }

@@ -574,6 +574,58 @@ class ClientAuthMachineTest {
     }
 
     @Test
+    fun displayModeNotifyUpdatesUi() {
+        val machine = ClientAuthMachine(
+            SoftDeviceKeyStore(),
+            InMemoryHostPinStore(),
+            "Tab",
+            "1.1.1.1"
+        )
+        machine.start(HelloMessage(2, 100, 100, 160, emptyList()))
+        // Before Approved: still accept DISPLAY_MODE and surface it on ui.
+        val early = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.DISPLAY_MODE,
+                byteArrayOf(AuthFrames.DisplayMode.EXTEND.toByte())
+            )
+        )
+        assertEquals(AuthFrames.DisplayMode.EXTEND, early.ui?.displayMode)
+        assertNotEquals(ClientAuthState.Approved, early.ui?.state)
+
+        // Invalid payload leaves prior mode.
+        val invalid = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.DISPLAY_MODE, byteArrayOf(9))
+        )
+        assertEquals(AuthFrames.DisplayMode.EXTEND, invalid.ui?.displayMode)
+
+        // Reach Approved via vector ACCEPT, then Mirror/Extend notifies.
+        val approved = vectorMachine()
+        completeVectorOffer(approved)
+        val accepted = approved.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.ACCEPT, vectorAcceptPayload())
+        )
+        assertEquals(ClientAuthState.Approved, accepted.ui?.state)
+
+        val mirror = approved.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.DISPLAY_MODE,
+                byteArrayOf(AuthFrames.DisplayMode.MIRROR.toByte())
+            )
+        )
+        assertEquals(ClientAuthState.Approved, mirror.ui?.state)
+        assertEquals(AuthFrames.DisplayMode.MIRROR, mirror.ui?.displayMode)
+
+        val extend = approved.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.DISPLAY_MODE,
+                byteArrayOf(AuthFrames.DisplayMode.EXTEND.toByte())
+            )
+        )
+        assertEquals(ClientAuthState.Approved, extend.ui?.state)
+        assertEquals(AuthFrames.DisplayMode.EXTEND, extend.ui?.displayMode)
+    }
+
+    @Test
     fun waitingForStreamOverlayTimingConstant() {
         assertEquals(700L, PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
     }
