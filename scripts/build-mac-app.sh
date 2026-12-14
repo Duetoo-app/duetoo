@@ -6,52 +6,35 @@ cd "$REPO_ROOT"
 
 # Optional: DUETOO_SKIP_INSTALL=1 skips /Applications copy.
 # Optional: DUETOO_BUNDLE_DIR=/tmp/foo writes the .app there (default: SPM release dir).
+# Optional: DUETOO_SKIP_SIGN=1 skips codesign.
+# Optional: DUETOO_SIGN_IDENTITY overrides the Apple Development default.
 SKIP_INSTALL="${DUETOO_SKIP_INSTALL:-0}"
+
+# shellcheck source=lib/package-mac-app.sh
+source "$REPO_ROOT/scripts/lib/package-mac-app.sh"
 
 echo "🔨 Building macOS app..."
 cd "$REPO_ROOT/macos"
 swift build -c release
 
-RELEASE_DIR="$(cd "$REPO_ROOT/macos/.build/release" && pwd -P)"
+# Prefer SPM's reported bin path (robust to layout changes); fall back to
+# resolving .build/release (often a symlink to out/Products/Release).
+RELEASE_DIR=""
+if SHOW_BIN="$(swift build -c release --show-bin-path 2>/dev/null)" \
+  && [ -n "$SHOW_BIN" ] && [ -f "$SHOW_BIN/Duetoo" ]; then
+  RELEASE_DIR="$(cd "$SHOW_BIN" && pwd -P)"
+elif [ -e "$REPO_ROOT/macos/.build/release" ]; then
+  RELEASE_DIR="$(cd "$REPO_ROOT/macos/.build/release" && pwd -P)"
+else
+  echo "ERROR: cannot locate SPM release products" >&2
+  exit 1
+fi
+
 BUNDLE_PARENT="${DUETOO_BUNDLE_DIR:-$RELEASE_DIR}"
 mkdir -p "$BUNDLE_PARENT"
 APP_BUNDLE="$BUNDLE_PARENT/Duetoo.app"
 
-echo "📦 Creating app bundle at $APP_BUNDLE ..."
-rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS"
-mkdir -p "$APP_BUNDLE/Contents/Resources"
-
-# Copy binary (SPM product name is Duetoo)
-cp "$RELEASE_DIR/Duetoo" "$APP_BUNDLE/Contents/MacOS/Duetoo"
-
-# Absolute paths — relative ../../../macos breaks when .build/release is a
-# symlink to out/Products/Release on modern SPM toolchains.
-cp "$REPO_ROOT/macos/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
-cp "$REPO_ROOT/macos/Resources/AppIcon.icns" \
-  "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-cp "$REPO_ROOT/macos/Resources/MenuBarMarkTemplate.png" \
-  "$APP_BUNDLE/Contents/Resources/MenuBarMarkTemplate.png"
-cp "$REPO_ROOT/macos/Resources/MenuBarMarkTemplate@2x.png" \
-  "$APP_BUNDLE/Contents/Resources/MenuBarMarkTemplate@2x.png"
-
-if command -v iconutil >/dev/null 2>&1; then
-  iconutil -c icns "$REPO_ROOT/macos/Resources/AppIcon.iconset" \
-    -o "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
-fi
-
-SIGN_IDENTITY="${DUETOO_SIGN_IDENTITY:-Apple Development: mostafa.aboheaba.dev@gmail.com (7ZVVQ2N3YG)}"
-if [ "${DUETOO_SKIP_SIGN:-0}" = "1" ]; then
-  echo "🔏 Code signing skipped (DUETOO_SKIP_SIGN=1)"
-elif security find-identity -v -p codesigning 2>/dev/null | grep -F "$SIGN_IDENTITY" >/dev/null; then
-  echo "🔏 Code signing..."
-  codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-  echo "✅ Verifying signature..."
-  codesign -vv "$APP_BUNDLE"
-else
-  echo "🔏 Ad-hoc sign (dev identity not found)..."
-  codesign --force --deep --sign - "$APP_BUNDLE"
-fi
+package_duetoo_app "$REPO_ROOT" "$RELEASE_DIR" "$APP_BUNDLE"
 
 if [ "$SKIP_INSTALL" = "1" ]; then
   echo "✨ Done! Bundle at $APP_BUNDLE (install skipped)"
