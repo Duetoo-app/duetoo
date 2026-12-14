@@ -19,6 +19,8 @@ struct StatusMenuActions {
     let deviceAction: Selector
     /// Spec 013 Decision 5 — debug/QA latency probe toggle (nil hides item).
     let toggleLatencyProbe: Selector?
+    /// Spec 016 Decision 6 — quality preset (applies on next stream start).
+    let setQualityPreset: Selector?
 }
 
 struct StatusMenuModel {
@@ -29,6 +31,7 @@ struct StatusMenuModel {
     var keychainNotice: String?
     var incomingRequestsPaused: Bool = false
     var latencyProbeEnabled: Bool = false
+    var qualityPreset: QualityPreset = .balanced
 }
 
 enum StatusMenuBuilder {
@@ -48,13 +51,8 @@ enum StatusMenuBuilder {
         } else {
             appendIdleItems(menu, plan: plan, actions: actions)
         }
-        if let toggle = actions.toggleLatencyProbe {
-            menu.addItem(NSMenuItem.separator())
-            let title = model.latencyProbeEnabled
-                ? "Latency Probe: On"
-                : "Latency Probe: Off"
-            menu.addItem(NSMenuItem(title: title, action: toggle, keyEquivalent: ""))
-        }
+        appendQualityItems(menu, model: model, actions: actions)
+        appendLatencyProbeItem(menu, model: model, actions: actions)
         menu.addItem(NSMenuItem.separator())
         appendDevices(
             menu,
@@ -80,6 +78,48 @@ enum StatusMenuBuilder {
             NSMenuItem(title: "Quit", action: actions.quit, keyEquivalent: "q")
         )
         return menu
+    }
+
+    private static func appendQualityItems(
+        _ menu: NSMenu,
+        model: StatusMenuModel,
+        actions: StatusMenuActions
+    ) {
+        guard let setQuality = actions.setQualityPreset else { return }
+        menu.addItem(NSMenuItem.separator())
+        let quality = NSMenuItem(
+            title: "Quality: \(model.qualityPreset.menuTitle)",
+            action: nil,
+            keyEquivalent: ""
+        )
+        let submenu = NSMenu()
+        for preset in QualityPreset.allCases {
+            let item = NSMenuItem(
+                title: preset.menuTitle,
+                action: setQuality,
+                keyEquivalent: ""
+            )
+            item.representedObject = preset.rawValue
+            if preset == model.qualityPreset {
+                item.state = .on
+            }
+            submenu.addItem(item)
+        }
+        quality.submenu = submenu
+        menu.addItem(quality)
+    }
+
+    private static func appendLatencyProbeItem(
+        _ menu: NSMenu,
+        model: StatusMenuModel,
+        actions: StatusMenuActions
+    ) {
+        guard let toggle = actions.toggleLatencyProbe else { return }
+        menu.addItem(NSMenuItem.separator())
+        let title = model.latencyProbeEnabled
+            ? "Latency Probe: On"
+            : "Latency Probe: Off"
+        menu.addItem(NSMenuItem(title: title, action: toggle, keyEquivalent: ""))
     }
 
     private static func appendStreamingItems(

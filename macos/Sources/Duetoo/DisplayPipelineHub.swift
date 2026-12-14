@@ -18,7 +18,8 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private let virtualDisplayManager: VirtualDisplayManager
     private let makeCapture: (
         _ displayID: CGDirectDisplayID,
-        _ generation: Int
+        _ generation: Int,
+        _ plan: DisplayPlan
     ) -> ScreenCaptureManager
     private let sendVideo: (_ data: Data, _ deviceIds: [Data]) -> Void
     private let onAlert: (_ message: String) -> Void
@@ -31,7 +32,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
-        makeCapture: @escaping (CGDirectDisplayID, Int) -> ScreenCaptureManager,
+        makeCapture: @escaping (CGDirectDisplayID, Int, DisplayPlan) -> ScreenCaptureManager,
         sendVideo: @escaping (Data, [Data]) -> Void,
         onAlert: @escaping (String) -> Void
     ) {
@@ -156,13 +157,14 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         // main — Spec 013 interaction). Virtual panel stays for Displays list.
         // Extend: capture the Duetoo virtual panel (vendor 0x544F).
         ActiveDisplayCatalog.logInventory("acquire-\(sourceId.raw)")
-        let captureID = sourceId.isPrimaryMirror
+        // Spec 016 Phase D: per-session Mirror also captures main workspace.
+        let captureID = sourceId.isMirrorSource
             ? ActiveDisplayCatalog.mirrorCaptureID()
             : displayID
         DuetooLog.log(
             "Capture target \(sourceId.raw) virtual=\(displayID) " +
             "capture=\(captureID) " +
-            "(mirrorUsesMain=\(sourceId.isPrimaryMirror))"
+            "(mirrorUsesMain=\(sourceId.isMirrorSource))"
         )
         startPipeline(
             sourceId: sourceId,
@@ -174,8 +176,14 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     private func displayName(for sourceId: DisplaySourceID) -> String {
-        if sourceId.isPrimaryMirror {
-            return DisplayModePolicy.primaryDisplayName
+        if sourceId.isPrimaryMirror || sourceId.isMirrorSource {
+            if sourceId.isPrimaryMirror {
+                return DisplayModePolicy.primaryDisplayName
+            }
+            let deviceId = binder.allBindings()
+                .first { $0.sourceId == sourceId }?.deviceId
+            let deviceName = deviceId.flatMap { deviceNames[$0] } ?? "Device"
+            return "Duetoo Mirror (\(deviceName))"
         }
         let deviceId = binder.allBindings()
             .first { $0.sourceId == sourceId }?.deviceId
@@ -192,10 +200,10 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     ) {
         sessionGeneration += 1
         let generation = sessionGeneration
-        let capture = makeCapture(displayID, generation)
+        let capture = makeCapture(displayID, generation, plan)
         let routeSource = sourceId
         let needsRefresh = VirtualDisplayRefreshPolicy.needsArtificialRefresh(
-            isPrimaryMirror: sourceId.isPrimaryMirror
+            sourceIsMirror: sourceId.isMirrorSource
         )
         capture.onVideoFrame = { [weak self] data in
             DispatchQueue.main.async {

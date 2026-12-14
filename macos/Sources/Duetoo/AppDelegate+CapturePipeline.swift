@@ -6,13 +6,42 @@ import DuetooCore
 extension AppDelegate {
     func makeScreenCapture(
         displayID: CGDirectDisplayID,
-        generation: Int
+        generation: Int,
+        plan: DisplayPlan
     ) -> ScreenCaptureManager {
+        let link = preferredLinkKind()
+        let fps = qualityPreset.fps
+        let bps = BitratePlan.targetBps(
+            pixelWidth: plan.pixelWidth,
+            pixelHeight: plan.pixelHeight,
+            fps: fps,
+            preset: qualityPreset,
+            link: link,
+            codec: streamCodec
+        )
+        let abr = AbrController.make(
+            pixelWidth: plan.pixelWidth,
+            pixelHeight: plan.pixelHeight,
+            fps: fps,
+            preset: qualityPreset,
+            link: link,
+            codec: streamCodec
+        )
+        DuetooLog.log(
+            "Capture encode plan=\(plan.pixelWidth)x\(plan.pixelHeight) " +
+            "preset=\(qualityPreset.rawValue) link=\(link) " +
+            "codec=\(streamCodec) bps=\(bps) fps=\(fps)"
+        )
         let capture = ScreenCaptureManager(
             displayID: displayID,
             profileLevel: chosenProfile.videoToolboxLevel,
-            frameRate: CaptureQueueConfig.targetFrameRate,
-            latencyProbeEnabled: latencyProbeEnabled
+            frameRate: fps,
+            latencyProbeEnabled: latencyProbeEnabled,
+            capturePixelWidth: plan.pixelWidth,
+            capturePixelHeight: plan.pixelHeight,
+            averageBitRate: bps,
+            streamCodec: streamCodec,
+            abr: abr
         )
         let onFail: (Error) -> Void = { [weak self] _ in
             Task { @MainActor in self?.handleCaptureFailure(generation: generation) }
@@ -28,6 +57,17 @@ extension AppDelegate {
             Self.logLatencySnapshot(snap)
         }
         return capture
+    }
+
+    /// Prefer USB when any connected client is on cable; else Wi‑Fi.
+    func preferredLinkKind() -> LinkKind {
+        let rows = networkServer?.deviceRows() ?? []
+        for row in rows {
+            if row.status == .connected, row.transport == .usbCable {
+                return .usb
+            }
+        }
+        return .wifi
     }
 
     static func logLatencySnapshot(_ snap: [LatencyStage: LatencyStageStats]) {
