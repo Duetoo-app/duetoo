@@ -87,9 +87,20 @@ final class BrandIdentityTests: XCTestCase {
             contentsOf: repoRoot.appendingPathComponent("scripts/build-mac-app.sh"),
             encoding: .utf8
         )
-        XCTAssertTrue(script.contains("AppIcon.icns"))
-        XCTAssertTrue(script.contains("CFBundleIconFile") || script.contains("Info.plist"))
-        XCTAssertTrue(script.contains("cp") && script.contains("Duetoo"))
-        XCTAssertFalse(script.contains("cp TabletDisplay "))
+        let packaging = try String(
+            contentsOf: repoRoot.appendingPathComponent(
+                "scripts/lib/package-mac-app.sh"
+            ),
+            encoding: .utf8
+        )
+        XCTAssertTrue(script.contains("package-mac-app.sh"))
+        XCTAssertTrue(script.contains("package_duetoo_app"))
+        XCTAssertTrue(packaging.contains("AppIcon.icns"))
+        XCTAssertTrue(
+            packaging.contains("CFBundleIconFile") || packaging.contains("Info.plist")
+        )
+        XCTAssertTrue(packaging.contains("Duetoo_Duetoo.bundle"))
+        XCTAssertTrue(packaging.contains("cp") && packaging.contains("Duetoo"))
+        XCTAssertFalse(packaging.contains("cp TabletDisplay "))
     }
 }
