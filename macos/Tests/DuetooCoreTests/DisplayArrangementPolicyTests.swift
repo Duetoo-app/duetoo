@@ -22,8 +22,8 @@ final class DisplayArrangementPolicyTests: XCTestCase {
         XCTAssertEqual(
             origins,
             [
-                .init(key: "primary-mirror", x: 1512, y: 0),
-                .init(key: "extend-a", x: 1512 + 1150, y: 0),
+                .init(key: "primary-mirror", x: Int32(1512), y: 0),
+                .init(key: "extend-a", x: Int32(1512 + 1150), y: 0),
             ]
         )
     }
@@ -46,8 +46,8 @@ final class DisplayArrangementPolicyTests: XCTestCase {
             panels: panels
         )
         XCTAssertEqual(origins.map(\.key), ["primary-mirror", "extend-z"])
-        XCTAssertEqual(origins[0].x, 1512)
-        XCTAssertEqual(origins[1].x, 1512 + 1000)
+        XCTAssertEqual(origins[0].x, Int32(1512))
+        XCTAssertEqual(origins[1].x, Int32(1512 + 1000))
     }
 
     func test_originsAreToTheRight() {

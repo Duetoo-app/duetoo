@@ -13,6 +13,7 @@ object AuthFrames {
         const val REVEAL: Int = 0x02
         const val PROOF: Int = 0x03
         const val QR_PROOF: Int = 0x04
+
         /** Spec 014 host→client Mirror/Extend notify. */
         const val DISPLAY_MODE: Int = 0x0C
         const val ABORT: Int = 0x0F
@@ -36,6 +37,7 @@ object AuthFrames {
         const val RATE_LIMITED = 0x0009
         const val QR_INVALID = 0x000A
         const val QR_EXPIRED = 0x000B
+
         /** Spec 014 ready-receiver cap. */
         const val TOO_MANY_RECEIVERS = 0x000C
     }
