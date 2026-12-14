@@ -23,6 +23,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     var sessionGeneration = 0
+    /// Spec 013 Decision 5 — off unless UserDefaults `duetoo.latencyProbe` is set.
+    var latencyProbeEnabled: Bool = UserDefaults.standard.bool(
+        forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
+    )
+    var screenParamsObserver: NSObjectProtocol?
     private var pairingPanel: PairingPanelController?
     private var incomingPrompt: IncomingRequestPromptController?
     private var keychainNotice: String?
@@ -31,11 +36,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.bool(forKey: "duetoo.pauseIncomingRequests") }
         set { UserDefaults.standard.set(newValue, forKey: "duetoo.pauseIncomingRequests") }
     }
-    /// Spec 013 Decision 5 — off unless UserDefaults `duetoo.latencyProbe` is set.
-    var latencyProbeEnabled: Bool = UserDefaults.standard.bool(
-        forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
-    )
-    var screenParamsObserver: NSObjectProtocol?
 
     private var isTerminating: Bool { quitController.isTerminating }
 

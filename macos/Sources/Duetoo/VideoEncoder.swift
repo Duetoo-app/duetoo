@@ -22,6 +22,7 @@ class VideoEncoder {
     fileprivate var callback: ((Data) -> Void)?
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
+
     private let forceKeyFrameLock = NSLock()
     private var forceNextKeyFrame = false
 
