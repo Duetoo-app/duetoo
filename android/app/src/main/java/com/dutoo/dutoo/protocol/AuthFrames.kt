@@ -13,6 +13,9 @@ object AuthFrames {
         const val REVEAL: Int = 0x02
         const val PROOF: Int = 0x03
         const val QR_PROOF: Int = 0x04
+
+        /** Spec 014 host→client Mirror/Extend notify. */
+        const val DISPLAY_MODE: Int = 0x0C
         const val ABORT: Int = 0x0F
         const val OFFER: Int = 0x11
         const val ACCEPT: Int = 0x12
@@ -34,6 +37,14 @@ object AuthFrames {
         const val RATE_LIMITED = 0x0009
         const val QR_INVALID = 0x000A
         const val QR_EXPIRED = 0x000B
+
+        /** Spec 014 ready-receiver cap. */
+        const val TOO_MANY_RECEIVERS = 0x000C
+    }
+
+    object DisplayMode {
+        const val MIRROR = 0
+        const val EXTEND = 1
     }
 
     data class Frame(val type: Int, val payload: ByteArray) {
@@ -72,7 +83,8 @@ object AuthFrames {
         if (length > MAX_PAYLOAD) return Decode.Reject
         if (data.size < 7 + length) return Decode.NeedMore
         if (type !in setOf(
-                Type.IDENT, Type.REVEAL, Type.PROOF, Type.QR_PROOF, Type.ABORT,
+                Type.IDENT, Type.REVEAL, Type.PROOF, Type.QR_PROOF, Type.DISPLAY_MODE,
+                Type.ABORT,
                 Type.OFFER, Type.ACCEPT, Type.CHALLENGE, Type.AUTH_OK,
                 Type.PERMISSION_UPDATE, Type.SESSION_END
             )
@@ -197,7 +209,25 @@ object AuthFrames {
         }
     }
 
+    data class DisplayModeNotify(val mode: Int) {
+        fun encode(): ByteArray = byteArrayOf(mode.toByte())
+
+        companion object {
+            fun decode(payload: ByteArray): DisplayModeNotify? {
+                if (payload.size != 1) return null
+                val mode = payload[0].toInt() and 0xFF
+                if (mode != DisplayMode.MIRROR && mode != DisplayMode.EXTEND) return null
+                return DisplayModeNotify(mode)
+            }
+        }
+    }
+
+    fun encodeDisplayMode(mode: Int): ByteArray =
+        encode(Frame(Type.DISPLAY_MODE, byteArrayOf(mode.toByte())))
+
     fun herrMessage(code: Int, hostName: String = ""): String = when (code) {
+        Herr.TOO_MANY_RECEIVERS ->
+            "The host already has the maximum number of displays"
         Herr.UNSUPPORTED_VERSION ->
             "Duetoo versions don't match — update the older app"
         Herr.AUTH_REQUIRED ->

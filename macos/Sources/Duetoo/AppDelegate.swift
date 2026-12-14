@@ -8,12 +8,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var virtualDisplayManager: VirtualDisplayManager?
     var screenCaptureManager: ScreenCaptureManager?
+    private var pipelineHub: DisplayPipelineHub?
     private var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
 
     var isStreaming = false
     private var lastHello: HelloMessage?
-    /// Capture size currently driving the virtual display / encoder.
+    /// Capture size currently driving the primary Mirror pipeline (menu label).
     private var streamingPlan: DisplayPlan?
     var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
@@ -194,12 +195,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func wireNetworkServer(_ server: NetworkServer) {
-        // NetworkServer already hops callbacks to main.
         if !server.keychainAvailable {
             keychainNotice = "Can't save trusted devices (Keychain unavailable)"
         }
         server.onNegotiated = { [weak self] hello, reply in
-            guard let self = self else { return }
+            guard let self else { return }
             if case .ack = reply {
                 self.lastHello = hello
                 self.chosenProfile = Handshake.choose(hello.profiles)
@@ -212,22 +212,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DuetooLog.log("Handshake rejected")
             }
         }
-        server.onReceiverReady = { [weak self] id in
-            self?.routeLifecycle(.receiverReady(id))
-            // Larger joiner (e.g. MatePad after phone) must upgrade capture.
-            self?.ensureStreamingCoversClients()
-        }
-        server.onReceiverDisconnected = { [weak self] id, reason in
-            switch reason {
-            case .timedOut:
-                self?.routeLifecycle(.receiverTimedOut(id))
-            case .closed:
-                self?.routeLifecycle(.receiverClosed(id))
-            }
-        }
-        server.onDeviceListChanged = { [weak self] in
-            self?.updateMenu()
-        }
+        wireDisplayRouting(server)
+        server.onDeviceListChanged = { [weak self] in self?.updateMenu() }
         server.onPairingRequest = { [weak self] request in
             self?.presentPairingPanel(request)
         }
@@ -241,6 +227,32 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.setIncomingPaused(incomingRequestsPaused)
         wireSecurityAndMouse(server)
         startPairingMenuRefreshTimer()
+    }
+
+    private func wireDisplayRouting(_ server: NetworkServer) {
+        server.extendCapReachedProvider = { [weak self] in
+            self?.pipelineHub?.extendCapReached ?? false
+        }
+        server.onReceiverReady = { [weak self] id, deviceId, hello in
+            guard let self else { return }
+            self.routeLifecycle(.receiverReady(id))
+            self.bindReadyReceiver(deviceId: deviceId, hello: hello)
+        }
+        server.onReceiverDisconnected = { [weak self] id, deviceId, reason in
+            guard let self else { return }
+            if let deviceId {
+                Task { @MainActor in
+                    self.pipelineHub?.release(deviceId: deviceId)
+                }
+            }
+            switch reason {
+            case .timedOut: self.routeLifecycle(.receiverTimedOut(id))
+            case .closed: self.routeLifecycle(.receiverClosed(id))
+            }
+        }
+        server.onReadyReceiverCapExceeded = { _ in
+            HostSupport.showErrorAlert(DisplayModePolicy.readyReceiverCapReason)
+        }
     }
 
     private var pendingStartStreamingImmediately = true
@@ -259,19 +271,86 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startStreamingMatched()
     }
 
-    /// Single capture sized for the largest ready client (no upscale-to-MatePad).
+    /// Spec 014 — Mirror covering upgrades happen inside DisplayPipelineHub.
     private func ensureStreamingCoversClients() {
-        let plan = currentPlan()
-        if !isStreaming { return }
-        guard let current = streamingPlan else { return }
-        guard MultiClientDisplayPolicy.shouldUpgrade(from: current, to: plan) else {
+        // Left for auto-start path when already streaming; hub bind handles size.
+    }
+
+    private func ensurePipelineHub() {
+        guard pipelineHub == nil, let vdm = virtualDisplayManager else { return }
+        pipelineHub = DisplayPipelineHub(
+            virtualDisplayManager: vdm,
+            makeCapture: { [weak self] displayID, generation in
+                guard let self else {
+                    return ScreenCaptureManager(
+                        displayID: displayID,
+                        profileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
+                        frameRate: 60
+                    )
+                }
+                return self.makeScreenCapture(
+                    displayID: displayID,
+                    generation: generation
+                )
+            },
+            sendVideo: { [weak self] data, deviceIds in
+                self?.networkServer?.send(videoData: data, toDeviceIds: deviceIds)
+            },
+            onAlert: { message in
+                HostSupport.showErrorAlert(message)
+            }
+        )
+        networkServer?.onTouchEvent = { [weak self] event, deviceId in
+            guard let self else { return }
+            let displayID: CGDirectDisplayID
+            if let deviceId,
+               let id = self.pipelineHub?.displayID(for: deviceId) {
+                displayID = id
+            } else if let id = self.virtualDisplayManager?.displayID {
+                displayID = id
+            } else {
+                return
+            }
+            self.touchInjector?.injectTouch(event, displayID: displayID)
+        }
+    }
+
+    private func bindReadyReceiver(deviceId: Data, hello: HelloMessage) {
+        guard isStreaming else { return }
+        ensurePipelineHub()
+        let mode = networkServer?.displayMode(for: deviceId) ?? .mirror
+        let plan = DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
+        let name = networkServer?.deviceRows()
+            .first { $0.deviceId == deviceId }?.name ?? "Device"
+        let result = pipelineHub?.bindReady(
+            deviceId: deviceId,
+            mode: mode,
+            plan: plan,
+            deviceName: name
+        )
+        if result?.binding != nil {
+            streamingPlan = pipelineHub?.binder.mirrorCoveringPlan() ?? plan
+            updateMenu()
+        }
+    }
+
+    @MainActor
+    private func applyDisplayMode(deviceId: Data, mode: DisplayMode) {
+        networkServer?.setDisplayMode(deviceId: deviceId, mode: mode)
+        guard isStreaming else {
+            updateMenu()
             return
         }
-        DuetooLog.log(
-            "Upgrading stream \(current.pixelWidth)x\(current.pixelHeight) → " +
-            "\(plan.pixelWidth)x\(plan.pixelHeight) for larger client"
-        )
-        restartStreaming(to: plan)
+        ensurePipelineHub()
+        let plan: DisplayPlan
+        if let hello = networkServer?.hello(for: deviceId) {
+            plan = DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
+        } else {
+            plan = streamingPlan ?? .fallback
+        }
+        _ = pipelineHub?.setMode(deviceId: deviceId, to: mode, plan: plan)
+        streamingPlan = pipelineHub?.binder.mirrorCoveringPlan() ?? streamingPlan
+        updateMenu()
     }
 
     private func wireSecurityAndMouse(_ server: NetworkServer) {
@@ -471,6 +550,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
         incomingPrompt?.markResolved()
         incomingPrompt?.close()
+        // Debug-only opt-in (never on by default). Enables agent / lab automation
+        // without weakening release pairing: requires explicit defaults or env.
+        if Self.debugAutoAcceptIncomingEnabled {
+            DuetooLog.log(
+                "debugAutoAcceptIncoming — accepting \(request.name) " +
+                "\(request.address)"
+            )
+            pendingStartStreamingImmediately = true
+            networkServer?.acceptIncoming(sessionKey: request.sessionKey)
+            updateMenu()
+            return
+        }
         let snapshot = IncomingPromptSnapshot(
             deviceId: request.deviceId,
             name: request.name,
@@ -506,6 +597,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         panel.showWindow(nil)
     }
 
+    /// Explicit lab opt-in only: `defaults write com.dutoo.dutoo duetoo.debugAutoAcceptIncoming -bool YES`
+    /// or launch with `DUETOO_DEBUG_AUTO_ACCEPT=1`. Off by default.
+    private static var debugAutoAcceptIncomingEnabled: Bool {
+        if ProcessInfo.processInfo.environment["DUETOO_DEBUG_AUTO_ACCEPT"] == "1" {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: "duetoo.debugAutoAcceptIncoming")
+    }
+
     @objc private func deviceMenuAction(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? DeviceMenuCommand else {
             return
@@ -522,6 +622,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 deviceId: command.deviceId,
                 permission: .control
             )
+        case .setMirror:
+            Task { @MainActor in
+                self.applyDisplayMode(deviceId: command.deviceId, mode: .mirror)
+            }
+        case .setExtend:
+            Task { @MainActor in
+                self.applyDisplayMode(deviceId: command.deviceId, mode: .extend)
+            }
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()
@@ -566,21 +674,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startStreaming(width: 1280, height: 800, scale: 2)
     }
 
-    private func restartStreaming(to plan: DisplayPlan) {
-        let generation = sessionGeneration
-        Task { @MainActor in
-            await self.applyStopCapture(expectedGeneration: generation)
-            self.applyRemoveVirtualDisplay(expectedGeneration: generation)
-            self.streamingPlan = nil
-            self.startStreaming(
-                width: plan.logicalWidth,
-                height: plan.logicalHeight,
-                scale: plan.scale
-            )
-            self.screenCaptureManager?.requestKeyFrame()
-        }
-    }
-
     private func startStreaming(width: Int, height: Int, scale: Int) {
         guard !isStreaming else { return }
         guard HostSupport.checkPermissions() else {
@@ -588,42 +681,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Invalidate any in-flight auto-stop so it cannot remove a newer display.
         sessionGeneration += 1
-        let generation = sessionGeneration
         let plan = DisplayPlan(logicalWidth: width, logicalHeight: height, scale: scale)
+        ensurePipelineHub()
+        _ = lifecycle.handle(.startRequested)
+        isStreaming = true
+        streamingPlan = plan
+        updateMenu()
+        DuetooLog.log(
+            "Streaming armed: \(width)x\(height) @ \(scale)x (pipelines on bind)"
+        )
 
-        guard let displayID = virtualDisplayManager?.createDisplay(
-            width: width,
-            height: height,
-            scale: scale
-        ) else {
-            HostSupport.showErrorAlert("Failed to create virtual display")
-            return
-        }
-
-        let capture = makeScreenCapture(displayID: displayID, generation: generation)
-        screenCaptureManager = capture
-
-        networkServer?.onTouchEvent = { [weak self] event in
-            self?.touchInjector?.injectTouch(event, displayID: displayID)
-        }
-        capture.onVideoFrame = { [weak self] data in
-            self?.networkServer?.broadcast(videoData: data)
-        }
-
-        do {
-            try capture.startCapture()
-            _ = lifecycle.handle(.startRequested)
-            isStreaming = true
-            streamingPlan = plan
-            updateMenu()
-            DuetooLog.log(
-                "Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)"
-            )
-        } catch {
-            HostSupport.showErrorAlert("Failed to start capture: \(error)")
-            virtualDisplayManager?.removeDisplay()
+        for row in networkServer?.deviceRows() ?? [] where row.status == .connected {
+            if let hello = networkServer?.hello(for: row.deviceId) {
+                bindReadyReceiver(deviceId: row.deviceId, hello: hello)
+            }
         }
     }
 
@@ -634,7 +706,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func routeLifecycle(_ event: StreamLifecycle.Event) {
         let effects = lifecycle.handle(event)
         if effects.contains(.requestKeyframe) {
+            // Per-source IDR is requested by DisplayPipelineHub on bind/join.
             screenCaptureManager?.requestKeyFrame()
+            pipelineHub?.requestKeyframe(for: .primaryMirror)
         }
         let teardown = effects.filter { $0 != .requestKeyframe }
         guard !teardown.isEmpty else { return }
@@ -676,12 +750,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @MainActor
     private func applyStopCapture(expectedGeneration: Int) async {
         guard expectedGeneration == sessionGeneration else { return }
-        guard isStreaming || screenCaptureManager != nil else { return }
+        guard isStreaming || pipelineHub != nil || screenCaptureManager != nil else {
+            return
+        }
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
         streamingPlan = nil
         updateMenu()
+        await pipelineHub?.stopAll()
+        pipelineHub = nil
         await capture?.stopCapture()
         DuetooLog.log("Streaming stopped")
     }
@@ -691,7 +769,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if let expectedGeneration, expectedGeneration != sessionGeneration {
             return
         }
-        virtualDisplayManager?.removeDisplay()
+        virtualDisplayManager?.removeAllDisplays()
         networkServer?.onTouchEvent = nil
     }
 

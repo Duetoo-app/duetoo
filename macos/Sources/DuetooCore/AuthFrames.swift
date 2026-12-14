@@ -12,6 +12,8 @@ public enum AuthFrames {
         case reveal = 0x02
         case proof = 0x03
         case qrProof = 0x04
+        /// Spec 014 host→client Mirror/Extend notify (no HELLO bump).
+        case displayMode = 0x0C
         case abort = 0x0F
         case offer = 0x11
         case accept = 0x12
@@ -33,6 +35,8 @@ public enum AuthFrames {
         case rateLimited = 0x0009
         case qrInvalid = 0x000A
         case qrExpired = 0x000B
+        /// Spec 014 — ready-receiver cap exceeded.
+        case tooManyReceivers = 0x000C
     }
 
     public enum SessionEndReason: UInt8, Equatable, Sendable {
@@ -379,6 +383,31 @@ public enum AuthFrames {
 
     public static func encodeAbort(_ reason: AbortReason) -> Data {
         encode(Frame(type: .abort, payload: Data([reason.rawValue])))
+    }
+
+    /// Spec 014 — host notifies client of Mirror/Extend (1-byte payload).
+    public struct DisplayModeNotify: Equatable, Sendable {
+        public var mode: DisplayMode
+
+        public init(mode: DisplayMode) {
+            self.mode = mode
+        }
+
+        public func encode() -> Data? {
+            Data([mode.rawValue])
+        }
+
+        public static func decode(_ payload: Data) -> DisplayModeNotify? {
+            guard payload.count == 1,
+                  let mode = DisplayMode(rawValue: payload[0]) else {
+                return nil
+            }
+            return DisplayModeNotify(mode: mode)
+        }
+    }
+
+    public static func encodeDisplayMode(_ mode: DisplayMode) -> Data {
+        encode(Frame(type: .displayMode, payload: Data([mode.rawValue])))
     }
 
     public static func encodeHerr(version: UInt16, code: HerrCode) -> Data {

@@ -17,6 +17,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.NetworkClients
@@ -41,6 +42,7 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var loadingProgress: ProgressBar
     private lateinit var waitingGroup: View
     private lateinit var viewOnlyChip: TextView
+    private lateinit var displayModeChip: TextView
     private lateinit var pairingOverlay: LinearLayout
     private lateinit var pairingHostText: TextView
     private lateinit var pairingCodeText: TextView
@@ -99,6 +101,7 @@ class DisplayActivity : AppCompatActivity() {
         loadingProgress = findViewById(R.id.loadingProgress)
         waitingGroup = findViewById(R.id.waitingGroup)
         viewOnlyChip = findViewById(R.id.viewOnlyChip)
+        displayModeChip = findViewById(R.id.displayModeChip)
         pairingOverlay = findViewById(R.id.pairingOverlay)
         pairingHostText = findViewById(R.id.pairingHostText)
         pairingCodeText = findViewById(R.id.pairingCodeText)
@@ -269,6 +272,7 @@ class DisplayActivity : AppCompatActivity() {
                 ui.showViewOnlyChip
             updateViewOnlyChip(viewOnly)
         }
+        updateDisplayModeChip(ui.displayMode)
     }
 
     private fun scheduleWaitingForStreamOverlay() {
@@ -324,6 +328,20 @@ class DisplayActivity : AppCompatActivity() {
     private fun updateViewOnlyChip(show: Boolean) {
         viewOnly = show
         viewOnlyChip.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun updateDisplayModeChip(mode: Int?) {
+        when (mode) {
+            AuthFrames.DisplayMode.MIRROR -> {
+                displayModeChip.setText(R.string.display_mode_mirroring)
+                displayModeChip.visibility = View.VISIBLE
+            }
+            AuthFrames.DisplayMode.EXTEND -> {
+                displayModeChip.setText(R.string.display_mode_extended)
+                displayModeChip.visibility = View.VISIBLE
+            }
+            else -> displayModeChip.visibility = View.GONE
+        }
     }
 
     private fun helloForThisDisplay(): HelloMessage {

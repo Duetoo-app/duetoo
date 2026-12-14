@@ -10,7 +10,7 @@ import DuetooCore
 /// Spec 013: sample handling and encode run on a dedicated queue (never
 /// main), `queueDepth` comes from `CaptureQueueConfig`, and a pure
 /// `CaptureBackpressure` policy keeps at most one encode in flight.
-final class ScreenCaptureManager: NSObject, @unchecked Sendable {
+final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:disable:this type_body_length
     private let displayID: CGDirectDisplayID
     private var stream: SCStream?
     private var videoEncoder: VideoEncoder?
@@ -33,6 +33,12 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
     var onDisplayBindInvalid: (() -> Void)?
     /// Optional sink for periodic probe snapshots (debug / QA).
     var onLatencySnapshot: (([LatencyStage: LatencyStageStats]) -> Void)?
+    /// Fired when no image-bearing SC sample arrives for the starve threshold.
+    var onCaptureStarved: (() -> Void)?
+
+    private var lastImageAt: Date = .distantPast
+    private var starveTimer: DispatchSourceTimer?
+    private var starveArmed = false
 
     init(
         displayID: CGDirectDisplayID,
@@ -86,20 +92,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
               }) else {
             throw CaptureError.displayNotFound
         }
-        print("Found display: \(display.width)x\(display.height) id=\(displayID)")
-
-        let config = SCStreamConfiguration()
-        config.width = display.width
-        config.height = display.height
-        config.minimumFrameInterval = CMTime(
-            value: 1,
-            timescale: CMTimeScale(CaptureQueueConfig.targetFrameRate)
-        )
-        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        config.showsCursor = true
-        // Spec 013 Decision 3: bound capture-side buffering (~33 ms @ 60 Hz).
-        config.queueDepth = CaptureQueueConfig.queueDepth
-
+        let config = makeStreamConfig(for: display)
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(
@@ -124,7 +117,64 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
             }
             return
         }
+        if starveWatchdogEnabled {
+            armStarveWatchdog()
+        }
         print("Screen capture started (queueDepth=\(CaptureQueueConfig.queueDepth))")
+    }
+
+    /// Enable only for virtual-panel capture (Extend). Main-display Mirror
+    /// can Idle for long stretches without being broken.
+    private var starveWatchdogEnabled = false
+
+    func enableStarveWatchdog() {
+        starveWatchdogEnabled = true
+    }
+
+    private func armStarveWatchdog() {
+        sampleHandlerQueue.async { [weak self] in
+            guard let self else { return }
+            self.lastImageAt = Date()
+            self.starveArmed = true
+            self.starveTimer?.cancel()
+            let timer = DispatchSource.makeTimerSource(queue: self.sampleHandlerQueue)
+            timer.schedule(
+                deadline: .now() + 0.5,
+                repeating: 0.5,
+                leeway: .milliseconds(100)
+            )
+            timer.setEventHandler { [weak self] in
+                self?.checkStarve()
+            }
+            self.starveTimer = timer
+            timer.resume()
+        }
+    }
+
+    private func disarmStarveWatchdog() {
+        sampleHandlerQueue.async { [weak self] in
+            self?.starveArmed = false
+            self?.starveTimer?.cancel()
+            self?.starveTimer = nil
+        }
+    }
+
+    private func checkStarve() {
+        guard starveArmed else { return }
+        let elapsed = Date().timeIntervalSince(lastImageAt)
+        guard VirtualDisplayRefreshPolicy.isCaptureStarved(
+            secondsSinceLastImage: elapsed
+        ) else { return }
+        starveArmed = false
+        starveTimer?.cancel()
+        starveTimer = nil
+        DuetooLog.log(
+            "Capture starved \(String(format: "%.1f", elapsed))s " +
+            "display=\(displayID)"
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.onCaptureStarved?()
+        }
     }
 
     func requestKeyFrame() {
@@ -146,6 +196,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
         state.lock()
         stream = nil
         state.unlock()
+        disarmStarveWatchdog()
         sampleHandlerQueue.async { [weak self] in
             self?.pendingSample = nil
             self?.backpressure = CaptureBackpressure()
@@ -184,6 +235,28 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
         }
     }
 
+    private func makeStreamConfig(for display: SCDisplay) -> SCStreamConfiguration {
+        let pixelW = CGDisplayPixelsWide(displayID)
+        let pixelH = CGDisplayPixelsHigh(displayID)
+        DuetooLog.log(
+            "Capture bind id=\(displayID) sc=\(display.width)x\(display.height) " +
+            "cgPixels=\(pixelW)x\(pixelH)"
+        )
+        let config = SCStreamConfiguration()
+        // Prefer CG pixels; SC can report stale sizes right after un-mirror.
+        config.width = pixelW > 0 ? pixelW : display.width
+        config.height = pixelH > 0 ? pixelH : display.height
+        DuetooLog.log("Capture config \(config.width)x\(config.height)")
+        config.minimumFrameInterval = CMTime(
+            value: 1,
+            timescale: CMTimeScale(CaptureQueueConfig.targetFrameRate)
+        )
+        config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        config.showsCursor = true
+        config.queueDepth = CaptureQueueConfig.queueDepth
+        return config
+    }
+
     /// Probe snapshot for debug logging (no-op when probe disabled).
     func latencySnapshot() -> [LatencyStage: LatencyStageStats] {
         var result: [LatencyStage: LatencyStageStats] = [:]
@@ -200,47 +273,122 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
 
     // MARK: - Encode pipeline (capture queue only)
 
+    private var samplesSeen: Int = 0
+    private var samplesWithImage: Int = 0
+
     private func handleSample(_ sampleBuffer: CMSampleBuffer) {
+        samplesSeen += 1
+        let status: Int
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(
+            sampleBuffer,
+            createIfNecessary: false
+        ) as? [NSDictionary],
+           let raw = attachments.first?[SCStreamFrameInfo.status] as? NSNumber {
+            status = raw.intValue
+        } else {
+            status = -1
+        }
+        let hasImage = CMSampleBufferGetImageBuffer(sampleBuffer) != nil
+        if hasImage {
+            samplesWithImage += 1
+            lastImageAt = Date()
+        }
+        if samplesSeen == 1 || (hasImage && samplesWithImage == 1) ||
+            samplesSeen % 600 == 0 {
+            DuetooLog.log(
+                "SC sample#\(samplesSeen) status=\(status) " +
+                "image=\(hasImage) withImage=\(samplesWithImage) " +
+                "display=\(displayID)"
+            )
+        }
+        // Idle/blank SC frames often have no image buffer. Taking an encode
+        // slot for those permanently stalls backpressure (inFlight never
+        // clears) after the first real frame — phone freezes on one frame.
+        guard hasImage else { return }
         let decision = backpressure.onSampleArrived()
         switch decision {
         case .encodeNow:
             startEncode(sampleBuffer)
         case .keepAsPending:
-            pendingSample = sampleBuffer
+            // Prefer dropping over retaining SC samples. Holding even a
+            // CMSampleBufferCreateCopy has stalled VT on some virtual panels
+            // (inFlight stuck at 1 after frame #1). Fresh frames resume when
+            // the in-flight encode completes.
+            pendingSample = nil
+            backpressure.dropNewestWhileBusy()
         case .encodePending, .idle:
             break
         }
     }
 
     private func startEncode(_ sampleBuffer: CMSampleBuffer) {
+        encodesStarted += 1
+        let started = encodesStarted
         captureInterval = probe.beginInterval(stage: .captureToEncode)
-        videoEncoder?.encode(sampleBuffer: sampleBuffer) { [weak self] data in
+        // Deep-copy before hopping off the SC callback so VT always sees a
+        // live pixel buffer even if encode is async on encoderQueue.
+        let retained = copySampleBuffer(sampleBuffer) ?? sampleBuffer
+        videoEncoder?.encode(sampleBuffer: retained) { [weak self] data in
             self?.sampleHandlerQueue.async {
-                self?.handleEncoded(data)
+                self?.handleEncoded(data, started: started)
             }
         }
     }
 
-    private func handleEncoded(_ data: Data) {
+    private var encodesStarted: Int = 0
+    private var encodesFinished: Int = 0
+
+    private func copySampleBuffer(_ sampleBuffer: CMSampleBuffer) -> CMSampleBuffer? {
+        var copy: CMSampleBuffer?
+        let status = CMSampleBufferCreateCopy(
+            allocator: kCFAllocatorDefault,
+            sampleBuffer: sampleBuffer,
+            sampleBufferOut: &copy
+        )
+        guard status == noErr else { return nil }
+        return copy
+    }
+
+    private func handleEncoded(_ data: Data, started: Int) {
+        encodesFinished += 1
         if let token = captureInterval {
             probe.endInterval(token)
             captureInterval = nil
         }
-        framesEncoded += 1
-        if probe.isEnabled, framesEncoded % 300 == 0 {
-            let snap = probe.snapshot()
-            onLatencySnapshot?(snap)
+        if !data.isEmpty {
+            framesEncoded += 1
+            if framesEncoded == 1 || framesEncoded % 120 == 0 {
+                DuetooLog.log(
+                    "Encoded frame #\(framesEncoded) bytes=\(data.count) " +
+                    "display=\(displayID) started=\(started) " +
+                    "finished=\(encodesFinished)"
+                )
+            }
+            if probe.isEnabled, framesEncoded % 300 == 0 {
+                let snap = probe.snapshot()
+                onLatencySnapshot?(snap)
+            }
+            let sendToken = probe.beginInterval(stage: .encodeToSend)
+            onVideoFrame?(data)
+            probe.endInterval(sendToken)
+        } else if encodesFinished <= 5 || encodesFinished % 120 == 0 {
+            DuetooLog.log(
+                "Encode empty started=\(started) finished=\(encodesFinished) " +
+                "display=\(displayID)"
+            )
         }
-
-        let sendToken = probe.beginInterval(stage: .encodeToSend)
-        onVideoFrame?(data)
-        probe.endInterval(sendToken)
 
         switch backpressure.onEncodeFinished() {
         case .encodePending:
             if let pending = pendingSample {
                 pendingSample = nil
                 startEncode(pending)
+            } else {
+                DuetooLog.log(
+                    "Pending sample missing after encode — clearing slot " +
+                    "display=\(displayID)"
+                )
+                backpressure.abandonPendingEncode()
             }
         case .idle, .encodeNow, .keepAsPending:
             break

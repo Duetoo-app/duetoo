@@ -17,6 +17,8 @@ public enum DeviceRowStatus: Equatable, Sendable {
 public enum DeviceRowAction: Equatable, Sendable {
     case setViewOnly
     case setControl
+    case setMirror
+    case setExtend
     case disconnect
     case forget
     case enterCode
@@ -30,6 +32,7 @@ public struct DeviceRow: Equatable, Sendable {
     public var transport: DeviceTransport?
     public var status: DeviceRowStatus
     public var permission: DevicePermission
+    public var displayMode: DisplayMode
     public var actions: [DeviceRowAction]
 
     public init(
@@ -39,6 +42,7 @@ public struct DeviceRow: Equatable, Sendable {
         transport: DeviceTransport?,
         status: DeviceRowStatus,
         permission: DevicePermission,
+        displayMode: DisplayMode = .mirror,
         actions: [DeviceRowAction]
     ) {
         self.deviceId = deviceId
@@ -47,17 +51,18 @@ public struct DeviceRow: Equatable, Sendable {
         self.transport = transport
         self.status = status
         self.permission = permission
+        self.displayMode = displayMode
         self.actions = actions
     }
 
     public var subtitle: String {
         switch status {
         case .connected:
-            return "Connected · \(permissionLabel)"
+            return "Connected · \(permissionLabel) · \(displayMode.label)"
         case .pendingApproval:
             return "Pending approval…"
         case .trusted:
-            return "Trusted · Offline · \(permissionLabel)"
+            return "Trusted · Offline · \(permissionLabel) · \(displayMode.label)"
         }
     }
 
@@ -73,6 +78,7 @@ public struct ConnectedDeviceSnapshot: Equatable, Sendable {
     public var transport: DeviceTransport
     public var permission: DevicePermission
     public var isPending: Bool
+    public var displayMode: DisplayMode
 
     public init(
         deviceId: Data,
@@ -80,7 +86,8 @@ public struct ConnectedDeviceSnapshot: Equatable, Sendable {
         address: String,
         transport: DeviceTransport,
         permission: DevicePermission,
-        isPending: Bool
+        isPending: Bool,
+        displayMode: DisplayMode = .mirror
     ) {
         self.deviceId = deviceId
         self.name = name
@@ -88,13 +95,15 @@ public struct ConnectedDeviceSnapshot: Equatable, Sendable {
         self.transport = transport
         self.permission = permission
         self.isPending = isPending
+        self.displayMode = displayMode
     }
 }
 
 public enum DeviceListPresenter {
     public static func rows(
         connected: [ConnectedDeviceSnapshot],
-        trusted: [TrustRecord]
+        trusted: [TrustRecord],
+        extendCapReached: Bool = false
     ) -> [DeviceRow] {
         var rows: [DeviceRow] = []
         var connectedIds = Set<Data>()
@@ -109,6 +118,7 @@ public enum DeviceListPresenter {
                     transport: device.transport,
                     status: .pendingApproval,
                     permission: device.permission,
+                    displayMode: device.displayMode,
                     actions: [.enterCode, .reject]
                 ))
             } else {
@@ -119,11 +129,12 @@ public enum DeviceListPresenter {
                     transport: device.transport,
                     status: .connected,
                     permission: device.permission,
-                    actions: [
-                        device.permission == .control ? .setViewOnly : .setControl,
-                        .disconnect,
-                        .forget
-                    ]
+                    displayMode: device.displayMode,
+                    actions: connectedActions(
+                        permission: device.permission,
+                        mode: device.displayMode,
+                        extendCapReached: extendCapReached
+                    )
                 ))
             }
         }
@@ -136,14 +147,54 @@ public enum DeviceListPresenter {
                 transport: nil,
                 status: .trusted,
                 permission: record.permission,
-                actions: [
-                    record.permission == .control ? .setViewOnly : .setControl,
-                    .forget
-                ]
+                displayMode: record.displayMode,
+                actions: trustedActions(
+                    permission: record.permission,
+                    mode: record.displayMode,
+                    extendCapReached: extendCapReached
+                )
             ))
         }
 
         return rows.sorted(by: sort)
+    }
+
+    private static func connectedActions(
+        permission: DevicePermission,
+        mode: DisplayMode,
+        extendCapReached: Bool
+    ) -> [DeviceRowAction] {
+        var actions: [DeviceRowAction] = [
+            permission == .control ? .setViewOnly : .setControl
+        ]
+        actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(contentsOf: [.disconnect, .forget])
+        return actions
+    }
+
+    private static func trustedActions(
+        permission: DevicePermission,
+        mode: DisplayMode,
+        extendCapReached: Bool
+    ) -> [DeviceRowAction] {
+        var actions: [DeviceRowAction] = [
+            permission == .control ? .setViewOnly : .setControl
+        ]
+        actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(.forget)
+        return actions
+    }
+
+    private static func modeActions(
+        mode: DisplayMode,
+        extendCapReached: Bool
+    ) -> [DeviceRowAction] {
+        switch mode {
+        case .mirror:
+            return extendCapReached ? [] : [.setExtend]
+        case .extend:
+            return [.setMirror]
+        }
     }
 
     private static func sort(_ lhs: DeviceRow, _ rhs: DeviceRow) -> Bool {

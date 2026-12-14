@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "types": {
+    "DISPLAY_MODE": 12
+  },
+  "modes": {
+    "mirror": 0,
+    "extend": 1
+  },
+  "herr": {
+    "tooManyReceivers": 12
+  },
+  "payloads": {
+    "DISPLAY_MODE_MIRROR": "00",
+    "DISPLAY_MODE_EXTEND": "01"
+  },
+  "frames": {
+    "DISPLAY_MODE_MIRROR": "444155540c000100",
+    "DISPLAY_MODE_EXTEND": "444155540c000101"
+  },
+  "notes": "Spec 014 host→client display-mode notify. No HELLO version bump. Type 0x0C. Payload: 1 byte mode."
+}

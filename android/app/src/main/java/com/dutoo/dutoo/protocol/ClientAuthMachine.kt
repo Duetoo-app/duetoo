@@ -43,7 +43,9 @@ data class PairingUiState(
     val secondsLeft: Int = 60,
     val permission: Int = DevicePermission.VIEW_ONLY,
     val message: String = "",
-    val showViewOnlyChip: Boolean = false
+    val showViewOnlyChip: Boolean = false,
+    /** Spec 014 — null until host sends DISPLAY_MODE; 0=mirror, 1=extend. */
+    val displayMode: Int? = null
 ) {
     companion object {
         const val WAITING_FOR_STREAM_OVERLAY_MS = 700L
@@ -99,6 +101,7 @@ class ClientAuthMachine(
     private var transcript: ByteArray? = null
     private var sessionKey: ByteArray? = null
     private var permission: Int = DevicePermission.VIEW_ONLY
+    private var displayMode: Int? = null
     private var helloSent = false
     private var macAuthenticated = false
     private var awaitingAuthOk = false
@@ -157,7 +160,28 @@ class ClientAuthMachine(
                         permission = permission,
                         showViewOnlyChip = permission == DevicePermission.VIEW_ONLY,
                         hostAddress = hostAddress,
-                        hostName = offer?.hostName.orEmpty()
+                        hostName = offer?.hostName.orEmpty(),
+                        displayMode = displayMode
+                    )
+                )
+            }
+            AuthFrames.Type.DISPLAY_MODE -> {
+                val notify = AuthFrames.DisplayModeNotify.decode(frame.payload)
+                if (notify != null) {
+                    displayMode = notify.mode
+                }
+                ClientAuthOutput(
+                    ui = PairingUiState(
+                        state = if (state == ClientAuthState.Approved) {
+                            ClientAuthState.Approved
+                        } else {
+                            state
+                        },
+                        permission = permission,
+                        showViewOnlyChip = permission == DevicePermission.VIEW_ONLY,
+                        hostAddress = hostAddress,
+                        hostName = offer?.hostName.orEmpty(),
+                        displayMode = displayMode
                     )
                 )
             }

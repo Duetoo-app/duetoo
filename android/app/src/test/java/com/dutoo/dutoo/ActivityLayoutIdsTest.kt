@@ -81,6 +81,7 @@ class ActivityLayoutIdsTest {
         val ids = idsReferencedIn("com/dutoo/dutoo/DisplayActivity.kt")
         assertTrue(ids.contains("pairingCountdownText"))
         assertTrue(ids.contains("viewOnlyChip"))
+        assertTrue(ids.contains("displayModeChip"))
         val variants = layoutVariants("activity_display")
         assertTrue("Expected activity_display layout variants", variants.isNotEmpty())
         for (file in variants) {

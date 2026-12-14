@@ -61,10 +61,12 @@ class NetworkServer {
     /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
     private var trustedCache: [TrustRecord] = []
 
-    var onTouchEvent: ((TouchEvent) -> Void)?
+    /// Touch events include the authenticated deviceId when known.
+    var onTouchEvent: ((TouchEvent, Data?) -> Void)?
     var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
-    var onReceiverDisconnected: ((ReceiverID, ReceiverDisconnectReason) -> Void)?
-    var onReceiverReady: ((ReceiverID) -> Void)?
+    var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
+    /// Ready receiver with deviceId + HELLO for Spec 014 per-source binding.
+    var onReceiverReady: ((ReceiverID, Data, HelloMessage) -> Void)?
     var onDeviceListChanged: (() -> Void)?
     var onPairingRequest: ((PairingPanelRequest) -> Void)?
     var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
@@ -73,6 +75,10 @@ class NetworkServer {
     var onSecurityNotice: ((String) -> Void)?
     var onReleaseMouse: (() -> Void)?
     var onForgetFailed: ((Data) -> Void)?
+    /// Spec 014 ready-receiver cap exceeded.
+    var onReadyReceiverCapExceeded: ((Data) -> Void)?
+    /// Current Extend count from AppDelegate binder (for menu disable).
+    var extendCapReachedProvider: (() -> Bool)?
 
     init(
         port: UInt16,
@@ -123,7 +129,15 @@ class NetworkServer {
 
     func broadcast(videoData: Data) {
         queue.async { [weak self] in
-            self?.broadcastOnQueue(videoData)
+            self?.broadcastOnQueue(videoData, onlyDeviceIds: nil)
+        }
+    }
+
+    /// Spec 014 — send VIDF only to the listed deviceIds (Mirror fan-out / Extend unicast).
+    func send(videoData: Data, toDeviceIds deviceIds: [Data]) {
+        let set = Set(deviceIds)
+        queue.async { [weak self] in
+            self?.broadcastOnQueue(videoData, onlyDeviceIds: set)
         }
     }
 
@@ -399,6 +413,80 @@ class NetworkServer {
         }
     }
 
+    func setDisplayMode(deviceId: Data, mode: DisplayMode) {
+        onQueue {
+            var touchedLive = false
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.setDisplayMode(mode)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+                touchedLive = true
+            }
+            if !touchedLive {
+                try? self.store.updateDisplayMode(deviceId: deviceId, displayMode: mode)
+            }
+            self.refreshTrustedCache()
+            self.notifyDeviceList()
+        }
+    }
+
+    func displayMode(for deviceId: Data) -> DisplayMode {
+        var mode = DisplayModePolicy.defaultMode
+        onQueue {
+            if let session = self.sessions.values.first(where: { $0.deviceId == deviceId }) {
+                mode = session.displayMode
+            } else if let trusted = try? self.store.get(deviceId: deviceId) {
+                mode = trusted.displayMode
+            }
+        }
+        return mode
+    }
+
+    func hello(for deviceId: Data) -> HelloMessage? {
+        var hello: HelloMessage?
+        onQueue {
+            hello = self.sessions.values.first { $0.deviceId == deviceId }?.hello
+        }
+        return hello
+    }
+
+    func deviceName(for deviceId: Data) -> String? {
+        var name: String?
+        onQueue {
+            if let session = self.sessions.values.first(where: { $0.deviceId == deviceId }) {
+                name = session.deviceName
+            } else if let trusted = try? self.store.get(deviceId: deviceId) {
+                name = trusted.name
+            }
+        }
+        return name
+    }
+
+    struct ReadySessionSnapshot {
+        var deviceId: Data
+        var hello: HelloMessage
+        var displayMode: DisplayMode
+        var deviceName: String
+    }
+
+    func sessionSnapshot(for receiverID: ReceiverID) -> ReadySessionSnapshot? {
+        var snap: ReadySessionSnapshot?
+        onQueue {
+            guard let key = self.receiverIDs.first(where: { $0.value == receiverID })?.key,
+                  let session = self.sessions[key],
+                  let deviceId = session.deviceId,
+                  let hello = session.hello else { return }
+            snap = ReadySessionSnapshot(
+                deviceId: deviceId,
+                hello: hello,
+                displayMode: session.displayMode,
+                deviceName: session.deviceName
+            )
+        }
+        return snap
+    }
+
     func disconnectDevice(deviceId: Data) {
         onQueue {
             for (key, session) in self.sessions where session.deviceId == deviceId {
@@ -454,13 +542,16 @@ class NetworkServer {
                     address: session.remoteAddress,
                     transport: session.transport,
                     permission: session.permission,
-                    isPending: session.isPendingApproval
+                    isPending: session.isPendingApproval,
+                    displayMode: session.displayMode
                 )
             }
+            let extendCap = self.extendCapReachedProvider?() ?? false
             // Cache only — Keychain I/O must not run on the 1 Hz menu / SIGTERM path.
             rows = DeviceListPresenter.rows(
                 connected: connected,
-                trusted: self.trustedCache
+                trusted: self.trustedCache,
+                extendCapReached: extendCap
             )
         }
         return rows
@@ -620,6 +711,7 @@ class NetworkServer {
         let key = ObjectIdentifier(connection)
         let wasReady = sessions[key]?.isReady == true
         let receiverID = receiverIDs[key]
+        let deviceId = sessions[key]?.deviceId
         let effective: ReceiverDisconnectReason =
             timedOutKeys.contains(key) ? .timedOut : reason
         connections.removeValue(forKey: key)
@@ -631,7 +723,7 @@ class NetworkServer {
         timedOutKeys.remove(key)
         if wasReady, let receiverID {
             let callback = onReceiverDisconnected
-            DispatchQueue.main.async { callback?(receiverID, effective) }
+            DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
         }
         notifyDeviceList()
     }
@@ -681,9 +773,35 @@ class NetworkServer {
                 }
                 if case .ack = reply,
                    becameReady || (session?.isReady == true),
-                   let receiverID = receiverIDs[key] {
-                    let ready = onReceiverReady
-                    DispatchQueue.main.async { ready?(receiverID) }
+                   let receiverID = receiverIDs[key],
+                   let deviceId = session?.deviceId {
+                    let readyCount = self.sessions.values.filter(\.canReceiveVideo).count
+                    if readyCount > DisplayModePolicy.maxReadyReceivers {
+                        let herr = AuthFrames.encodeHerr(
+                            version: Handshake.version,
+                            code: .tooManyReceivers
+                        )
+                        connection.send(
+                            content: herr,
+                            completion: .contentProcessed { _ in }
+                        )
+                        let cap = onReadyReceiverCapExceeded
+                        DispatchQueue.main.async { cap?(deviceId) }
+                        connection.cancel()
+                    } else {
+                        let modeFrame = AuthFrames.encodeDisplayMode(
+                            session?.displayMode ?? .mirror
+                        )
+                        connection.send(
+                            content: modeFrame,
+                            completion: .contentProcessed { _ in }
+                        )
+                        let ready = onReceiverReady
+                        let helloCopy = hello
+                        DispatchQueue.main.async {
+                            ready?(receiverID, deviceId, helloCopy)
+                        }
+                    }
                 }
                 notifyDeviceList()
             case .needsIncomingPrompt(
@@ -734,11 +852,12 @@ class NetworkServer {
         if !result.touches.isEmpty {
             moves.add(result.touches)
             let touch = onTouchEvent
+            let deviceId = session?.deviceId
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
                 let events = self.moves.drain()
                 DispatchQueue.main.async {
-                    for event in events { touch?(event) }
+                    for event in events { touch?(event, deviceId) }
                 }
             }
         }
@@ -747,7 +866,7 @@ class NetworkServer {
         }
     }
 
-    private func broadcastOnQueue(_ videoData: Data) {
+    private func broadcastOnQueue(_ videoData: Data, onlyDeviceIds: Set<Data>?) {
         var packet = Data()
         let magic: UInt32 = 0x5649_4446
         withUnsafeBytes(of: magic.bigEndian) { packet.append(contentsOf: $0) }
@@ -759,6 +878,12 @@ class NetworkServer {
         for (key, connection) in Array(connections) {
             guard let session = sessions[key], session.canReceiveVideo else {
                 continue
+            }
+            if let onlyDeviceIds {
+                guard let deviceId = session.deviceId,
+                      onlyDeviceIds.contains(deviceId) else {
+                    continue
+                }
             }
             if let started = pendingSendStarted[key],
                sendWatchdog.isTimedOut(startedAt: started, now: now) {

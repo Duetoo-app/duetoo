@@ -33,8 +33,16 @@ public struct CaptureBackpressure: Equatable {
             inFlight += 1
             return .encodeNow
         }
+        // Mark pending so onEncodeFinished can decide; callers may replace the
+        // retained sample or drop it (SC buffers must be copied if kept).
         pending = true
         return .keepAsPending
+    }
+
+    /// Drop the busy-frame without retaining a pending sample. Clears the
+    /// pending bit so encode completion returns `.idle` (not `.encodePending`).
+    public mutating func dropNewestWhileBusy() {
+        pending = false
     }
 
     public mutating func onEncodeFinished() -> CaptureBackpressureDecision {
@@ -45,5 +53,12 @@ public struct CaptureBackpressure: Equatable {
         }
         inFlight = max(0, inFlight - 1)
         return .idle
+    }
+
+    /// Recover when `.encodePending` was returned but the retained sample is
+    /// missing/invalid — frees the in-flight slot so capture can resume.
+    public mutating func abandonPendingEncode() {
+        inFlight = max(0, inFlight - 1)
+        pending = false
     }
 }
