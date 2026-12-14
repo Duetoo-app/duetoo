@@ -9,12 +9,22 @@
     
     <!-- Camera for QR code scanning (optional) -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- QR scanner is optional — devices without a camera hide Scan QR Code -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
     
     <!-- Keep screen on -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -48,6 +58,13 @@
             android:name=".SetupActivity"
             android:exported="false"
             android:theme="@style/Theme.Duetoo" />
+
+        <!-- QR Scanner Activity -->
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Duetoo.Fullscreen" />
             
         <!-- Display Activity -->
         <activity

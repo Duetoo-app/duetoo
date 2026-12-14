@@ -1,7 +1,9 @@
+// swiftlint:disable file_length type_body_length
 import Cocoa
 import VideoToolbox
 import DuetooCore
 
+// Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var virtualDisplayManager: VirtualDisplayManager?
@@ -11,6 +13,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var isStreaming = false
     private var lastHello: HelloMessage?
+    /// Capture size currently driving the virtual display / encoder.
+    private var streamingPlan: DisplayPlan?
     private var chosenProfile: ChosenProfile = .baseline(level: 31)
     private var lifecycle = StreamLifecycle()
     private var signalSources: [DispatchSourceSignal] = []
@@ -18,8 +22,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     private var sessionGeneration = 0
+    private var pairingPanel: PairingPanelController?
+    private var incomingPrompt: IncomingRequestPromptController?
+    private var keychainNotice: String?
+    private var menuRefreshTimer: Timer?
+    private var incomingRequestsPaused: Bool {
+        get { UserDefaults.standard.bool(forKey: "duetoo.pauseIncomingRequests") }
+        set { UserDefaults.standard.set(newValue, forKey: "duetoo.pauseIncomingRequests") }
+    }
 
     private var isTerminating: Bool { quitController.isTerminating }
+
+    /// Spec §8.1 — survive listener restart (forget denylist, cooldowns, window).
+    private let pairingPolicy = PairingPolicy()
+    private let incomingPolicy = IncomingRequestPolicy()
+    private let deviceDenylist = DeviceDenylist()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
@@ -114,22 +131,49 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func updateMenu() {
+        let rows = networkServer?.deviceRows() ?? []
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
         statusItem?.menu = StatusMenuBuilder.build(
-            isStreaming: isStreaming,
-            plan: currentPlan(),
+            model: StatusMenuModel(
+                isStreaming: isStreaming,
+                plan: currentPlan(),
+                deviceRows: rows,
+                pairingWindowSeconds: remaining,
+                keychainNotice: keychainNotice,
+                incomingRequestsPaused: incomingRequestsPaused
+            ),
             actions: StatusMenuActions(
                 stopStreaming: #selector(stopStreaming),
                 startMatched: #selector(startStreamingMatched),
                 startHiDPI: #selector(startStreamingHiDPI),
                 showQRCode: #selector(showQRCode),
                 showAbout: #selector(showAbout),
-                quit: #selector(quit)
+                quit: #selector(quit),
+                pairNewDevice: #selector(pairNewDevice),
+                pauseIncomingRequests: #selector(togglePauseIncomingRequests),
+                deviceAction: #selector(deviceMenuAction(_:))
             )
         )
     }
 
+    /// Live countdown while the status menu stays open (no full rebuild).
+    private func refreshPairingMenuTitle() {
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
+        let title = PairingMenuTitles.pairNewDevice(remainingSeconds: remaining)
+        if let item = statusItem?.menu?.item(withTag: StatusMenuItemTag.pairNewDevice) {
+            item.title = title
+            return
+        }
+        updateMenu()
+    }
+
     private func startNetworkServer() {
-        let server = NetworkServer(port: 7100)
+        let server = NetworkServer(
+            port: 7100,
+            policy: pairingPolicy,
+            incomingPolicy: incomingPolicy,
+            denylist: deviceDenylist
+        )
         wireNetworkServer(server)
         server.start()
         networkServer = server
@@ -137,6 +181,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func wireNetworkServer(_ server: NetworkServer) {
         // NetworkServer already hops callbacks to main.
+        if !server.keychainAvailable {
+            keychainNotice = "Can't save trusted devices (Keychain unavailable)"
+        }
         server.onNegotiated = { [weak self] hello, reply in
             guard let self = self else { return }
             if case .ack = reply {
@@ -153,6 +200,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         server.onReceiverReady = { [weak self] id in
             self?.routeLifecycle(.receiverReady(id))
+            // Larger joiner (e.g. MatePad after phone) must upgrade capture.
+            self?.ensureStreamingCoversClients()
         }
         server.onReceiverDisconnected = { [weak self] id, reason in
             switch reason {
@@ -162,6 +211,323 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.routeLifecycle(.receiverClosed(id))
             }
         }
+        server.onDeviceListChanged = { [weak self] in
+            self?.updateMenu()
+        }
+        server.onPairingRequest = { [weak self] request in
+            self?.presentPairingPanel(request)
+        }
+        server.onIncomingPrompt = { [weak self] request in
+            self?.presentIncomingPrompt(request)
+        }
+        server.onAutoStart = { [weak self] trigger, startStreaming in
+            self?.pendingStartStreamingImmediately = startStreaming
+            self?.maybeAutoStart(trigger: trigger)
+        }
+        server.setIncomingPaused(incomingRequestsPaused)
+        wireSecurityAndMouse(server)
+        startPairingMenuRefreshTimer()
+    }
+
+    private var pendingStartStreamingImmediately = true
+
+    private func maybeAutoStart(trigger: AutoStartTrigger) {
+        let decision = AutoStartPolicy.decide(
+            trigger: trigger,
+            startStreamingImmediately: pendingStartStreamingImmediately,
+            isStreaming: isStreaming
+        )
+        guard decision == .start else {
+            // Already streaming — still upgrade if this client needs more pixels.
+            ensureStreamingCoversClients()
+            return
+        }
+        startStreamingMatched()
+    }
+
+    /// Single capture sized for the largest ready client (no upscale-to-MatePad).
+    private func ensureStreamingCoversClients() {
+        let plan = currentPlan()
+        if !isStreaming { return }
+        guard let current = streamingPlan else { return }
+        guard MultiClientDisplayPolicy.shouldUpgrade(from: current, to: plan) else {
+            return
+        }
+        DuetooLog.log(
+            "Upgrading stream \(current.pixelWidth)x\(current.pixelHeight) → " +
+            "\(plan.pixelWidth)x\(plan.pixelHeight) for larger client"
+        )
+        restartStreaming(to: plan)
+    }
+
+    private func wireSecurityAndMouse(_ server: NetworkServer) {
+        server.onSecurityNotice = { [weak self] message in
+            self?.keychainNotice = message
+            self?.updateMenu()
+        }
+        server.onForgetFailed = { [weak self] _ in
+            self?.keychainNotice =
+                "Couldn't remove trusted device from Keychain (still blocked)"
+            self?.updateMenu()
+        }
+        server.onReleaseMouse = { [weak self] in
+            self?.touchInjector?.releaseIfDragging()
+        }
+    }
+
+    private func startPairingMenuRefreshTimer() {
+        menuRefreshTimer?.invalidate()
+        // .common keeps firing during NSMenu event tracking.
+        menuRefreshTimer = CommonModeTimer.scheduleRepeating(every: 1) { [weak self] _ in
+            // Always refresh title so 0:01 → "Pair New Device…" is visible live.
+            self?.refreshPairingMenuTitle()
+        }
+    }
+
+    @objc private func pairNewDevice() {
+        networkServer?.openPairingWindow()
+        incomingRequestsPaused = false
+        presentProactivePairingPanel()
+        updateMenu()
+        DuetooLog.log("Pairing window open — connect tablet within 2 minutes")
+    }
+
+    @objc private func togglePauseIncomingRequests() {
+        incomingRequestsPaused.toggle()
+        networkServer?.setIncomingPaused(incomingRequestsPaused)
+        updateMenu()
+    }
+
+    private func presentProactivePairingPanel() {
+        pairingPanel?.markResolved()
+        pairingPanel?.close()
+        let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 120
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ remaining * 1_000_000_000
+        let qr = networkServer?.createQrSession()
+        let qrDeadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
+        let panel = PairingPanelController(
+            request: nil,
+            openReason: .pairNewDevice,
+            qrURI: qr?.uri,
+            pairingDeadlineNanos: deadline,
+            qrDeadlineNanos: qrDeadline,
+            onSubmit: { [weak self] key, code, permission, remember, startStreaming in
+                self?.handlePairingSubmit(
+                    key: key,
+                    code: code,
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            },
+            onReject: { [weak self] key in
+                self?.invalidateQrAndClearPanel()
+                self?.networkServer?.rejectPairing(sessionKey: key)
+                self?.updateMenu()
+            },
+            onNewQRCode: { [weak self] in
+                self?.refreshProactiveQrCode()
+            },
+            onOptionsChanged: { [weak self] permission, remember, startStreaming in
+                self?.syncQrPanelOptions(
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            },
+            onDismiss: { [weak self] in
+                // Closing QR / Pair New Device must not leave a stale QR token
+                // that busy-rejects later unknown devices.
+                self?.invalidateQrAndClearPanel()
+            }
+        )
+        pairingPanel = panel
+        panel.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        syncQrPanelOptions(
+            permission: .viewOnly,
+            remember: true,
+            startStreaming: true
+        )
+    }
+
+    private func invalidateQrAndClearPanel() {
+        networkServer?.invalidateQrSession()
+        pairingPanel = nil
+    }
+
+    private func refreshProactiveQrCode() {
+        guard let created = networkServer?.createQrSession() else { return }
+        let deadline = DispatchTime.now().uptimeNanoseconds &+ 90_000_000_000
+        pairingPanel?.updateQR(uri: created.uri, deadlineNanos: deadline)
+    }
+
+    private func syncQrPanelOptions(
+        permission: DevicePermission,
+        remember: Bool,
+        startStreaming: Bool
+    ) {
+        pendingStartStreamingImmediately = startStreaming
+        networkServer?.setQrPanelOptions(
+            QrPanelOptions(
+                permission: permission,
+                remember: remember,
+                startStreamingImmediately: startStreaming
+            )
+        )
+    }
+
+    private func presentPairingPanel(_ request: PairingPanelRequest) {
+        pairingPanel?.markResolved()
+        pairingPanel?.close()
+        incomingPrompt?.markResolved()
+        incomingPrompt?.close()
+        incomingPrompt = nil
+        let panel = PairingPanelController(
+            request: request,
+            openReason: .incomingAccept,
+            qrURI: nil,
+            pairingDeadlineNanos: request.deadlineNanos,
+            qrDeadlineNanos: nil,
+            onSubmit: { [weak self] key, code, permission, remember, startStreaming in
+                self?.handlePairingSubmit(
+                    key: key,
+                    code: code,
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            },
+            onReject: { [weak self] key in
+                self?.networkServer?.rejectPairing(sessionKey: key)
+                self?.pairingPanel = nil
+                self?.updateMenu()
+            },
+            onNewQRCode: nil,
+            onOptionsChanged: { [weak self] permission, remember, startStreaming in
+                self?.syncQrPanelOptions(
+                    permission: permission,
+                    remember: remember,
+                    startStreaming: startStreaming
+                )
+            }
+        )
+        pairingPanel = panel
+        panel.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    private func handlePairingSubmit(
+        key: ObjectIdentifier,
+        code: String,
+        permission: DevicePermission,
+        remember: Bool,
+        startStreaming: Bool
+    ) {
+        syncQrPanelOptions(
+            permission: permission,
+            remember: remember,
+            startStreaming: startStreaming
+        )
+        networkServer?.setQrApprovalOptions(
+            sessionKey: key,
+            permission: permission,
+            remember: remember,
+            startStreamingImmediately: startStreaming
+        )
+        let result = networkServer?.submitPairingCode(
+            sessionKey: key,
+            code: code,
+            permission: permission,
+            remember: remember
+        ) ?? .notPending
+        switch pairingPanelDecision(for: result) {
+        case .keepOpenShowWrongCode(let triesLeft):
+            pairingPanel?.showWrongCode(triesLeft: triesLeft)
+        case .keepOpenInvalidInput:
+            pairingPanel?.showInvalidInput()
+        case .close:
+            pairingPanel?.markResolved()
+            pairingPanel?.close()
+            pairingPanel = nil
+        }
+        updateMenu()
+    }
+
+    private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
+        incomingPrompt?.markResolved()
+        incomingPrompt?.close()
+        let snapshot = IncomingPromptSnapshot(
+            deviceId: request.deviceId,
+            name: request.name,
+            address: request.address,
+            transport: request.transport,
+            sessionToken: request.sessionKey,
+            deadlineNanos: request.deadlineNanos,
+            queuedCount: request.queuedCount
+        )
+        let panel = IncomingRequestPromptController(
+            snapshot: snapshot,
+            incomingPaused: incomingRequestsPaused,
+            onAccept: { [weak self] token in
+                self?.pendingStartStreamingImmediately = true
+                self?.networkServer?.acceptIncoming(sessionKey: token)
+                self?.incomingPrompt = nil
+                self?.updateMenu()
+            },
+            onDecline: { [weak self] token in
+                self?.networkServer?.declineIncoming(sessionKey: token)
+                self?.incomingPrompt = nil
+                self?.updateMenu()
+            },
+            onPauseToggle: { [weak self] in
+                guard let self else { return }
+                self.incomingRequestsPaused.toggle()
+                self.networkServer?.setIncomingPaused(self.incomingRequestsPaused)
+                self.incomingPrompt?.setIncomingPaused(self.incomingRequestsPaused)
+                self.updateMenu()
+            }
+        )
+        incomingPrompt = panel
+        panel.showWindow(nil)
+    }
+
+    @objc private func deviceMenuAction(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? DeviceMenuCommand else {
+            return
+        }
+        switch command.action {
+        case .setViewOnly:
+            networkServer?.setPermission(
+                deviceId: command.deviceId,
+                permission: .viewOnly
+            )
+            touchInjector?.releaseIfDragging()
+        case .setControl:
+            networkServer?.setPermission(
+                deviceId: command.deviceId,
+                permission: .control
+            )
+        case .disconnect:
+            networkServer?.disconnectDevice(deviceId: command.deviceId)
+            touchInjector?.releaseIfDragging()
+        case .forget:
+            networkServer?.forgetDevice(deviceId: command.deviceId)
+            touchInjector?.releaseIfDragging()
+        case .enterCode:
+            if let request = networkServer?.pendingPairingRequest(
+                deviceId: command.deviceId
+            ) {
+                presentPairingPanel(request)
+            }
+        case .reject:
+            networkServer?.rejectPairing(deviceId: command.deviceId)
+            pairingPanel?.markResolved()
+            pairingPanel?.close()
+            pairingPanel = nil
+            touchInjector?.releaseIfDragging()
+        }
+        updateMenu()
     }
 
     @objc private func startStreamingMatched() {
@@ -174,12 +540,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func currentPlan() -> DisplayPlan {
+        let hellos = networkServer?.readyClientHellos() ?? []
+        if !hellos.isEmpty {
+            return MultiClientDisplayPolicy.plan(coveringHellos: hellos)
+        }
         guard let hello = lastHello else { return .fallback }
         return DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
     }
 
     @objc private func startStreamingHiDPI() {
         startStreaming(width: 1280, height: 800, scale: 2)
+    }
+
+    private func restartStreaming(to plan: DisplayPlan) {
+        let generation = sessionGeneration
+        Task { @MainActor in
+            await self.applyStopCapture(expectedGeneration: generation)
+            self.applyRemoveVirtualDisplay(expectedGeneration: generation)
+            self.streamingPlan = nil
+            self.startStreaming(
+                width: plan.logicalWidth,
+                height: plan.logicalHeight,
+                scale: plan.scale
+            )
+            self.screenCaptureManager?.requestKeyFrame()
+        }
     }
 
     private func startStreaming(width: Int, height: Int, scale: Int) {
@@ -189,9 +574,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
-        // Invalidate any in-flight auto-stop so it cannot remove this display.
+        // Invalidate any in-flight auto-stop so it cannot remove a newer display.
         sessionGeneration += 1
         let generation = sessionGeneration
+        let plan = DisplayPlan(logicalWidth: width, logicalHeight: height, scale: scale)
 
         guard let displayID = virtualDisplayManager?.createDisplay(
             width: width,
@@ -225,6 +611,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             try capture.startCapture()
             _ = lifecycle.handle(.startRequested)
             isStreaming = true
+            streamingPlan = plan
             updateMenu()
             DuetooLog.log(
                 "Streaming started: \(width)x\(height) @ \(scale)x display=\(displayID)"
@@ -247,14 +634,18 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func routeLifecycle(_ event: StreamLifecycle.Event) {
         let effects = lifecycle.handle(event)
-        guard !effects.isEmpty else { return }
-        let restart = effects.contains(.keepListening)
-            && effects.contains(.closeReceiverSockets)
-        let allowExit = effects.contains(.allowExit)
+        if effects.contains(.requestKeyframe) {
+            screenCaptureManager?.requestKeyFrame()
+        }
+        let teardown = effects.filter { $0 != .requestKeyframe }
+        guard !teardown.isEmpty else { return }
+        let restart = teardown.contains(.keepListening)
+            && teardown.contains(.closeReceiverSockets)
+        let allowExit = teardown.contains(.allowExit)
         let generation = sessionGeneration
         teardownTask = Task { @MainActor in
             await self.applyEffects(
-                effects,
+                teardown,
                 restartListener: restart && !allowExit,
                 generation: generation
             )
@@ -277,7 +668,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 await applyCloseReceiverSockets(restartListener: restartListener)
             case .keepListening:
                 applyKeepListening()
-            case .allowExit:
+            case .allowExit, .requestKeyframe:
                 break
             }
         }
@@ -290,6 +681,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let capture = screenCaptureManager
         screenCaptureManager = nil
         isStreaming = false
+        streamingPlan = nil
         updateMenu()
         await capture?.stopCapture()
         DuetooLog.log("Streaming stopped")
@@ -334,3 +726,4 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func quit() { NSApplication.shared.terminate(nil) }
 }
+// swiftlint:enable type_body_length

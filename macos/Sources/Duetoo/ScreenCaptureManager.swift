@@ -81,6 +81,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable {
         print("Screen capture started")
     }
 
+    func requestKeyFrame() {
+        videoEncoder?.requestKeyFrame()
+    }
+
     func stopCapture() async {
         state.lock()
         decision.requestStop()
