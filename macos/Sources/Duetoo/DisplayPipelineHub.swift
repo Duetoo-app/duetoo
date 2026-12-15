@@ -34,6 +34,10 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
 
     private(set) var binder = SessionDisplayBinder()
     private var pipelines: [DisplaySourceID: Pipeline] = [:]
+    /// In-flight `startCapture` Tasks not yet stored in `pipelines` (MatePad:
+    /// release between `startCapture()` and pipeline insert must still
+    /// invalidate generation).
+    private var pendingStarts: [DisplaySourceID: ScreenCaptureManager] = [:]
     private var deviceNames: [Data: String] = [:]
     private var sessionGeneration = 0
     private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
@@ -201,6 +205,12 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             upgrade(sourceId: sourceId, plan: plan)
             return
         }
+        guard isSourceBound(sourceId) else {
+            DuetooLog.log(
+                "Skip acquire \(sourceId.raw) — source no longer bound"
+            )
+            return
+        }
         let name = displayName(for: sourceId)
         let created = virtualDisplayManager.createDisplayDetailed(
             key: sourceId.raw,
@@ -232,33 +242,54 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         )
     }
 
-    /// Busy create → one async retry after the exclusive gate clears (R7 B1).
+    /// Busy create → retry when exclusive gate is idle (Round 8 B1).
     private func scheduleBusyAcquireRetry(
         sourceId: DisplaySourceID,
         plan: DisplayPlan,
         name: String,
         busyAttempts: Int
     ) {
-        let budget = DisplayPipelineAcquirePolicy.busyRetryBudget(
-            afterBusyAttempts: busyAttempts
-        )
-        guard budget > 0 else {
-            DuetooLog.log("Virtual display still busy for \(name) — giving up")
-            onAlert(
-                "Failed to create virtual display for \(name): still busy"
+        _ = DisplayPipelineBusyRetry.enqueue(
+            sourceStillBound: isSourceBound(sourceId),
+            afterBusyAttempts: busyAttempts,
+            handlers: DisplayPipelineBusyRetry.Handlers(
+                scheduleWhenIdle: { [weak self] work in
+                    DuetooLog.log(
+                        "Virtual display create busy for \(name) — " +
+                        "retry when gate idle"
+                    )
+                    self?.virtualDisplayManager.whenCreateIdle(work)
+                },
+                onRetry: { [weak self] in
+                    self?.acquire(
+                        sourceId: sourceId,
+                        plan: plan,
+                        busyAttempts: busyAttempts + 1
+                    )
+                },
+                onGiveUp: { [weak self] in
+                    DuetooLog.log(
+                        "Virtual display still busy for \(name) — giving up"
+                    )
+                    self?.onAlert(
+                        "Failed to create virtual display for \(name): still busy"
+                    )
+                },
+                onSkipUnbound: {
+                    DuetooLog.log(
+                        "Skip busy-retry \(name) — source no longer bound"
+                    )
+                }
             )
-            return
-        }
-        DuetooLog.log(
-            "Virtual display create busy for \(name) — retrying acquire"
         )
-        DispatchQueue.main.async { [weak self] in
-            self?.acquire(
-                sourceId: sourceId,
-                plan: plan,
-                busyAttempts: busyAttempts + 1
-            )
-        }
+    }
+
+    private func isSourceBound(_ sourceId: DisplaySourceID) -> Bool {
+        DisplayPipelineAcquirePolicy.shouldAcquire(
+            sourceStillBound: binder.allBindings().contains {
+                $0.sourceId == sourceId
+            }
+        )
     }
 
     private func startPipelineIfStillOwned(
@@ -399,6 +430,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     private func bindCaptureOrAbort(_ request: BindCaptureRequest) {
+        pendingStarts[request.sourceId] = request.capture
         do {
             try request.capture.startCapture()
             // Back-key / force-stop can land between bind and first encode.
@@ -407,6 +439,10 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                 displayID: request.virtualDisplayID,
                 name: request.sourceId.raw
             ) else {
+                if pendingStarts[request.sourceId] === request.capture {
+                    pendingStarts.removeValue(forKey: request.sourceId)
+                }
+                request.capture.invalidatePendingStart()
                 Task { await request.capture.stopCapture() }
                 return
             }
@@ -426,6 +462,9 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                 generation: request.generation,
                 refresher: refresher
             )
+            if pendingStarts[request.sourceId] === request.capture {
+                pendingStarts.removeValue(forKey: request.sourceId)
+            }
             DuetooLog.log(
                 "Pipeline acquired \(request.sourceId.raw) " +
                 "\(request.plan.pixelWidth)x\(request.plan.pixelHeight) " +
@@ -435,6 +474,9 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                 restartSiblingCaptures(except: request.sourceId)
             }
         } catch {
+            if pendingStarts[request.sourceId] === request.capture {
+                pendingStarts.removeValue(forKey: request.sourceId)
+            }
             virtualDisplayManager.removeDisplay(key: request.sourceId.raw)
             onAlert("Failed to start capture: \(error)")
         }
@@ -532,9 +574,17 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     private func releaseSource(_ sourceId: DisplaySourceID) {
+        // Pending start first — may not be in pipelines yet (MatePad race).
+        if let pending = pendingStarts.removeValue(forKey: sourceId) {
+            pending.invalidatePendingStart()
+            Task { await pending.stopCapture() }
+        }
         if let pipeline = pipelines.removeValue(forKey: sourceId) {
             pipeline.refresher?.stop()
             let capture = pipeline.capture
+            // Invalidate generation synchronously so in-flight setupAndStart
+            // cannot bind/encode after release (MatePad Round 8).
+            capture.invalidatePendingStart()
             Task {
                 await capture.stopCapture()
             }

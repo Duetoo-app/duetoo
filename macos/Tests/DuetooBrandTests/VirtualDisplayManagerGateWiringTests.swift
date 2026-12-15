@@ -104,4 +104,128 @@ final class VirtualDisplayManagerGateWiringTests: XCTestCase {
         XCTAssertTrue(body.contains("defer {"))
         XCTAssertTrue(body.contains("ops.endExclusive()"))
     }
+
+    func test_whenCreateIdle_delegatesToOperationGateWhenIdle() throws {
+        let text = try managerSource
+        XCTAssertTrue(
+            text.contains("func whenCreateIdle("),
+            "Manager must expose whenCreateIdle for Hub busy retries"
+        )
+        XCTAssertTrue(
+            text.contains("ops.whenIdle(work)"),
+            "whenCreateIdle must delegate to tested VirtualDisplayOperationGate"
+        )
+    }
+
+    func test_hubBusyRetry_usesCoreBusyRetryAndWhenCreateIdle() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Duetoo/DisplayPipelineHub.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(
+            text.contains("DisplayPipelineBusyRetry.enqueue"),
+            "Hub must delegate busy retry to tested DuetooCore helper"
+        )
+        XCTAssertTrue(
+            text.contains("whenCreateIdle"),
+            "Hub must schedule retries on Manager.whenCreateIdle (gate idle)"
+        )
+        XCTAssertFalse(
+            text.contains("DispatchQueue.main.async { [weak self] in\n            self?.acquire("),
+            "Hub must not bare-async acquire retries (Bean Round 8 B1)"
+        )
+        XCTAssertTrue(
+            text.contains("isSourceBound(sourceId)"),
+            "Hub acquire must check binding before create (Round 8 c)"
+        )
+        XCTAssertTrue(
+            text.contains("DisplayPipelineAcquirePolicy.shouldAcquire"),
+            "bound check must use tested Core policy"
+        )
+        XCTAssertTrue(
+            text.contains("invalidatePendingStart()"),
+            "Hub release must sync-invalidate in-flight capture start"
+        )
+    }
+
+    func test_screenCaptureChecksGenerationBeforeBindAndFrames() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Duetoo/ScreenCaptureManager.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(
+            text.contains("abortSetupIfInvalidated("),
+            "setup must abort via generation token before SC bind"
+        )
+        XCTAssertTrue(
+            text.contains("shouldAcceptFrames()"),
+            "sample/encode must drop frames after stop"
+        )
+        XCTAssertTrue(
+            text.contains("func invalidatePendingStart()"),
+            "Hub must be able to sync-invalidate pending start"
+        )
+        guard let bindCall = text.range(of: "logCaptureBind(display:") else {
+            return XCTFail("Capture bind must go through logCaptureBind")
+        }
+        let beforeBind = text[..<bindCall.lowerBound]
+        XCTAssertTrue(
+            beforeBind.contains("before-startCapture"),
+            "generation check must run immediately before Capture bind log"
+        )
+    }
+
+    func test_hubTracksPendingStartsForReleaseInvalidate() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Duetoo/DisplayPipelineHub.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(
+            text.contains("pendingStarts"),
+            "Hub must track in-flight capture starts"
+        )
+        XCTAssertTrue(
+            text.contains("pending.invalidatePendingStart()"),
+            "release must invalidate pending start before pipeline insert"
+        )
+    }
+
+    func test_managerSchedulesTeardownConfirmPoll() throws {
+        let text = try managerSource
+        XCTAssertTrue(
+            text.contains("scheduleTeardownConfirmPoll()"),
+            "Manager must poll teardown confirm after remove"
+        )
+        XCTAssertTrue(
+            text.contains("VirtualDisplayTeardownConfirmPolicy"),
+            "poll must use tested Core policy"
+        )
+    }
+
+    func test_arrangerMirrorSettleIsCheap_a1Expected() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/Duetoo/VirtualDisplayArranger.swift")
+        let text = try String(contentsOf: url, encoding: .utf8)
+        XCTAssertTrue(
+            text.contains("DisplaySettle.wait(0.05)"),
+            "long mirror settle removed — cheap pump only"
+        )
+        XCTAssertFalse(
+            text.contains("DisplaySettle.wait(0.35)"),
+            "0.35s settle did not help a0 on MatePad"
+        )
+        XCTAssertTrue(
+            text.contains("a0→a1 retry is the expected Mirror path"),
+            "document a1 as expected first-success path"
+        )
+    }
 }

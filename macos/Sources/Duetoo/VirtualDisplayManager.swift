@@ -40,6 +40,12 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     var pendingTeardownIDs: Set<UInt32> { teardown.pendingIDs }
     var isCreateInProgress: Bool { ops.isCreateInProgress }
 
+    /// Hub busy-acquire retries wait here so they do not re-enter mid-create
+    /// (Bean Round 8 B1 — delegates to tested `VirtualDisplayOperationGate`).
+    func whenCreateIdle(_ work: @escaping () -> Void) {
+        ops.whenIdle(work)
+    }
+
     deinit { removeAllDisplays() }
 
     func createDisplay(width: Int, height: Int, scale: Int) -> CGDirectDisplayID? {
@@ -284,6 +290,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         if panels.isEmpty {
             restoreBuiltInMode()
             pruneConfirmedTeardowns()
+            scheduleTeardownConfirmPoll()
             return
         }
         // Hold exclusive across RunLoop wait + rearrange (Bean Round 7 NB1).
@@ -291,6 +298,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             DisplaySettle.wait(0.2)
             _ = arrangeAsIndependentPanels(forceReplace: true)
         }
+        scheduleTeardownConfirmPoll()
     }
 
     func removeAllDisplays() {
@@ -319,6 +327,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         }
         // Idle prune so pending entries do not linger until next stream.
         pruneConfirmedTeardowns()
+        scheduleTeardownConfirmPoll()
     }
 
     var expectedReconcilePanels: [DisplayReconcilePolicy.ExpectedPanel] {
@@ -445,6 +454,34 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             "Teardown confirmed gone from System Settings: " +
             confirmed.map(String.init).joined(separator: ",")
         )
+    }
+
+    /// Poll until pending teardowns leave the online list (or timeout).
+    /// MatePad: confirm often waited for the next create (27–52s).
+    private func scheduleTeardownConfirmPoll() {
+        let pending = teardown.pendingIDs.count
+        guard VirtualDisplayTeardownConfirmPolicy.shouldSchedulePoll(
+            pendingCount: pending
+        ) else { return }
+        let started = Date()
+        let delay = VirtualDisplayTeardownConfirmPolicy.nextDelay()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.tickTeardownConfirmPoll(startedAt: started)
+        }
+    }
+
+    private func tickTeardownConfirmPoll(startedAt: Date) {
+        pruneConfirmedTeardowns()
+        let elapsed = Date().timeIntervalSince(startedAt)
+        let pending = teardown.pendingIDs.count
+        guard VirtualDisplayTeardownConfirmPolicy.shouldContinuePolling(
+            elapsed: elapsed,
+            pendingCount: pending
+        ) else { return }
+        let delay = VirtualDisplayTeardownConfirmPolicy.nextDelay()
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.tickTeardownConfirmPoll(startedAt: startedAt)
+        }
     }
 
     private func applyReconcileActions(

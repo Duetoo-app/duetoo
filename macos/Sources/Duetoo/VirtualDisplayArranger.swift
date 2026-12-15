@@ -135,15 +135,10 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 option: option,
                 log: log
             )
-            // Pump main run loop — do not Thread.sleep (Bean Round 5).
-            // Wait for HW mirror set to settle before evaluating a0 (Mostafa
-            // first Place often lands mirrors=0 until a1 — Bean Round 7 D1).
-            DisplaySettle.wait(0.35)
-            _ = DisplaySettle.waitUntil(timeout: 1.2, poll: 0.05) {
-                ordered.allSatisfy {
-                    attachmentSettled($0, mirrorTarget: mirrorTarget)
-                }
-            }
+            // Pump main briefly so Complete callbacks land. MatePad Round 8:
+            // longer mirror settle did not make a0 attach (8/8 still a1) — keep
+            // a cheap pump only; a0→a1 retry is the expected Mirror path.
+            DisplaySettle.wait(0.05)
             let liveSnaps = ActiveDisplayCatalog.snapshots()
             let livePhysicalRects = liveSnaps
                 .filter { $0.role != .duetooVirtual }
@@ -185,19 +180,6 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         logState(tag: "FAILED", panels: panels, log: log)
         ActiveDisplayCatalog.logInventory("arrange-failed")
         return false
-    }
-
-    private static func attachmentSettled(
-        _ panel: PanelRef,
-        mirrorTarget: CGDirectDisplayID
-    ) -> Bool {
-        switch panel.placement {
-        case .hardwareMirrorOfMain:
-            return CGDisplayMirrorsDisplay(panel.displayID) == mirrorTarget
-        case .independentExtend:
-            return CGDisplayIsOnline(panel.displayID) != 0
-                && CGDisplayIsInHWMirrorSet(panel.displayID) == 0
-        }
     }
 
     private static func isAlreadyGood(

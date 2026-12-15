@@ -50,12 +50,32 @@ final class VirtualDisplayOperationGateTests: XCTestCase {
         )
         XCTAssertEqual(
             DisplayPipelineAcquirePolicy.busyRetryBudget(afterBusyAttempts: 0),
-            1
+            8
         )
         XCTAssertEqual(
-            DisplayPipelineAcquirePolicy.busyRetryBudget(afterBusyAttempts: 1),
+            DisplayPipelineAcquirePolicy.busyRetryBudget(afterBusyAttempts: 8),
             0
         )
+        XCTAssertFalse(
+            DisplayPipelineAcquirePolicy.shouldAcquire(sourceStillBound: false)
+        )
+        XCTAssertTrue(
+            DisplayPipelineAcquirePolicy.shouldAcquire(sourceStillBound: true)
+        )
+    }
+
+    func test_whenIdle_runsImmediatelyIfIdle_queuesUntilEndExclusive() {
+        let gate = VirtualDisplayOperationGate()
+        var ran = 0
+        gate.whenIdle { ran += 1 }
+        XCTAssertEqual(ran, 1)
+        XCTAssertTrue(gate.beginExclusive())
+        gate.whenIdle { ran += 10 }
+        XCTAssertEqual(ran, 1)
+        XCTAssertEqual(gate.idleWaiterCount, 1)
+        _ = gate.endExclusive()
+        XCTAssertEqual(ran, 11)
+        XCTAssertEqual(gate.idleWaiterCount, 0)
     }
 }
 
@@ -178,8 +198,8 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
         )
     }
 
-    /// Bean Round 7 B1: second acquire mid-create → busy → retry → one panel
-    /// and one pipeline per device, no alert, no orphan.
+    /// Bean Round 7/8 B1: second acquire mid-create → busy → gate-idle retry
+    /// → one panel and one pipeline per device, no alert, no orphan.
     func test_secondAcquireMidCreate_onePanelOnePipelinePerDeviceNoAlert() {
         let orch = VirtualDisplayCreateOrchestrator()
         var nextID: UInt32 = 10
@@ -191,28 +211,99 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
         let hub = HubAcquireSimulator(orch: orch)
         hub.bindSource("primary-mirror")
         hub.bindSource("extend-b")
+        var nestedOnce = false
         orch.nestedWork = {
+            guard !nestedOnce else { return }
+            nestedOnce = true
             hub.acquire(key: "extend-b")
         }
 
         hub.acquire(key: "primary-mirror")
+        // whenIdle fires from endExclusive inside create — no manual flush.
         XCTAssertEqual(hub.pipelines["primary-mirror"], 10)
-        XCTAssertNil(hub.pipelines["extend-b"])
-        XCTAssertEqual(hub.scheduledRetries, ["extend-b"])
-        XCTAssertTrue(hub.alerts.isEmpty)
-        XCTAssertNil(orch.panels["extend-b"], "no orphan before retry")
-
-        // Outer create finished — clear re-entry hook before async retry
-        // (real hub retries on a fresh main-queue turn).
-        orch.nestedWork = nil
-        orch.runDeferred(orch.lastDeferredFromCreate)
-        hub.flushRetries()
-
         XCTAssertEqual(hub.pipelines.count, 2, "\(hub.pipelines) alerts=\(hub.alerts)")
         XCTAssertEqual(orch.panels.count, 2)
         XCTAssertEqual(Set(hub.pipelines.keys), Set(orch.panels.keys))
         XCTAssertEqual(hub.pipelines["extend-b"], orch.panels["extend-b"])
         XCTAssertTrue(hub.alerts.isEmpty, "alerts=\(hub.alerts)")
+        XCTAssertFalse(hub.scheduledRetries.isEmpty)
+    }
+
+    /// Bean Round 8 B1: retry must not run while create still holds the gate
+    /// (bare main.async would re-enter during DisplaySettle and burn budget).
+    func test_busyRetry_whileCreateInFlight_waitsForGateIdle_onePipelineNoAlert() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        var nextID: UInt32 = 10
+        orch.attemptHandler = { _, _ in
+            let id = nextID
+            nextID += 1
+            return .ok(id, retain: "r\(id)")
+        }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("primary-mirror")
+        hub.bindSource("extend-b")
+        var midFlightPipeline = false
+        var midFlightAlert = false
+        var midFlightWaiters = 0
+        var nestedOnce = false
+        orch.nestedWork = {
+            guard !nestedOnce else { return }
+            nestedOnce = true
+            XCTAssertTrue(orch.gate.isCreateInProgress)
+            hub.acquire(key: "extend-b")
+            midFlightWaiters = orch.gate.idleWaiterCount
+            // Old bug: flushing async retries mid-create.
+            hub.flushRetries()
+            midFlightPipeline = hub.pipelines["extend-b"] != nil
+            midFlightAlert = !hub.alerts.isEmpty
+        }
+
+        hub.acquire(key: "primary-mirror")
+
+        XCTAssertGreaterThan(midFlightWaiters, 0, "retry must queue on gate")
+        XCTAssertFalse(midFlightPipeline, "must not finish pipeline mid-create")
+        XCTAssertFalse(midFlightAlert, "must not alert mid-create")
+        XCTAssertEqual(hub.pipelines.count, 1 + 1, "\(hub.pipelines)")
+        XCTAssertEqual(orch.panels.count, 2)
+        XCTAssertEqual(hub.pipelines["extend-b"], orch.panels["extend-b"])
+        XCTAssertTrue(hub.alerts.isEmpty, "alerts=\(hub.alerts)")
+    }
+
+    /// Bean Round 8 (c): unbound device must not create / retry.
+    func test_acquire_skipsWhenSourceUnbound_noPanelNoRetry() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(3, retain: "r") }
+        let hub = HubAcquireSimulator(orch: orch)
+        // Not bound.
+        hub.acquire(key: "extend-a")
+        XCTAssertTrue(hub.pipelines.isEmpty)
+        XCTAssertTrue(orch.panels.isEmpty)
+        XCTAssertTrue(hub.scheduledRetries.isEmpty)
+        XCTAssertTrue(hub.alerts.isEmpty)
+    }
+
+    func test_busyRetry_skipsWhenUnboundBeforeIdleFires() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        var nextID: UInt32 = 10
+        orch.attemptHandler = { _, _ in
+            let id = nextID
+            nextID += 1
+            return .ok(id, retain: "r\(id)")
+        }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("primary-mirror")
+        hub.bindSource("extend-b")
+        var nestedOnce = false
+        orch.nestedWork = {
+            guard !nestedOnce else { return }
+            nestedOnce = true
+            hub.acquire(key: "extend-b")
+            hub.releaseSource("extend-b")
+        }
+        hub.acquire(key: "primary-mirror")
+        XCTAssertNil(hub.pipelines["extend-b"])
+        XCTAssertNil(orch.panels["extend-b"])
+        XCTAssertTrue(hub.alerts.isEmpty)
     }
 
     /// Mid-create disconnect: release between create ok and capture bind →
@@ -259,6 +350,26 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
         )
     }
 
+    /// MatePad Round 8: release after beginStart (during deferred SC setup)
+    /// must use real CaptureStartDecision — no bind, no encode.
+    func test_releaseDuringDeferredCaptureSetup_usesCaptureStartDecision() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(58, retain: "r58") }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("primary-mirror")
+        hub.betweenStartAndBind = { key in
+            hub.releaseSource(key)
+        }
+        hub.acquire(key: "primary-mirror")
+        XCTAssertTrue(hub.captureBinds.isEmpty)
+        XCTAssertTrue(hub.encodedFrames.isEmpty)
+        XCTAssertTrue(hub.pipelines.isEmpty)
+        let decision = hub.captureDecisions["primary-mirror"]
+        XCTAssertNotNil(decision)
+        XCTAssertTrue(decision?.stopRequested == true)
+        XCTAssertFalse(decision?.shouldAcceptFrames() ?? true)
+    }
+
     func test_removeSettle_holdsExclusiveGate() {
         let orch = VirtualDisplayCreateOrchestrator()
         orch.removeNeedsSettle = true
@@ -303,10 +414,13 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
         XCTAssertTrue(busyOrch.gate.beginExclusive())
         busyHub.acquire(key: "x")
         XCTAssertEqual(busyHub.scheduledRetries, ["x"])
-        // Simulate budget already used then another busy.
-        busyHub.flushRetries() // still exclusive → busy again → exhausted
-        XCTAssertFalse(busyHub.alerts.isEmpty)
+        // Mid-create flush must not burn retries (Round 8 B1).
+        busyHub.flushRetries()
+        XCTAssertTrue(busyHub.alerts.isEmpty)
+        XCTAssertTrue(busyHub.pipelines.isEmpty)
         _ = busyOrch.gate.endExclusive()
+        XCTAssertEqual(busyHub.pipelines["x"], 1)
+        XCTAssertTrue(busyHub.alerts.isEmpty)
     }
 
     func test_hubAcquire_skipsPipelineWhenOwnershipLost() {

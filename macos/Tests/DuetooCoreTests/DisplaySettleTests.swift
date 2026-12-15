@@ -40,7 +40,8 @@ final class DisplaySettleTests: XCTestCase {
     }
 
     /// Discriminating: Thread.sleep alone must not drain main GCD; DisplaySettle
-    /// must pump the RunLoop (Bean Round 7 NB4).
+    /// must pump the RunLoop (Bean Round 7/8 NB4). Assert immediately after
+    /// `DisplaySettle.wait` — before any `wait(for:)` (XCTest pumps main).
     func test_wait_onMainPumpsRunLoopAllowingNestedWork() {
         DisplaySettle.mainRunLoopPumpCountForTests = 0
         var nestedAfterSleep = false
@@ -54,14 +55,15 @@ final class DisplaySettleTests: XCTestCase {
             "Thread.sleep must not run main-queue blocks"
         )
         let pumpsBefore = DisplaySettle.mainRunLoopPumpCountForTests
-        let exp = expectation(description: "nested main work")
         DispatchQueue.main.async {
             nestedAfterSettle = true
-            exp.fulfill()
         }
         DisplaySettle.wait(0.2)
-        wait(for: [exp], timeout: 0.5)
-        XCTAssertTrue(nestedAfterSettle)
+        // Bean Round 8 NB4: must be true here, without wait(for:).
+        XCTAssertTrue(
+            nestedAfterSettle,
+            "DisplaySettle.wait must pump main so nested GCD ran"
+        )
         XCTAssertGreaterThan(
             DisplaySettle.mainRunLoopPumpCountForTests,
             pumpsBefore

@@ -22,11 +22,13 @@ public final class VirtualDisplayOperationGate: @unchecked Sendable {
 
     private var createInProgress = false
     private var deferred: [DeferredOperation] = []
+    private var idleWaiters: [() -> Void] = []
 
     public init() {}
 
     public var isCreateInProgress: Bool { createInProgress }
     public var deferredOperations: [DeferredOperation] { deferred }
+    public var idleWaiterCount: Int { idleWaiters.count }
 
     /// Begin an exclusive create/wait session. Returns `false` when one is
     /// already running (caller returns `.busy` or `deferIfBusy`).
@@ -53,7 +55,22 @@ public final class VirtualDisplayOperationGate: @unchecked Sendable {
         createInProgress = false
         let pending = deferred
         deferred.removeAll()
+        let waiters = idleWaiters
+        idleWaiters.removeAll()
+        for waiter in waiters {
+            waiter()
+        }
         return pending
+    }
+
+    /// Run `work` now if idle; otherwise after the next `endExclusive`
+    /// (Bean Round 8 B1 — busy acquire retries must not race mid-create).
+    public func whenIdle(_ work: @escaping () -> Void) {
+        if createInProgress {
+            idleWaiters.append(work)
+            return
+        }
+        work()
     }
 
     /// When create is in progress, enqueue `op` and return `true` (do not run

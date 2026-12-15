@@ -4,6 +4,9 @@ import CoreMedia
 import CoreVideo
 import DuetooCore
 
+// Generation abort checkpoints + encode path exceed the soft 500-line cap.
+// swiftlint:disable file_length
+
 /// Screen capture with a serialized start/stop generation so a stop that
 /// arrives while start is in flight always wins and clears `stream`.
 ///
@@ -103,11 +106,57 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         }
     }
 
+    /// Synchronously invalidate any in-flight start so setup cannot bind or
+    /// encode after release (MatePad Round 8 — do not wait for async stop).
+    func invalidatePendingStart() {
+        state.lock()
+        decision.requestStop()
+        state.unlock()
+    }
+
     private func setupAndStartCapture(generation: Int) async throws {
+        // Abort before SC work if release already invalidated this start
+        // (MatePad: Capture bind / samples landed after Screen capture stopped).
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-SCShareableContent"
+        ) {
+            return
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: true
         )
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "after-SCShareableContent"
+        ) {
+            return
+        }
+        let display = try resolveShareableDisplay(in: content)
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-SCStream-config"
+        ) {
+            return
+        }
+        let stream = try makeConfiguredStream(for: display)
+        // MatePad: release → "Screen capture stopped" then bind ~0.4–1.3s later.
+        // Check generation immediately before bind log + startCapture.
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-startCapture"
+        ) {
+            return
+        }
+        logCaptureBind(display: display)
+        try await stream.startCapture()
+        try await publishOrAbandonStartedStream(stream, generation: generation)
+    }
+
+    private func resolveShareableDisplay(
+        in content: SCShareableContent
+    ) throws -> SCDisplay {
         let availableIDs = content.displays.map(\.displayID)
         let bind = DisplayBindPolicy.bind(
             expectedVirtualID: displayID,
@@ -119,6 +168,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
               }) else {
             throw CaptureError.displayNotFound
         }
+        return display
+    }
+
+    private func makeConfiguredStream(for display: SCDisplay) throws -> SCStream {
         let config = makeStreamConfig(for: display)
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
@@ -127,12 +180,18 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             type: .screen,
             sampleHandlerQueue: sampleHandlerQueue
         )
-        try await stream.startCapture()
+        return stream
+    }
 
+    private func publishOrAbandonStartedStream(
+        _ stream: SCStream,
+        generation: Int
+    ) async throws {
         // Check-and-assign must be one locked section (Bean Round 2 AC-5).
         state.lock()
         let abandon = !decision.shouldPublish(generation: generation)
         if !abandon {
+            decision.markPublished(generation: generation)
             self.stream = stream
         }
         state.unlock()
@@ -262,13 +321,31 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         }
     }
 
-    private func makeStreamConfig(for display: SCDisplay) -> SCStreamConfiguration {
+    private func abortSetupIfInvalidated(generation: Int, stage: String) -> Bool {
+        state.lock()
+        let abort = !decision.shouldContinueSetup(generation: generation)
+        state.unlock()
+        if abort {
+            DuetooLog.log(
+                "Capture start aborted (\(stage)) display=\(displayID) " +
+                "generation=\(generation)"
+            )
+        }
+        return abort
+    }
+
+    private func logCaptureBind(display: SCDisplay) {
         let pixelW = CGDisplayPixelsWide(displayID)
         let pixelH = CGDisplayPixelsHigh(displayID)
         DuetooLog.log(
             "Capture bind id=\(displayID) sc=\(display.width)x\(display.height) " +
             "cgPixels=\(pixelW)x\(pixelH)"
         )
+    }
+
+    private func makeStreamConfig(for display: SCDisplay) -> SCStreamConfiguration {
+        let pixelW = CGDisplayPixelsWide(displayID)
+        let pixelH = CGDisplayPixelsHigh(displayID)
         let config = SCStreamConfiguration()
         // Spec 016: prefer negotiated plan size when set (Mirror per-session /
         // Sharp native). Else CG pixels; SC can report stale sizes after un-mirror.
@@ -313,6 +390,11 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     private var samplesWithImage: Int = 0
 
     private func handleSample(_ sampleBuffer: CMSampleBuffer) {
+        state.lock()
+        let accept = decision.shouldAcceptFrames()
+        state.unlock()
+        guard accept else { return }
+
         samplesSeen += 1
         let status: Int
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(
@@ -408,6 +490,13 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
 
     private func handleEncoded(_ data: Data, started: Int) {
         encodesFinished += 1
+        state.lock()
+        let accept = decision.shouldAcceptFrames()
+        state.unlock()
+        guard accept else {
+            _ = backpressure.onEncodeFinished()
+            return
+        }
         if let token = captureInterval {
             probe.endInterval(token)
             captureInterval = nil

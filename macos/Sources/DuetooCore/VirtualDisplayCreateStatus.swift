@@ -46,9 +46,15 @@ public enum DisplayPipelineAcquirePolicy {
         return createdDisplayID == stillOwnedDisplayID
     }
 
-    /// After a `.busy` create, schedule one async retry when the gate is idle.
+    /// After a `.busy` create, allow several gate-idle retries (~settle window)
+    /// before giving up (Bean Round 8 B1).
     public static func busyRetryBudget(afterBusyAttempts: Int) -> Int {
-        max(0, 1 - afterBusyAttempts)
+        max(0, 8 - afterBusyAttempts)
+    }
+
+    /// Skip create/retry when the device already unbound (Bean Round 8 c).
+    public static func shouldAcquire(sourceStillBound: Bool) -> Bool {
+        sourceStillBound
     }
 
     /// Deferred ops run after exclusive create must not auto-create panels

@@ -188,6 +188,10 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
 /// Hub-shaped acquire over the orchestrator (Bean Round 7 B1 / mid-create
 /// disconnect). Busy → one retry. Capture bind requires source still bound
 /// and panel still owned — otherwise no bind and no encode.
+///
+/// Round 8: uses real `CaptureStartDecision` (same Core type as
+/// `ScreenCaptureManager`) so release-during-deferred-setup cannot bind or
+/// encode — HubAcquireSimulator is not a second decision path.
 public final class HubAcquireSimulator: @unchecked Sendable {
     public let orch: VirtualDisplayCreateOrchestrator
     public private(set) var pipelines: [String: UInt32] = [:]
@@ -196,10 +200,12 @@ public final class HubAcquireSimulator: @unchecked Sendable {
     public private(set) var captureBinds: [String] = []
     public private(set) var encodedFrames: [String] = []
     public private(set) var boundSources: Set<String> = []
+    public private(set) var captureDecisions: [String: CaptureStartDecision] = [:]
     /// Invoked after create succeeds, before capture bind (inject release).
     public var betweenAcquireAndCapture: ((String) -> Void)?
+    /// Invoked after beginStart, before bind — models SCShareableContent await.
+    public var betweenStartAndBind: ((String) -> Void)?
     private var busyAttempts: [String: Int] = [:]
-    private var pendingRetries: [() -> Void] = []
 
     public init(orch: VirtualDisplayCreateOrchestrator) {
         self.orch = orch
@@ -212,27 +218,25 @@ public final class HubAcquireSimulator: @unchecked Sendable {
     public func releaseSource(_ key: String) {
         boundSources.remove(key)
         pipelines.removeValue(forKey: key)
+        // Sync-invalidate like Hub → ScreenCaptureManager.invalidatePendingStart.
+        if var decision = captureDecisions[key] {
+            decision.requestStop()
+            captureDecisions[key] = decision
+        }
         // Always tear down virtual — even when no pipeline yet (R7).
         orch.remove(key: key)
     }
 
     public func acquire(key: String) {
         if pipelines[key] != nil { return }
+        guard DisplayPipelineAcquirePolicy.shouldAcquire(
+            sourceStillBound: boundSources.contains(key)
+        ) else {
+            return
+        }
         let result = orch.create(key: key)
         if result.status.shouldRetryAcquire {
-            let used = busyAttempts[key, default: 0]
-            let budget = DisplayPipelineAcquirePolicy.busyRetryBudget(
-                afterBusyAttempts: used
-            )
-            guard budget > 0 else {
-                alerts.append("exhausted busy retries for \(key)")
-                return
-            }
-            busyAttempts[key] = used + 1
-            scheduledRetries.append(key)
-            pendingRetries.append { [weak self] in
-                self?.acquire(key: key)
-            }
+            scheduleBusyRetry(key: key)
             return
         }
         if result.status.shouldAlertFailure {
@@ -248,22 +252,61 @@ public final class HubAcquireSimulator: @unchecked Sendable {
         ) else {
             return
         }
+        bindCaptureWithDecision(key: key, displayID: id)
+    }
+
+    private func scheduleBusyRetry(key: String) {
+        let used = busyAttempts[key, default: 0]
+        _ = DisplayPipelineBusyRetry.enqueue(
+            sourceStillBound: boundSources.contains(key),
+            afterBusyAttempts: used,
+            handlers: DisplayPipelineBusyRetry.Handlers(
+                scheduleWhenIdle: { [weak self] work in
+                    guard let self else { return }
+                    self.scheduledRetries.append(key)
+                    self.orch.gate.whenIdle(work)
+                },
+                onRetry: { [weak self] in
+                    guard let self else { return }
+                    self.busyAttempts[key] = used + 1
+                    self.acquire(key: key)
+                },
+                onGiveUp: { [weak self] in
+                    self?.alerts.append("exhausted busy retries for \(key)")
+                },
+                onSkipUnbound: {}
+            )
+        )
+    }
+
+    private func bindCaptureWithDecision(key: String, displayID: UInt32) {
+        var decision = CaptureStartDecision()
+        let generation = decision.beginStart()
+        captureDecisions[key] = decision
+        betweenStartAndBind?(key)
+        decision = captureDecisions[key] ?? decision
+        guard decision.shouldContinueSetup(generation: generation) else {
+            captureDecisions[key] = decision
+            return
+        }
         captureBinds.append(key)
-        pipelines[key] = id
-        encodedFrames.append(key)
+        guard decision.shouldPublish(generation: generation) else {
+            captureDecisions[key] = decision
+            return
+        }
+        decision.markPublished(generation: generation)
+        captureDecisions[key] = decision
+        pipelines[key] = displayID
+        if decision.shouldAcceptFrames() {
+            encodedFrames.append(key)
+        }
         busyAttempts[key] = 0
     }
 
-    /// Flush async busy-retries (as `DispatchQueue.main.async` would after
-    /// the outer create returns).
+    /// Legacy helper — gate-idle waiters now fire from `endExclusive`.
+    /// Kept for tests that force a drain while still exclusive (must no-op).
     public func flushRetries() {
-        let batch = pendingRetries
-        pendingRetries.removeAll()
-        for work in batch {
-            work()
-        }
-        if !pendingRetries.isEmpty {
-            flushRetries()
-        }
+        // Intentionally empty: retries are gate.whenIdle waiters.
+        // Calling this mid-create must not run acquires (Bean Round 8 B1).
     }
 }
