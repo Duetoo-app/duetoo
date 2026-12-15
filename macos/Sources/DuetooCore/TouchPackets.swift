@@ -32,7 +32,7 @@ public struct TouchParse: Equatable {
 public enum TouchPackets {
     public static let size = 13
     /// Max abs SCROLL `y` / PINCH `pressure` accepted (avoids Int32 trap).
-    public static let maxScrollDelta: Double = 1_000_000
+    public static let maxScrollDelta: Double = 10_000
 
     public static func parse(_ data: Data) -> TouchParse {
         let bytes = [UInt8](data)
