@@ -1,5 +1,32 @@
 import Foundation
 
+/// Pure gate for screen-parameter reconcile (Bean #14 cheap fix).
+///
+/// Only while streaming, and not more often than `minInterval`, so System
+/// Settings churn does not thrash CGDisplayConfiguration while idle.
+public enum DisplayReconcileSchedule {
+    public static let minInterval: TimeInterval = 0.35
+
+    /// CGConfigureOption.forSession raw value (keeps CoreGraphics out of Core).
+    public static let forSessionRaw: UInt32 = 1
+    /// CGConfigureOption.permanently raw value.
+    public static let permanentlyRaw: UInt32 = 2
+
+    /// Prefer session-scoped display configs (do not persist pins across reboot).
+    public static let preferredConfigureOptionRaw: UInt32 = forSessionRaw
+
+    public static func shouldRun(
+        isStreaming: Bool,
+        now: Date,
+        lastRanAt: Date?,
+        minInterval: TimeInterval = minInterval
+    ) -> Bool {
+        guard isStreaming else { return false }
+        guard let lastRanAt else { return true }
+        return now.timeIntervalSince(lastRanAt) >= minInterval
+    }
+}
+
 /// Pure reconcile of Duetoo's expected virtual panels vs live CG inventory
 /// (Spec 014 lifecycle + Spec 016 Mirror attachment).
 ///

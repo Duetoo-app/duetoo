@@ -409,7 +409,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
         applyRestore(to: config)
-        let result = CGCompleteDisplayConfiguration(config, .permanently)
+        let result = CGCompleteDisplayConfiguration(config, .forSession)
         DuetooLog.log(
             "Restored physical pins=\(savedPhysicalPins.count) " +
             "result=\(result.rawValue)"

@@ -35,6 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
     )
     var screenParamsObserver: NSObjectProtocol?
+    var lastDisplayReconcileAt: Date?
     private var pairingPanel: PairingPanelController?
     private var incomingPrompt: IncomingRequestPromptController?
     private var keychainNotice: String?

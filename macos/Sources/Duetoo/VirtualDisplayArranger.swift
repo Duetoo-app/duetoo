@@ -121,7 +121,7 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 lastFailedOriginX: lastFailedX,
                 failedPanelWidth: widest
             )
-            let option: CGConfigureOption = attempt < 2 ? .forSession : .permanently
+            let option: CGConfigureOption = .forSession
             placeAll(
                 panels: placeSet,
                 startingAt: startX,

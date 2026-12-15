@@ -114,12 +114,18 @@ extension AppDelegate {
             queue: .main
         ) { [weak self] _ in
             guard let self else { return }
-            // Always reconcile Duetoo virtuals vs System Settings — even when
-            // not streaming — so Mirror/Extend UI and pending teardowns track
-            // CGDisplayReconfiguration / screen-parameter changes.
+            let now = Date()
+            guard DisplayReconcileSchedule.shouldRun(
+                isStreaming: self.isStreaming,
+                now: now,
+                lastRanAt: self.lastDisplayReconcileAt
+            ) else {
+                return
+            }
+            self.lastDisplayReconcileAt = now
             let issues = self.virtualDisplayManager?
                 .reconcileAfterReconfiguration() ?? []
-            if !issues.isEmpty || self.isStreaming {
+            if !issues.isEmpty {
                 DuetooLog.log(
                     "Display reconfiguration: issues=\(issues.count) " +
                     "streaming=\(self.isStreaming)"
