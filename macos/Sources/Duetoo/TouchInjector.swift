@@ -6,6 +6,7 @@ import DuetooCore
 class TouchInjector {
     private var lastPosition: CGPoint = .zero
     private var isDragging = false
+    private var isRightDragging = false
     private let source: CGEventSource? = {
         let source = CGEventSource(stateID: .hidSystemState)
         source?.localEventsSuppressionInterval = 0
@@ -25,11 +26,16 @@ class TouchInjector {
         }
     }
 
-    /// Releases a held mouse button so a View-only downgrade cannot leave a drag stuck.
+    /// Releases held mouse buttons so a View-only downgrade cannot leave a drag stuck.
     func releaseIfDragging() {
-        guard isDragging else { return }
-        postMouse(type: .leftMouseUp, position: lastPosition, button: .left)
-        isDragging = false
+        if isDragging {
+            postMouse(type: .leftMouseUp, position: lastPosition, button: .left)
+            isDragging = false
+        }
+        if isRightDragging {
+            postMouse(type: .rightMouseUp, position: lastPosition, button: .right)
+            isRightDragging = false
+        }
     }
 
     private func apply(_ action: GestureInjectAction, at position: CGPoint) {
@@ -49,8 +55,10 @@ class TouchInjector {
         case .rightDown:
             releaseLeftIfNeeded()
             postMouse(type: .rightMouseDown, position: position, button: .right)
+            isRightDragging = true
         case .rightUp:
             postMouse(type: .rightMouseUp, position: position, button: .right)
+            isRightDragging = false
         case .pinch(let scaleDelta):
             releaseLeftIfNeeded()
             postCtrlScroll(

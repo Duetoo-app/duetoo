@@ -31,6 +31,8 @@ public struct TouchParse: Equatable {
 
 public enum TouchPackets {
     public static let size = 13
+    /// Max abs SCROLL `y` / PINCH `pressure` accepted (avoids Int32 trap).
+    public static let maxScrollDelta: Double = 1_000_000
 
     public static func parse(_ data: Data) -> TouchParse {
         let bytes = [UInt8](data)
@@ -48,14 +50,21 @@ public enum TouchPackets {
             guard coordinatesValid(type: type, x: x, y: y, pressure: pressure) else {
                 continue
             }
+            let clamped = clampAxes(type: type, x: x, y: y, pressure: pressure)
             events.append(TouchEvent(
                 type: type,
-                x: Double(x),
-                y: Double(y),
-                pressure: Double(pressure)
+                x: Double(clamped.x),
+                y: Double(clamped.y),
+                pressure: Double(clamped.pressure)
             ))
         }
         return TouchParse(events: events, leftover: Data(bytes[offset...]))
+    }
+
+    private struct ClampedAxes {
+        var x: Float
+        var y: Float
+        var pressure: Float
     }
 
     /// SCROLL may carry a signed delta in `y` outside 0…1 (Spec 018 / M3).
@@ -72,6 +81,31 @@ public enum TouchPackets {
             return true
         case .down, .move, .up, .rightDown, .rightUp, .pinch:
             return x >= 0 && x <= 1 && y >= 0 && y <= 1
+        }
+    }
+
+    private static func clampAxes(
+        type: TouchEvent.EventType,
+        x: Float,
+        y: Float,
+        pressure: Float
+    ) -> ClampedAxes {
+        let limit = Float(maxScrollDelta)
+        switch type {
+        case .scroll:
+            return ClampedAxes(
+                x: x,
+                y: min(max(y, -limit), limit),
+                pressure: pressure
+            )
+        case .pinch:
+            return ClampedAxes(
+                x: x,
+                y: y,
+                pressure: min(max(pressure, -limit), limit)
+            )
+        case .down, .move, .up, .rightDown, .rightUp:
+            return ClampedAxes(x: x, y: y, pressure: pressure)
         }
     }
 

@@ -42,10 +42,20 @@ public enum GestureInjectPolicy {
     }
 
     public static func scrollWheelTicks(deltaY: Double) -> Int32 {
-        Int32((-deltaY) * scrollPixelScale)
+        ticks(from: (-deltaY) * scrollPixelScale)
     }
 
     public static func pinchWheelTicks(scaleDelta: Double) -> Int32 {
-        Int32((-scaleDelta) * pinchScrollScale)
+        ticks(from: (-scaleDelta) * pinchScrollScale)
+    }
+
+    /// Convert a scaled wheel delta without trapping on huge / non-finite values.
+    private static func ticks(from scaled: Double) -> Int32 {
+        guard scaled.isFinite else {
+            return scaled < 0 ? Int32.min : Int32.max
+        }
+        if scaled >= Double(Int32.max) { return Int32.max }
+        if scaled <= Double(Int32.min) { return Int32.min }
+        return Int32(scaled)
     }
 }

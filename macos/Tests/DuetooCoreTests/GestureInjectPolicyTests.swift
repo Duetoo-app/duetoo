@@ -42,4 +42,36 @@ final class GestureInjectPolicyTests: XCTestCase {
             .rightUp
         )
     }
+
+    func test_hugeScrollDeltaDoesNotTrap() {
+        let huge = Double(Float.greatestFiniteMagnitude)
+        let ticks = GestureInjectPolicy.scrollWheelTicks(deltaY: huge)
+        XCTAssertEqual(ticks, Int32.min)
+        let neg = GestureInjectPolicy.scrollWheelTicks(deltaY: -huge)
+        XCTAssertEqual(neg, Int32.max)
+    }
+
+    func test_infAdjacentPinchDoesNotTrap() {
+        let nearInf = Double(Float.greatestFiniteMagnitude)
+        let ticks = GestureInjectPolicy.pinchWheelTicks(scaleDelta: nearInf)
+        XCTAssertEqual(ticks, Int32.min)
+    }
+
+    func test_negativeExtremeScrollClampedInParse() {
+        var packet = Data([TouchEvent.EventType.scroll.rawValue])
+        // x = 0, y = -Float.greatestFiniteMagnitude, pressure = 1
+        packet.append(contentsOf: floatBE(0))
+        packet.append(contentsOf: floatBE(-Float.greatestFiniteMagnitude))
+        packet.append(contentsOf: floatBE(1))
+        let parsed = TouchPackets.parse(packet)
+        XCTAssertEqual(parsed.events.count, 1)
+        let y = parsed.events[0].y
+        XCTAssertLessThanOrEqual(abs(y), TouchPackets.maxScrollDelta)
+        _ = GestureInjectPolicy.scrollWheelTicks(deltaY: y)
+    }
+
+    private func floatBE(_ value: Float) -> [UInt8] {
+        var bits = value.bitPattern.bigEndian
+        return withUnsafeBytes(of: &bits) { Array($0) }
+    }
 }
