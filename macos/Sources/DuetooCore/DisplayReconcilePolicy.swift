@@ -60,7 +60,12 @@ public struct DisplayReconcileDebouncer: Equatable, Sendable {
         trailingFireAt = nil
     }
 
-    public mutating func onTimer(now: Date) -> Bool {
+    public mutating func onTimer(now: Date, isStreaming: Bool) -> Bool {
+        guard isStreaming else {
+            hasPending = false
+            trailingFireAt = nil
+            return false
+        }
         guard hasPending,
               let fireAt = trailingFireAt,
               now >= fireAt else {

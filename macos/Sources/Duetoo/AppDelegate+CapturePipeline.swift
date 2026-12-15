@@ -142,7 +142,10 @@ extension AppDelegate {
 
     private func fireTrailingDisplayReconcile() {
         let now = Date()
-        guard displayReconcileDebouncer.onTimer(now: now) else { return }
+        guard displayReconcileDebouncer.onTimer(
+            now: now,
+            isStreaming: isStreaming
+        ) else { return }
         runDisplayReconcile(at: now)
     }
 
