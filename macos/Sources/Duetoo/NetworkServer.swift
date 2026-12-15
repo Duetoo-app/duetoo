@@ -63,7 +63,8 @@ class NetworkServer {
 
     /// Touch events include the authenticated deviceId when known.
     var onTouchEvent: ((TouchEvent, Data?) -> Void)?
-    var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
+    /// Includes authenticated deviceId when known (Spec 016 per-session codec).
+    var onNegotiated: ((HelloMessage, HandshakeReply, Data?) -> Void)?
     var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
     /// Ready receiver with deviceId + HELLO for Spec 014 per-source binding.
     var onReceiverReady: ((ReceiverID, Data, HelloMessage) -> Void)?
@@ -765,14 +766,17 @@ class NetworkServer {
         }
         for event in result.events {
             switch event {
-            case .authenticated(let hello, let reply, _, _, _, _, let trigger):
+            case .authenticated(
+                let hello, let reply, _, let deviceId, _, _, let trigger
+            ):
                 refreshTrustedCache()
                 let negotiatedCallback = onNegotiated
                 let autoStart = onAutoStart
                 let startStreaming = session?.startStreamingImmediately
                     ?? qrPanelOptions.startStreamingImmediately
+                let negotiatedDeviceId = deviceId.isEmpty ? nil : deviceId
                 DispatchQueue.main.async {
-                    negotiatedCallback?(hello, reply)
+                    negotiatedCallback?(hello, reply, negotiatedDeviceId)
                     autoStart?(trigger, startStreaming)
                 }
                 if case .ack = reply,

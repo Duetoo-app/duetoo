@@ -31,6 +31,8 @@
             "com.dutoo.dutoo.HelloMessage*",
             "com.dutoo.dutoo.AvcProfile*",
             "com.dutoo.dutoo.AvcProfileMap*",
+            "com.dutoo.dutoo.HevcCapabilities*",
+            "com.dutoo.dutoo.StreamCodecIds*",
             "com.dutoo.dutoo.DecoderTuning*",
             "com.dutoo.dutoo.VideoFrameBuffer*",
             "com.dutoo.dutoo.VideoLayout*",

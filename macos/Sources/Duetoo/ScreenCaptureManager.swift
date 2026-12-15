@@ -25,6 +25,11 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     private var captureInterval: LatencyIntervalToken?
     private var probe: LatencyProbe
     private var framesEncoded: Int = 0
+    /// Spec 016 — capture output size (plan pixels). Nil = display native.
+    private let capturePixelWidth: Int?
+    private let capturePixelHeight: Int?
+    private var abr: AbrController?
+    private var lastAbrTickNs: UInt64 = 0
 
     var onVideoFrame: ((Data) -> Void)?
     var onCaptureFailed: ((Error) -> Void)?
@@ -44,9 +49,17 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         displayID: CGDirectDisplayID,
         profileLevel: CFString,
         frameRate: Int,
-        latencyProbeEnabled: Bool = false
+        latencyProbeEnabled: Bool = false,
+        capturePixelWidth: Int? = nil,
+        capturePixelHeight: Int? = nil,
+        averageBitRate: Int = 10_000_000,
+        streamCodec: StreamCodec = .avc,
+        abr: AbrController? = nil
     ) {
         self.displayID = displayID
+        self.capturePixelWidth = capturePixelWidth
+        self.capturePixelHeight = capturePixelHeight
+        self.abr = abr
         self.sampleHandlerQueue = DispatchQueue(
             label: CaptureQueueConfig.sampleHandlerQueueLabel,
             qos: .userInteractive
@@ -56,7 +69,21 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         let encoder = VideoEncoder(ownerQueue: sampleHandlerQueue)
         encoder.profileLevel = profileLevel
         encoder.expectedFrameRate = frameRate
+        encoder.averageBitRate = averageBitRate
+        encoder.streamCodec = streamCodec
         self.videoEncoder = encoder
+    }
+
+    /// Spec 016 Phase B — notify ABR of send/backpressure stress.
+    func noteEncodeBackpressure() {
+        sampleHandlerQueue.async { [weak self] in
+            guard let self else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            self.abr?.stepDown(nowNs: now)
+            if let bps = self.abr?.currentBps {
+                self.videoEncoder?.updateAverageBitRate(bps)
+            }
+        }
     }
 
     /// Current ScreenCaptureKit queue depth (Decision 3).
@@ -243,13 +270,22 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             "cgPixels=\(pixelW)x\(pixelH)"
         )
         let config = SCStreamConfiguration()
-        // Prefer CG pixels; SC can report stale sizes right after un-mirror.
-        config.width = pixelW > 0 ? pixelW : display.width
-        config.height = pixelH > 0 ? pixelH : display.height
+        // Spec 016: prefer negotiated plan size when set (Mirror per-session /
+        // Sharp native). Else CG pixels; SC can report stale sizes after un-mirror.
+        if let planW = capturePixelWidth, let planH = capturePixelHeight,
+           planW > 0, planH > 0 {
+            config.width = planW
+            config.height = planH
+        } else {
+            config.width = pixelW > 0 ? pixelW : display.width
+            config.height = pixelH > 0 ? pixelH : display.height
+        }
         DuetooLog.log("Capture config \(config.width)x\(config.height)")
+        let fps = videoEncoder?.expectedFrameRate
+            ?? CaptureQueueConfig.targetFrameRate
         config.minimumFrameInterval = CMTime(
             value: 1,
-            timescale: CMTimeScale(CaptureQueueConfig.targetFrameRate)
+            timescale: CMTimeScale(fps)
         )
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = true
@@ -316,8 +352,29 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             // the in-flight encode completes.
             pendingSample = nil
             backpressure.dropNewestWhileBusy()
+            // Spec 016 Phase B — drop pressure → ABR step down.
+            applyAbrStress()
         case .encodePending, .idle:
             break
+        }
+    }
+
+    private func applyAbrStress() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard var controller = abr else { return }
+        controller.stepDown(nowNs: now)
+        abr = controller
+        videoEncoder?.updateAverageBitRate(controller.currentBps)
+    }
+
+    private func applyAbrHealthy() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard var controller = abr else { return }
+        let before = controller.currentBps
+        controller.onHealthy(nowNs: now)
+        abr = controller
+        if controller.currentBps != before {
+            videoEncoder?.updateAverageBitRate(controller.currentBps)
         }
     }
 
@@ -371,6 +428,8 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             let sendToken = probe.beginInterval(stage: .encodeToSend)
             onVideoFrame?(data)
             probe.endInterval(sendToken)
+            // Spec 016 Phase B — successful encode ticks ABR recovery.
+            applyAbrHealthy()
         } else if encodesFinished <= 5 || encodesFinished % 120 == 0 {
             DuetooLog.log(
                 "Encode empty started=\(started) finished=\(encodesFinished) " +

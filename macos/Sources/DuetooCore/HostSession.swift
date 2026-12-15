@@ -543,7 +543,11 @@ public final class HostSession {
                     )
                 }
                 self.hello = hello
-                let decision = Handshake.negotiate(hello)
+                let decision = Handshake.negotiate(
+                    hello,
+                    preset: QualityPreset.current(),
+                    hostSupportsHevc: HostHevcSupport.isAvailable
+                )
                 self.negotiatedReply = decision
                 if case .error = decision {
                     return HostSessionOutput(

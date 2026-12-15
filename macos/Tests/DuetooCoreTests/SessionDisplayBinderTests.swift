@@ -7,7 +7,8 @@ final class SessionDisplayBinderTests: XCTestCase {
     private let phonePlan = DisplayPlan.matching(widthPx: 1080, heightPx: 2400)
     private let padPlan = DisplayPlan.matching(widthPx: 2800, heightPx: 1752)
 
-    func test_mirrorJoinsPrimarySource() {
+    func test_mirrorJoinsPerSessionSource() {
+        XCTAssertTrue(MirrorEncodePolicy.perSessionEncode)
         var binder = SessionDisplayBinder()
         let result = binder.bind(
             deviceId: phoneId,
@@ -15,9 +16,10 @@ final class SessionDisplayBinderTests: XCTestCase {
             plan: phonePlan,
             canReceiveVideo: true
         )
-        XCTAssertEqual(result.binding?.sourceId, .primaryMirror)
+        let expected = DisplaySourceID.mirror(deviceId: phoneId)
+        XCTAssertEqual(result.binding?.sourceId, expected)
         XCTAssertEqual(result.binding?.mode, .mirror)
-        XCTAssertTrue(result.effects.contains(.acquireSource(.primaryMirror, plan: phonePlan)))
+        XCTAssertTrue(result.effects.contains(.acquireSource(expected, plan: phonePlan)))
         XCTAssertEqual(binder.extendCount, 0)
         XCTAssertEqual(binder.readyReceiverCount, 1)
     }
@@ -37,7 +39,7 @@ final class SessionDisplayBinderTests: XCTestCase {
         XCTAssertEqual(binder.extendCount, 1)
     }
 
-    func test_secondMirrorSharesPrimary_coveringUpgradeEffect() {
+    func test_secondMirrorGetsOwnSource_noCoveringUpgrade() {
         var binder = SessionDisplayBinder()
         _ = binder.bind(
             deviceId: phoneId,
@@ -51,20 +53,24 @@ final class SessionDisplayBinderTests: XCTestCase {
             plan: padPlan,
             canReceiveVideo: true
         )
-        XCTAssertEqual(join.binding?.sourceId, .primaryMirror)
-        XCTAssertTrue(
+        let padMirror = DisplaySourceID.mirror(deviceId: padId)
+        let phoneMirror = DisplaySourceID.mirror(deviceId: phoneId)
+        XCTAssertEqual(join.binding?.sourceId, padMirror)
+        XCTAssertTrue(join.effects.contains(.acquireSource(padMirror, plan: padPlan)))
+        XCTAssertFalse(
             join.effects.contains(
-                .upgradeSource(.primaryMirror, plan: padPlan)
+                where: {
+                    if case .upgradeSource = $0 { return true }
+                    return false
+                }
             )
         )
-        XCTAssertTrue(
-            join.effects.contains(.requestKeyframe(.primaryMirror))
-        )
+        XCTAssertNotEqual(join.binding?.sourceId, phoneMirror)
         XCTAssertEqual(binder.extendCount, 0)
         XCTAssertEqual(binder.readyReceiverCount, 2)
     }
 
-    func test_switchMirrorToExtendReleasesPrimaryWhenLast() {
+    func test_switchMirrorToExtendReleasesPerSessionWhenLast() {
         var binder = SessionDisplayBinder()
         _ = binder.bind(
             deviceId: phoneId,
@@ -78,15 +84,16 @@ final class SessionDisplayBinderTests: XCTestCase {
             plan: phonePlan
         )
         XCTAssertTrue(switched.accepted)
+        let mirrorId = DisplaySourceID.mirror(deviceId: phoneId)
         let extendId = DisplaySourceID.extend(deviceId: phoneId)
-        XCTAssertTrue(switched.effects.contains(.releaseSource(.primaryMirror)))
+        XCTAssertTrue(switched.effects.contains(.releaseSource(mirrorId)))
         XCTAssertTrue(
             switched.effects.contains(.acquireSource(extendId, plan: phonePlan))
         )
         XCTAssertEqual(binder.extendCount, 1)
     }
 
-    func test_switchExtendToMirrorJoinsPrimaryAndReleasesExtend() {
+    func test_switchExtendToMirrorAcquiresPerSessionAndReleasesExtend() {
         var binder = SessionDisplayBinder()
         _ = binder.bind(
             deviceId: padId,
@@ -100,9 +107,10 @@ final class SessionDisplayBinderTests: XCTestCase {
             plan: padPlan
         )
         let extendId = DisplaySourceID.extend(deviceId: padId)
+        let mirrorId = DisplaySourceID.mirror(deviceId: padId)
         XCTAssertTrue(switched.effects.contains(.releaseSource(extendId)))
         XCTAssertTrue(
-            switched.effects.contains(.acquireSource(.primaryMirror, plan: padPlan))
+            switched.effects.contains(.acquireSource(mirrorId, plan: padPlan))
         )
         XCTAssertEqual(binder.extendCount, 0)
     }
@@ -150,8 +158,9 @@ final class SessionDisplayBinderTests: XCTestCase {
         )
         let released = binder.release(deviceId: padId)
         let extendId = DisplaySourceID.extend(deviceId: padId)
+        let mirrorId = DisplaySourceID.mirror(deviceId: phoneId)
         XCTAssertTrue(released.effects.contains(.releaseSource(extendId)))
-        XCTAssertFalse(released.effects.contains(.releaseSource(.primaryMirror)))
+        XCTAssertFalse(released.effects.contains(.releaseSource(mirrorId)))
         XCTAssertEqual(binder.extendCount, 0)
         XCTAssertEqual(binder.readyReceiverCount, 1)
     }
@@ -165,7 +174,8 @@ final class SessionDisplayBinderTests: XCTestCase {
             canReceiveVideo: true
         )
         let released = binder.release(deviceId: phoneId)
-        XCTAssertTrue(released.effects.contains(.releaseSource(.primaryMirror)))
+        let mirrorId = DisplaySourceID.mirror(deviceId: phoneId)
+        XCTAssertTrue(released.effects.contains(.releaseSource(mirrorId)))
         XCTAssertTrue(released.effects.contains(.stopStreamingIfIdle))
         XCTAssertEqual(binder.readyReceiverCount, 0)
     }
@@ -258,6 +268,7 @@ final class SessionDisplayBinderTests: XCTestCase {
     /// Auto-start + onReceiverReady both call bind; must not tear down the panel.
     func test_rebindSameMirrorDevice_isIdempotent_noReleaseAcquire() {
         var binder = SessionDisplayBinder()
+        let mirrorId = DisplaySourceID.mirror(deviceId: phoneId)
         let first = binder.bind(
             deviceId: phoneId,
             mode: .mirror,
@@ -265,7 +276,7 @@ final class SessionDisplayBinderTests: XCTestCase {
             canReceiveVideo: true
         )
         XCTAssertTrue(
-            first.effects.contains(.acquireSource(.primaryMirror, plan: phonePlan))
+            first.effects.contains(.acquireSource(mirrorId, plan: phonePlan))
         )
         let second = binder.bind(
             deviceId: phoneId,
@@ -274,16 +285,16 @@ final class SessionDisplayBinderTests: XCTestCase {
             canReceiveVideo: true
         )
         XCTAssertNotNil(second.binding)
-        XCTAssertFalse(second.effects.contains(.releaseSource(.primaryMirror)))
+        XCTAssertFalse(second.effects.contains(.releaseSource(mirrorId)))
         XCTAssertFalse(
             second.effects.contains(
                 where: {
-                    if case .acquireSource(.primaryMirror, _) = $0 { return true }
+                    if case .acquireSource(mirrorId, _) = $0 { return true }
                     return false
                 }
             )
         )
-        XCTAssertTrue(second.effects.contains(.requestKeyframe(.primaryMirror)))
+        XCTAssertTrue(second.effects.contains(.requestKeyframe(mirrorId)))
         XCTAssertEqual(binder.readyReceiverCount, 1)
     }
 
@@ -317,13 +328,13 @@ final class SessionDisplayBinderTests: XCTestCase {
 
     func test_rebindSameMirrorWithLargerPlan_upgradesWithoutRelease() {
         var binder = SessionDisplayBinder()
+        let mirrorId = DisplaySourceID.mirror(deviceId: phoneId)
         _ = binder.bind(
             deviceId: phoneId,
             mode: .mirror,
             plan: phonePlan,
             canReceiveVideo: true
         )
-        // Simulate hello refresh with a larger covering plan on the same device.
         let larger = padPlan
         let second = binder.bind(
             deviceId: phoneId,
@@ -331,10 +342,42 @@ final class SessionDisplayBinderTests: XCTestCase {
             plan: larger,
             canReceiveVideo: true
         )
-        XCTAssertFalse(second.effects.contains(.releaseSource(.primaryMirror)))
+        XCTAssertFalse(second.effects.contains(.releaseSource(mirrorId)))
         XCTAssertTrue(
-            second.effects.contains(.upgradeSource(.primaryMirror, plan: larger))
+            second.effects.contains(.upgradeSource(mirrorId, plan: larger))
         )
         XCTAssertEqual(binder.binding(for: phoneId)?.plan, larger)
+    }
+
+    func test_mirrorSourceIdHelpers() {
+        let id = DisplaySourceID.mirror(deviceId: phoneId)
+        XCTAssertTrue(id.isMirrorSource)
+        XCTAssertFalse(id.isPrimaryMirror)
+        XCTAssertTrue(DisplaySourceID.primaryMirror.isMirrorSource)
+        XCTAssertFalse(DisplaySourceID.extend(deviceId: phoneId).isMirrorSource)
+    }
+
+    func test_legacyCoveringPath_whenPerSessionDisabled() {
+        MirrorEncodePolicy.perSessionEncode = false
+        defer { MirrorEncodePolicy.perSessionEncode = true }
+        var binder = SessionDisplayBinder()
+        _ = binder.bind(
+            deviceId: phoneId,
+            mode: .mirror,
+            plan: phonePlan,
+            canReceiveVideo: true
+        )
+        let join = binder.bind(
+            deviceId: padId,
+            mode: .mirror,
+            plan: padPlan,
+            canReceiveVideo: true
+        )
+        XCTAssertEqual(join.binding?.sourceId, .primaryMirror)
+        XCTAssertTrue(
+            join.effects.contains(
+                .upgradeSource(.primaryMirror, plan: padPlan)
+            )
+        )
     }
 }

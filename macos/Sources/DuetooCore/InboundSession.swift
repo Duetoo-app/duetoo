@@ -35,7 +35,11 @@ public final class InboundSession {
                     buffer.removeFirst()
                 case .ready(let hello, let consumed):
                     buffer.removeFirst(consumed)
-                    let decision = Handshake.negotiate(hello)
+                    let decision = Handshake.negotiate(
+                        hello,
+                        preset: QualityPreset.current(),
+                        hostSupportsHevc: HostHevcSupport.isAvailable
+                    )
                     reply = Handshake.encodeReply(decision)
                     negotiated = (hello, decision)
                     if case .ack = decision {
