@@ -221,32 +221,40 @@ public enum DisplayArrangementPolicy {
         isMirrorSource ? .hardwareMirrorOfMain : .independentExtend
     }
 
-    /// Mirror attachment is correct when the panel is in a HW mirror set of
-    /// main (cursor cannot travel into a separate desktop).
-    ///
-    /// Do **not** require `CGDisplayIsActive`: macOS reports mirror *members*
-    /// as inactive whether main is the built-in or an external display. Live
-    /// log (HDMI main): `active=false hwMirror=true bounds=(0,0 …)` was
-    /// rejected every arrange pass when we required active.
+    /// Mirror attachment is correct when the panel mirrors the **main**
+    /// display id (`CGDisplayMirrorsDisplay`) and shares that main display's
+    /// bounds. Do not use `CGDisplayIsActive` (mirror members are inactive)
+    /// or a bare `CGDisplayIsInHWMirrorSet` bit (too loose — Bean Round 5).
     public static func isAcceptableMirrorAttachment(
-        isActive _: Bool,
-        isHardwareMirrored: Bool
+        mirrorsDisplayID: UInt32,
+        mainDisplayID: UInt32,
+        panelBounds: Rect,
+        mainBounds: Rect
     ) -> Bool {
-        isHardwareMirrored
+        mirrorsDisplayID == mainDisplayID && panelBounds == mainBounds
     }
 
     /// Independent Extend must stay free of HW mirror; Mirror attachment must
-    /// stay in a HW mirror set. Used by reconcile after reconfiguration.
+    /// mirror the session main. Used by reconcile after reconfiguration.
     public static func panelMatchesPlacement(
         placement: PanelPlacement,
         isActive: Bool,
-        isHardwareMirrored: Bool
+        isHardwareMirrored: Bool,
+        mirrorsDisplayID: UInt32 = 0,
+        mainDisplayID: UInt32 = 0,
+        panelBounds: Rect? = nil,
+        mainBounds: Rect? = nil
     ) -> Bool {
         switch placement {
         case .hardwareMirrorOfMain:
+            guard let panelBounds, let mainBounds, mainDisplayID != 0 else {
+                return false
+            }
             return isAcceptableMirrorAttachment(
-                isActive: isActive,
-                isHardwareMirrored: isHardwareMirrored
+                mirrorsDisplayID: mirrorsDisplayID,
+                mainDisplayID: mainDisplayID,
+                panelBounds: panelBounds,
+                mainBounds: mainBounds
             )
         case .independentExtend:
             return isIndependentPanel(

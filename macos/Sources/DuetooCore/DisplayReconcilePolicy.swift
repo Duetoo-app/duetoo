@@ -113,6 +113,11 @@ public enum DisplayReconcilePolicy {
         public var isActive: Bool
         public var isHardwareMirrored: Bool
         public var originX: Int
+        public var originY: Int
+        public var widthPoints: Int
+        public var heightPoints: Int
+        /// `CGDisplayMirrorsDisplay` — main id, or 0 if not mirroring.
+        public var mirrorsDisplayID: UInt32
         /// Manager key if known (mirror-… / extend-…); nil for orphans.
         public var key: String?
 
@@ -122,6 +127,10 @@ public enum DisplayReconcilePolicy {
             isActive: Bool,
             isHardwareMirrored: Bool,
             originX: Int,
+            originY: Int = 0,
+            widthPoints: Int = 0,
+            heightPoints: Int = 0,
+            mirrorsDisplayID: UInt32 = 0,
             key: String? = nil
         ) {
             self.displayID = displayID
@@ -129,7 +138,20 @@ public enum DisplayReconcilePolicy {
             self.isActive = isActive
             self.isHardwareMirrored = isHardwareMirrored
             self.originX = originX
+            self.originY = originY
+            self.widthPoints = widthPoints
+            self.heightPoints = heightPoints
+            self.mirrorsDisplayID = mirrorsDisplayID
             self.key = key
+        }
+
+        public var bounds: DisplayArrangementPolicy.Rect {
+            .init(
+                x: originX,
+                y: originY,
+                width: widthPoints,
+                height: heightPoints
+            )
         }
     }
 
@@ -137,52 +159,95 @@ public enum DisplayReconcilePolicy {
         expected: [ExpectedPanel],
         live: [LiveVirtual],
         pendingTeardownKeys: Set<String> = [],
-        sessionPhysicalAnchorMaxX: Int = 0
+        pendingTeardownIDs: Set<UInt32> = [],
+        sessionPhysicalAnchorMaxX: Int = 0,
+        mirrorMainID: UInt32 = 0,
+        mirrorMainBounds: DisplayArrangementPolicy.Rect? = nil
     ) -> [Issue] {
         var out: [Issue] = []
         let expectedByKey = Dictionary(
             uniqueKeysWithValues: expected.map { ($0.key, $0) }
         )
         var seenKeys = Set<String>()
+        let mainBounds = mirrorMainBounds
+            ?? DisplayArrangementPolicy.Rect(x: 0, y: 0, width: 0, height: 0)
 
+        var context = LiveIssueContext(
+            expectedByKey: expectedByKey,
+            pendingTeardownKeys: pendingTeardownKeys,
+            pendingTeardownIDs: pendingTeardownIDs,
+            sessionPhysicalAnchorMaxX: sessionPhysicalAnchorMaxX,
+            mirrorMainID: mirrorMainID,
+            mainBounds: mainBounds
+        )
         for panel in live {
-            if let key = panel.key, pendingTeardownKeys.contains(key) {
-                out.append(.teardownPending(key: key))
-                seenKeys.insert(key)
-                continue
-            }
-            guard let key = panel.key, let exp = expectedByKey[key] else {
-                out.append(.orphanVirtual(displayID: panel.displayID))
-                continue
-            }
-            seenKeys.insert(key)
-            let ok = DisplayArrangementPolicy.panelMatchesPlacement(
-                placement: exp.placement,
-                isActive: panel.isActive,
-                isHardwareMirrored: panel.isHardwareMirrored
-            )
-            if !ok {
-                switch exp.placement {
-                case .hardwareMirrorOfMain:
-                    out.append(.mirrorNotHardwareMirrored(key: key))
-                case .independentExtend:
-                    out.append(.extendNotIndependent(key: key))
-                }
-            } else if DisplayArrangementPolicy.mirrorPanelIsCursorTrap(
-                placement: exp.placement,
-                isHardwareMirrored: panel.isHardwareMirrored,
-                originX: panel.originX,
-                sessionPhysicalAnchorMaxX: sessionPhysicalAnchorMaxX
-            ) {
-                out.append(.mirrorNotHardwareMirrored(key: key))
+            if let issue = issueForLivePanel(panel, context: &context) {
+                out.append(issue)
             }
         }
 
-        for exp in expected where !seenKeys.contains(exp.key)
+        for exp in expected where !context.seenKeys.contains(exp.key)
             && !pendingTeardownKeys.contains(exp.key) {
             out.append(.missingExpected(key: exp.key))
         }
         return out
+    }
+
+    private struct LiveIssueContext {
+        var expectedByKey: [String: ExpectedPanel]
+        var pendingTeardownKeys: Set<String>
+        var pendingTeardownIDs: Set<UInt32>
+        var sessionPhysicalAnchorMaxX: Int
+        var mirrorMainID: UInt32
+        var mainBounds: DisplayArrangementPolicy.Rect
+        var seenKeys: Set<String> = []
+    }
+
+    private static func issueForLivePanel(
+        _ panel: LiveVirtual,
+        context: inout LiveIssueContext
+    ) -> Issue? {
+        if context.pendingTeardownIDs.contains(panel.displayID)
+            || (panel.key.map { context.pendingTeardownKeys.contains($0) } ?? false) {
+            let key = panel.key
+                ?? context.pendingTeardownKeys.first
+                ?? "id-\(panel.displayID)"
+            if let panelKey = panel.key {
+                context.seenKeys.insert(panelKey)
+            }
+            return .teardownPending(key: key)
+        }
+        guard let key = panel.key, let exp = context.expectedByKey[key] else {
+            return .orphanVirtual(displayID: panel.displayID)
+        }
+        context.seenKeys.insert(key)
+        let ok = DisplayArrangementPolicy.panelMatchesPlacement(
+            placement: exp.placement,
+            isActive: panel.isActive,
+            isHardwareMirrored: panel.isHardwareMirrored,
+            mirrorsDisplayID: panel.mirrorsDisplayID,
+            mainDisplayID: context.mirrorMainID,
+            panelBounds: panel.bounds,
+            mainBounds: context.mainBounds
+        )
+        if !ok {
+            switch exp.placement {
+            case .hardwareMirrorOfMain:
+                return .mirrorNotHardwareMirrored(key: key)
+            case .independentExtend:
+                return .extendNotIndependent(key: key)
+            }
+        }
+        if DisplayArrangementPolicy.mirrorPanelIsCursorTrap(
+            placement: exp.placement,
+            isHardwareMirrored: panel.isHardwareMirrored
+                || panel.mirrorsDisplayID == context.mirrorMainID,
+            originX: panel.originX,
+            sessionPhysicalAnchorMaxX: context.sessionPhysicalAnchorMaxX
+        ) {
+            return .mirrorNotHardwareMirrored(key: key)
+        }
+        return nil
     }
 
     /// True when macOS still lists any virtual we marked for teardown.

@@ -28,15 +28,13 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     /// HDMI + built-in origins frozen before any virtual — re-asserted by
     /// vendor/product/serial on every arrange (Spec 014 identity targeting).
     private var savedPhysicalPins: [DisplayIdentityPolicy.PhysicalPin] = []
-    /// Keys released but still possibly visible in System Settings until WS
-    /// finishes tearing down the CGVirtualDisplay. Value = last known CG id.
-    private(set) var pendingTeardown: [String: CGDirectDisplayID] = [:]
-    /// Failed/removed CGVirtualDisplay retains; drop to ask WS to remove.
-    private var retainedForTeardown: [CGDirectDisplayID: AnyObject] = [:]
+    /// Per-id teardown ledger + retains until reconcile drain (Bean Round 5).
+    private let teardown = VirtualDisplayTeardownController()
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
 
-    var pendingTeardownKeys: Set<String> { Set(pendingTeardown.keys) }
+    var pendingTeardownKeys: Set<String> { teardown.pendingKeys }
+    var pendingTeardownIDs: Set<UInt32> { teardown.pendingIDs }
 
     deinit { removeAllDisplays() }
 
@@ -87,7 +85,10 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         DuetooLog.log(
             "Virtual display create retry after: \(first.failureReason ?? "unknown")"
         )
-        Thread.sleep(forTimeInterval: 0.55)
+        // Pump the main run loop so descriptor/WS callbacks can finish; do not
+        // Thread.sleep on main (blocks teardown — Bean Round 5).
+        teardown.drainPendingRetains()
+        DisplaySettle.wait(0.55)
         return attemptCreate(
             key: key,
             name: name,
@@ -167,6 +168,10 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         guard displayID != 0 else {
             return .failed("virtual displayID was 0 after applySettings")
         }
+        // First Place must not run before the virtual is online (Bean NB-b).
+        _ = DisplaySettle.waitUntil(timeout: 1.0, poll: 0.05) {
+            CGDisplayIsOnline(displayID) != 0
+        }
         let placement = DisplayArrangementPolicy.placement(forSourceKey: key)
         panels[key] = Panel(
             virtualDisplay: display,
@@ -176,17 +181,16 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             logicalHeight: height,
             placement: placement
         )
-        pendingTeardown.removeValue(forKey: key)
-        // Always re-lay every panel from the session physical anchor so a new
-        // Extend cannot wedge into an HDMI/builtin gap left by a prior place.
-        // Mirror panels attach as HW mirrors of main (not independent desktops).
+        // Clear only this id from the ledger — never erase a prior failed id.
+        teardown.markOwned(displayID: displayID, key: key)
         guard arrangeAsIndependentPanels(forceReplace: true) else {
-            // Do not leak the CGVirtualDisplay across create retries: track
-            // pendingTeardown then drop the retain so WS tears it down
-            // (Mostafa id=41 orphan had neither tracking nor a release).
             if let failed = panels.removeValue(forKey: key) {
-                trackForTeardown(key: key, panel: failed)
-                releaseRetained(displayID: failed.displayID)
+                // Retain until drain — do not release back-to-back (Bean B1).
+                teardown.trackFailure(
+                    displayID: failed.displayID,
+                    key: key,
+                    retain: failed.virtualDisplay as AnyObject
+                )
             }
             lastDestroyAt = Date()
             if !panels.isEmpty {
@@ -197,7 +201,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
                 : DisplayArrangementPolicy.hardwareMirrorFailureReason
             return .failed(reason)
         }
-        Thread.sleep(forTimeInterval: 0.25)
+        DisplaySettle.wait(0.25)
         let bounds = CGDisplayBounds(displayID)
         DuetooLog.log(
             "Virtual display [\(key)] created id=\(displayID) " +
@@ -213,15 +217,18 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     func removeDisplay(key: String) {
-        // Release any prior failed-create retain for this key before a retry.
-        if let priorID = pendingTeardown[key] {
-            releaseRetained(displayID: priorID)
+        // Drain retains for this key's pending ids before replacing the panel.
+        for id in teardown.pendingIDs where teardown.ledger.key(for: id) == key {
+            _ = teardown.release(displayID: id)
         }
         guard let removed = panels.removeValue(forKey: key) else { return }
-        trackForTeardown(key: key, panel: removed)
-        // Drop immediately so the panel leaves the desktop; pendingTeardown
-        // tracks the id until System Settings catches up.
-        releaseRetained(displayID: removed.displayID)
+        teardown.trackFailure(
+            displayID: removed.displayID,
+            key: key,
+            retain: removed.virtualDisplay as AnyObject
+        )
+        // Explicit drain starts WS teardown while keeping id in the ledger.
+        _ = teardown.release(displayID: removed.displayID)
         lastDestroyAt = Date()
         DuetooLog.log(
             "Removing virtual display [\(key)] id=\(removed.displayID) " +
@@ -230,9 +237,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         if panels.isEmpty {
             restoreBuiltInMode()
         } else {
-            // Sibling teardown often shoves remaining panels to negative X.
-            // Force a re-place after a short settle (don't trust "already good").
-            Thread.sleep(forTimeInterval: 0.2)
+            DisplaySettle.wait(0.2)
             _ = arrangeAsIndependentPanels(forceReplace: true)
         }
     }
@@ -241,11 +246,14 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         let keys = Array(panels.keys)
         for key in keys {
             if let removed = panels.removeValue(forKey: key) {
-                trackForTeardown(key: key, panel: removed)
-                releaseRetained(displayID: removed.displayID)
+                teardown.trackFailure(
+                    displayID: removed.displayID,
+                    key: key,
+                    retain: removed.virtualDisplay as AnyObject
+                )
             }
         }
-        drainAllRetained()
+        teardown.drainAllRetained()
         if !keys.isEmpty {
             lastDestroyAt = Date()
             DuetooLog.log("Removing all virtual displays (\(keys.count))")
@@ -263,8 +271,11 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         var byID = Dictionary(
             uniqueKeysWithValues: panels.map { ($0.value.displayID, $0.key) }
         )
-        for (key, id) in pendingTeardown {
-            byID[id] = byID[id] ?? key
+        for id in teardown.pendingIDs {
+            let cgID = CGDirectDisplayID(id)
+            if byID[cgID] == nil, let key = teardown.ledger.key(for: id) {
+                byID[cgID] = key
+            }
         }
         return DisplayIdentityPolicy.duetooVirtualDisplays(
             ActiveDisplayCatalog.snapshots()
@@ -276,6 +287,10 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
                 isActive: CGDisplayIsActive(id) != 0,
                 isHardwareMirrored: CGDisplayIsInHWMirrorSet(id) != 0,
                 originX: snap.originX,
+                originY: snap.originY,
+                widthPoints: snap.widthPoints,
+                heightPoints: snap.heightPoints,
+                mirrorsDisplayID: CGDisplayMirrorsDisplay(id),
                 key: byID[id]
             )
         }
@@ -286,11 +301,22 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     @discardableResult
     func reconcileAfterReconfiguration() -> [DisplayReconcilePolicy.Issue] {
         pruneConfirmedTeardowns()
+        let mainID = ActiveDisplayCatalog.mirrorCaptureID()
+        let mainBoundsCG = CGDisplayBounds(mainID)
+        let mainBounds = DisplayArrangementPolicy.Rect(
+            x: Int(mainBoundsCG.origin.x),
+            y: Int(mainBoundsCG.origin.y),
+            width: Int(mainBoundsCG.size.width),
+            height: Int(mainBoundsCG.size.height)
+        )
         let issues = DisplayReconcilePolicy.issues(
             expected: expectedReconcilePanels,
             live: liveVirtualsForReconcile(),
             pendingTeardownKeys: pendingTeardownKeys,
-            sessionPhysicalAnchorMaxX: savedPhysicalAnchorMaxX ?? 0
+            pendingTeardownIDs: pendingTeardownIDs,
+            sessionPhysicalAnchorMaxX: savedPhysicalAnchorMaxX ?? 0,
+            mirrorMainID: mainID,
+            mirrorMainBounds: mainBounds
         )
         applyReconcileActions(
             DisplayReconcilePolicy.actions(for: issues),
@@ -300,19 +326,13 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     private func pruneConfirmedTeardowns() {
-        let liveIDs = Set(
-            DisplayIdentityPolicy.duetooVirtualDisplays(
-                ActiveDisplayCatalog.snapshots()
-            ).map { CGDirectDisplayID($0.id) }
-        )
-        let confirmed = pendingTeardown.filter { !liveIDs.contains($0.value) }
-        for key in confirmed.keys {
-            pendingTeardown.removeValue(forKey: key)
-        }
+        // Online list — mirror members are inactive and missing from active.
+        let online = Set(ActiveDisplayCatalog.onlineDisplayIDs().map { UInt32($0) })
+        let confirmed = teardown.prune(onlineDisplayIDs: online)
         guard !confirmed.isEmpty else { return }
         DuetooLog.log(
             "Teardown confirmed gone from System Settings: " +
-            confirmed.keys.sorted().joined(separator: ",")
+            confirmed.map(String.init).joined(separator: ",")
         )
     }
 
@@ -332,9 +352,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             case .refreshDeviceMenu:
                 break
             case .drainPendingTeardowns:
-                for id in pendingTeardown.values {
-                    releaseRetained(displayID: id)
-                }
+                teardown.drainPendingRetains()
             case .releaseOrphan(let displayID):
                 releaseOrphan(displayID: displayID)
             }
@@ -342,28 +360,14 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     private func releaseOrphan(displayID: UInt32) {
-        let id = CGDirectDisplayID(displayID)
-        if releaseRetained(displayID: id) {
+        if teardown.release(displayID: displayID) {
             DuetooLog.log("Released orphan virtual id=\(displayID)")
         } else {
+            teardown.trackOrphan(displayID: displayID)
             DuetooLog.log(
-                "Orphan virtual id=\(displayID) has no retained owner"
+                "Orphan virtual id=\(displayID) has no retained owner — tracked"
             )
         }
-    }
-
-    private func trackForTeardown(key: String, panel: Panel) {
-        pendingTeardown[key] = panel.displayID
-        retainedForTeardown[panel.displayID] = panel.virtualDisplay
-    }
-
-    @discardableResult
-    private func releaseRetained(displayID: CGDirectDisplayID) -> Bool {
-        retainedForTeardown.removeValue(forKey: displayID) != nil
-    }
-
-    private func drainAllRetained() {
-        retainedForTeardown.removeAll()
     }
 
     func removeDisplay() { removeAllDisplays() }
@@ -386,7 +390,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         let elapsed = Date().timeIntervalSince(lastDestroyAt)
         let need: TimeInterval = 0.45
         if elapsed < need {
-            Thread.sleep(forTimeInterval: need - elapsed)
+            DisplaySettle.wait(need - elapsed)
         }
     }
 
@@ -514,16 +518,8 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     static func availableDisplays() -> [(id: CGDirectDisplayID, name: String)] {
-        var displays: [CGDirectDisplayID] = Array(repeating: 0, count: 16)
-        var displayCount: UInt32 = 0
-        let result = CGGetActiveDisplayList(
-            UInt32(displays.count),
-            &displays,
-            &displayCount
-        )
-        guard result == .success else { return [] }
-        return displays.prefix(Int(displayCount)).map { displayID in
-            (id: displayID, name: "Display \(displayID)")
+        ActiveDisplayCatalog.onlineDisplayIDs().map { id in
+            (id: id, name: "Display \(id)")
         }
     }
 }

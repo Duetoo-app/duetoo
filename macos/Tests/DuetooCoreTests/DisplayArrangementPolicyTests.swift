@@ -285,16 +285,23 @@ final class DisplayArrangementPolicyTests: XCTestCase {
             ),
             .independentExtend
         )
+        let mainRect = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1512, height: 982
+        )
         XCTAssertTrue(
             DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: true,
-                isHardwareMirrored: true
+                mirrorsDisplayID: 1,
+                mainDisplayID: 1,
+                panelBounds: mainRect,
+                mainBounds: mainRect
             )
         )
         XCTAssertFalse(
             DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: true,
-                isHardwareMirrored: false
+                mirrorsDisplayID: 0,
+                mainDisplayID: 1,
+                panelBounds: mainRect,
+                mainBounds: mainRect
             )
         )
         XCTAssertTrue(
@@ -316,59 +323,69 @@ final class DisplayArrangementPolicyTests: XCTestCase {
         )
     }
 
-    /// Mostafa / HDMI-as-main: Mirror attaches with hwMirror=true at (0,0) but
-    /// CGDisplayIsActive is false for the mirror member — must still pass.
-    func test_mirrorAttachment_externalMain_inactiveHardwareMirrorPasses() {
-        // External HDMI 1920x1080 MAIN id=3 @ (0,0); builtin extended.
-        let externalMain = DisplayArrangementPolicy.Rect(
+    /// Mostafa / HDMI-as-main: mirror member inactive is OK when
+    /// CGDisplayMirrorsDisplay(panel) == main and bounds match main.
+    func test_mirrorAttachment_externalMain_requiresMasterMatch() {
+        let mainID: UInt32 = 3
+        let mainRect = DisplayArrangementPolicy.Rect(
             x: 0, y: 0, width: 1920, height: 1080
         )
         let builtin = DisplayArrangementPolicy.Rect(
             x: 1920, y: 98, width: 1512, height: 982
         )
-        XCTAssertEqual(externalMain.x, 0)
         XCTAssertEqual(builtin.x, 1920)
         XCTAssertTrue(
             DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: false,
-                isHardwareMirrored: true
+                mirrorsDisplayID: mainID,
+                mainDisplayID: mainID,
+                panelBounds: mainRect,
+                mainBounds: mainRect
             ),
-            "HW mirror of external main is inactive in CG — still OK"
+            "HW mirror of external main with matching bounds passes"
         )
-        XCTAssertTrue(
-            DisplayArrangementPolicy.panelMatchesPlacement(
-                placement: .hardwareMirrorOfMain,
-                isActive: false,
-                isHardwareMirrored: true
-            )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                mirrorsDisplayID: 1,
+                mainDisplayID: mainID,
+                panelBounds: mainRect,
+                mainBounds: mainRect
+            ),
+            "mirroring builtin while main is external must fail"
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                mirrorsDisplayID: mainID,
+                mainDisplayID: mainID,
+                panelBounds: DisplayArrangementPolicy.Rect(
+                    x: 3432, y: 0, width: 1920, height: 1080
+                ),
+                mainBounds: mainRect
+            ),
+            "same main id but wrong origin is not attached"
         )
     }
 
-    func test_mirrorAttachment_builtinMain_inactiveHardwareMirrorPasses() {
-        // Built-in as MAIN @ (0,0); mirror member still reports active=false.
-        let builtinMain = DisplayArrangementPolicy.Rect(
+    func test_mirrorAttachment_builtinMain_requiresMasterMatch() {
+        let mainID: UInt32 = 1
+        let mainRect = DisplayArrangementPolicy.Rect(
             x: 0, y: 0, width: 1512, height: 982
         )
-        XCTAssertEqual(builtinMain.x, 0)
         XCTAssertTrue(
             DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: false,
-                isHardwareMirrored: true
-            )
-        )
-        XCTAssertTrue(
-            DisplayArrangementPolicy.panelMatchesPlacement(
-                placement: .hardwareMirrorOfMain,
-                isActive: false,
-                isHardwareMirrored: true
+                mirrorsDisplayID: mainID,
+                mainDisplayID: mainID,
+                panelBounds: mainRect,
+                mainBounds: mainRect
             )
         )
         XCTAssertFalse(
             DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: false,
-                isHardwareMirrored: false
+                mirrorsDisplayID: 0,
+                mainDisplayID: mainID,
+                panelBounds: mainRect,
+                mainBounds: mainRect
             ),
-            "inactive + not mirrored is not a successful Mirror attach"
+            "not mirroring anyone (0) fails"
         )
     }
 

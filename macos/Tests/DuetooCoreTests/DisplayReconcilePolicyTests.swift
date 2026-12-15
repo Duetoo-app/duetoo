@@ -2,6 +2,10 @@ import XCTest
 @testable import DuetooCore
 
 final class DisplayReconcilePolicyTests: XCTestCase {
+    private let externalMain = DisplayArrangementPolicy.Rect(
+        x: 0, y: 0, width: 1920, height: 1080
+    )
+
     func test_mirrorIndependentPastPhysical_isIssue() {
         let issues = DisplayReconcilePolicy.issues(
             expected: [
@@ -14,10 +18,15 @@ final class DisplayReconcilePolicyTests: XCTestCase {
                     isActive: true,
                     isHardwareMirrored: false,
                     originX: 3432,
+                    widthPoints: 1150,
+                    heightPoints: 516,
+                    mirrorsDisplayID: 0,
                     key: "mirror-phone"
                 )
             ],
-            sessionPhysicalAnchorMaxX: 3432
+            sessionPhysicalAnchorMaxX: 3432,
+            mirrorMainID: 3,
+            mirrorMainBounds: externalMain
         )
         XCTAssertEqual(
             issues,
@@ -27,6 +36,27 @@ final class DisplayReconcilePolicyTests: XCTestCase {
             DisplayReconcilePolicy.actions(for: issues),
             [.rearrange, .logInventory, .refreshDeviceMenu]
         )
+    }
+
+    func test_teardownPending_byDisplayID() {
+        let issues = DisplayReconcilePolicy.issues(
+            expected: [],
+            live: [
+                .init(
+                    displayID: 41,
+                    serial: 5,
+                    isActive: true,
+                    isHardwareMirrored: false,
+                    originX: -1228,
+                    widthPoints: 1228,
+                    heightPoints: 800,
+                    key: nil
+                )
+            ],
+            pendingTeardownIDs: [41]
+        )
+        XCTAssertEqual(issues, [.teardownPending(key: "id-41")])
+        XCTAssertTrue(DisplayReconcilePolicy.hasPendingTeardown(issues: issues))
     }
 
     func test_teardownPending_whileSystemSettingsStillShowsPanel() {
@@ -58,9 +88,13 @@ final class DisplayReconcilePolicyTests: XCTestCase {
                 .init(
                     displayID: 29,
                     serial: 2,
-                    isActive: true,
+                    isActive: false,
                     isHardwareMirrored: true,
                     originX: 0,
+                    originY: 0,
+                    widthPoints: 1920,
+                    heightPoints: 1080,
+                    mirrorsDisplayID: 3,
                     key: "mirror-phone"
                 ),
                 .init(
@@ -69,10 +103,14 @@ final class DisplayReconcilePolicyTests: XCTestCase {
                     isActive: true,
                     isHardwareMirrored: false,
                     originX: 3432,
+                    widthPoints: 1228,
+                    heightPoints: 800,
                     key: "extend-pad"
                 ),
             ],
-            sessionPhysicalAnchorMaxX: 3432
+            sessionPhysicalAnchorMaxX: 3432,
+            mirrorMainID: 3,
+            mirrorMainBounds: externalMain
         )
         XCTAssertTrue(issues.isEmpty)
     }
@@ -135,11 +173,44 @@ final class DisplayReconcilePolicyTests: XCTestCase {
                     isActive: false,
                     isHardwareMirrored: true,
                     originX: 0,
+                    originY: 0,
+                    widthPoints: 1920,
+                    heightPoints: 1080,
+                    mirrorsDisplayID: 3,
                     key: "mirror-pad"
                 )
             ],
-            sessionPhysicalAnchorMaxX: 3432
+            sessionPhysicalAnchorMaxX: 3432,
+            mirrorMainID: 3,
+            mirrorMainBounds: externalMain
         )
         XCTAssertTrue(issues.isEmpty)
+    }
+
+    func test_healthyLookingHwMirror_wrongMaster_isIssue() {
+        let issues = DisplayReconcilePolicy.issues(
+            expected: [
+                .init(key: "mirror-pad", placement: .hardwareMirrorOfMain)
+            ],
+            live: [
+                .init(
+                    displayID: 39,
+                    serial: 2,
+                    isActive: false,
+                    isHardwareMirrored: true,
+                    originX: 0,
+                    widthPoints: 1920,
+                    heightPoints: 1080,
+                    mirrorsDisplayID: 1,
+                    key: "mirror-pad"
+                )
+            ],
+            mirrorMainID: 3,
+            mirrorMainBounds: externalMain
+        )
+        XCTAssertEqual(
+            issues,
+            [.mirrorNotHardwareMirrored(key: "mirror-pad")]
+        )
     }
 }

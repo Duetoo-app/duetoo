@@ -80,7 +80,8 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 !isAlreadyGood(
                     panel,
                     frozenAnchor: frozenAnchor,
-                    physical: physicalRects
+                    physical: physicalRects,
+                    mirrorTarget: mirrorTarget
                 )
             }
         if needingFix.isEmpty {
@@ -134,7 +135,13 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 option: option,
                 log: log
             )
-            Thread.sleep(forTimeInterval: 0.35)
+            // Pump main run loop — do not Thread.sleep (Bean Round 5).
+            DisplaySettle.wait(0.35)
+            _ = DisplaySettle.waitUntil(timeout: 0.8, poll: 0.05) {
+                ordered.allSatisfy {
+                    attachmentSettled($0, mirrorTarget: mirrorTarget)
+                }
+            }
             let liveSnaps = ActiveDisplayCatalog.snapshots()
             let livePhysicalRects = liveSnaps
                 .filter { $0.role != .duetooVirtual }
@@ -150,7 +157,8 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 isAlreadyGood(
                     $0,
                     frozenAnchor: frozenAnchor,
-                    physical: livePhysicalRects
+                    physical: livePhysicalRects,
+                    mirrorTarget: mirrorTarget
                 )
             }
             let pinsOK = physicalPins.isEmpty
@@ -177,10 +185,24 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         return false
     }
 
+    private static func attachmentSettled(
+        _ panel: PanelRef,
+        mirrorTarget: CGDirectDisplayID
+    ) -> Bool {
+        switch panel.placement {
+        case .hardwareMirrorOfMain:
+            return CGDisplayMirrorsDisplay(panel.displayID) == mirrorTarget
+        case .independentExtend:
+            return CGDisplayIsOnline(panel.displayID) != 0
+                && CGDisplayIsInHWMirrorSet(panel.displayID) == 0
+        }
+    }
+
     private static func isAlreadyGood(
         _ panel: PanelRef,
         frozenAnchor: Int,
-        physical: [DisplayArrangementPolicy.Rect]
+        physical: [DisplayArrangementPolicy.Rect],
+        mirrorTarget: CGDirectDisplayID
     ) -> Bool {
         let active = CGDisplayIsActive(panel.displayID) != 0
         let hw = CGDisplayIsInHWMirrorSet(panel.displayID) != 0
@@ -194,9 +216,22 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         guard isOurs else { return false }
         switch panel.placement {
         case .hardwareMirrorOfMain:
+            let mainBounds = CGDisplayBounds(mirrorTarget)
             return DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                isActive: active,
-                isHardwareMirrored: hw
+                mirrorsDisplayID: CGDisplayMirrorsDisplay(panel.displayID),
+                mainDisplayID: mirrorTarget,
+                panelBounds: DisplayArrangementPolicy.Rect(
+                    x: Int(bounds.origin.x),
+                    y: Int(bounds.origin.y),
+                    width: Int(bounds.size.width),
+                    height: Int(bounds.size.height)
+                ),
+                mainBounds: DisplayArrangementPolicy.Rect(
+                    x: Int(mainBounds.origin.x),
+                    y: Int(mainBounds.origin.y),
+                    width: Int(mainBounds.size.width),
+                    height: Int(mainBounds.size.height)
+                )
             )
         case .independentExtend:
             let panelRect = DisplayArrangementPolicy.Rect(
@@ -258,11 +293,18 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         )
         let result = CGCompleteDisplayConfiguration(config, option)
         for panel in panels {
+            // Poll mirror attachment — a single immediate read is often stale.
+            if panel.placement == .hardwareMirrorOfMain {
+                _ = DisplaySettle.waitUntil(timeout: 0.4, poll: 0.05) {
+                    CGDisplayMirrorsDisplay(panel.displayID) == mirrorTarget
+                }
+            }
             let final = CGDisplayBounds(panel.displayID)
             let hw = CGDisplayIsInHWMirrorSet(panel.displayID) != 0
+            let mirrors = CGDisplayMirrorsDisplay(panel.displayID)
             log(
                 "Place \(panel.key) placement=\(panel.placement.rawValue) " +
-                "hwMirror=\(hw) final=" +
+                "hwMirror=\(hw) mirrors=\(mirrors) final=" +
                 String(
                     format: "(%.0f,%.0f) result=%d",
                     final.origin.x,
