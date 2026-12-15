@@ -436,7 +436,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         incomingRequestsPaused = false
         presentProactivePairingPanel()
         updateMenu()
-        DuetooLog.log("Pairing window open — connect tablet within 2 minutes")
+        DuetooLog.log("Waiting for new device — connect within 2 minutes")
     }
 
     @objc private func togglePauseIncomingRequests() {

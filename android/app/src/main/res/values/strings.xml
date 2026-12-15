@@ -22,6 +22,11 @@
     <string name="waiting_for_stream">Connected — waiting for host to start streaming</string>
     <string name="ip_hint">192.168.1.100:7100</string>
     <string name="auto_discover">Auto Discover</string>
+    <string name="found_host">Found: %1$s</string>
+    <string name="found_host_detail">%1$s · %2$s</string>
+    <string name="choose_host_title">Choose a host</string>
+    <string name="discovered_host_row">%1$s\n%2$s</string>
+    <string name="discovered_host_row_saved">%1$s (Saved)\n%2$s</string>
     <string name="use_usb">Connect with cable</string>
     <string name="cable_debugging">USB debugging is off. Turn it on, allow this host, then try the cable again.</string>
     <string name="cable_tunnel">The cable is connected, but Duetoo on the host has not opened the tunnel. Open Duetoo on the host and try again.</string>

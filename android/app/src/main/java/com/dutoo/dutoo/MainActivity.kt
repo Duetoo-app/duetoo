@@ -18,6 +18,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dutoo.dutoo.protocol.DiscoveredHost
+import com.dutoo.dutoo.protocol.DiscoverySavedMatch
 import com.dutoo.dutoo.protocol.NetworkClients
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.QrPairingPayload
@@ -314,16 +316,16 @@ class MainActivity : AppCompatActivity() {
 
                 setLoading(false)
 
-                if (hosts.isNotEmpty()) {
-                    val host = hosts.first()
-                    ipInput.setText(host)
-                    Toast.makeText(
-                        this@MainActivity,
-                        "Found: $host",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                } else {
-                    statusLine.text = getString(R.string.same_network_hint)
+                when {
+                    hosts.isEmpty() -> {
+                        statusLine.text = getString(R.string.same_network_hint)
+                    }
+                    hosts.size == 1 -> {
+                        applyDiscoveredHost(hosts.first())
+                    }
+                    else -> {
+                        showDiscoveredHostChooser(hosts)
+                    }
                 }
             } catch (e: Exception) {
                 setLoading(false)
@@ -334,6 +336,43 @@ class MainActivity : AppCompatActivity() {
                 ).show()
             }
         }
+    }
+
+    private fun applyDiscoveredHost(host: DiscoveredHost) {
+        ipInput.setText(host.endpoint)
+        Toast.makeText(
+            this,
+            getString(R.string.found_host, host.displayName),
+            Toast.LENGTH_SHORT
+        ).show()
+        statusLine.text = getString(
+            R.string.found_host_detail,
+            host.displayName,
+            host.endpoint
+        )
+    }
+
+    private fun showDiscoveredHostChooser(hosts: List<DiscoveredHost>) {
+        val pinnedFps = DiscoverySavedMatch.pinnedFingerprintSet(hostPinStore.list())
+        val labels = hosts.map { host ->
+            val base = getString(
+                R.string.discovered_host_row,
+                host.displayName,
+                host.endpoint
+            )
+            if (DiscoverySavedMatch.isSaved(host, pinnedFps)) {
+                getString(R.string.discovered_host_row_saved, host.displayName, host.endpoint)
+            } else {
+                base
+            }
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.choose_host_title)
+            .setItems(labels) { _, which ->
+                applyDiscoveredHost(hosts[which])
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     private fun refreshSavedHosts() {
