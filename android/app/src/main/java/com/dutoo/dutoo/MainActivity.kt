@@ -23,6 +23,7 @@ import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.dutoo.dutoo.protocol.SavedHostRow
 import com.dutoo.dutoo.protocol.SavedHostsPresenter
+import com.dutoo.dutoo.protocol.TransportCrypto
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +68,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!TransportCrypto.isAeadAvailable(Build.VERSION.SDK_INT)) {
+            setContentView(R.layout.activity_main)
+            AlertDialog.Builder(this)
+                .setTitle(R.string.app_name)
+                .setMessage(
+                    "This Android version cannot secure the Duetoo connection " +
+                        "(ChaCha20-Poly1305 requires API 28+). Please update Android."
+                )
+                .setCancelable(false)
+                .setPositiveButton(android.R.string.ok) { _, _ -> finish() }
+                .show()
+            return
+        }
         setContentView(R.layout.activity_main)
 
         initViews()

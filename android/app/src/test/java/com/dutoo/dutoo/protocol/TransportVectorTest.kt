@@ -35,7 +35,7 @@ class TransportVectorTest {
         val v = load()
         val ids = v.getJSONObject("ids")
         val derived = v.getJSONObject("derived")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")))
+        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
         assertArrayEquals(hex(derived.getString("kRootFirstPair")), kRoot)
         val schedule = TransportCrypto.schedule(kRoot)
         assertArrayEquals(
@@ -85,10 +85,10 @@ class TransportVectorTest {
         val plain = v.getJSONObject("plaintexts")
         val aead = v.getJSONObject("aead")
         val frames = v.getJSONObject("frames")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")))
+        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
         val schedule = TransportCrypto.schedule(kRoot)
-        val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true)
-        val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false)
+        val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true, kRoot = kRoot)
+        val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false, kRoot = kRoot)
 
         val (vidNonce, vidCt) = host.seal(
             EncryptedRecordKind.VIDEO,
@@ -143,10 +143,10 @@ class TransportVectorTest {
         val v = load()
         val ids = v.getJSONObject("ids")
         val plain = v.getJSONObject("plaintexts")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")))
+        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
         val schedule = TransportCrypto.schedule(kRoot)
-        val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true)
-        val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false)
+        val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true, kRoot = kRoot)
+        val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false, kRoot = kRoot)
         val (nonce, ct) = host.seal(
             EncryptedRecordKind.VIDEO,
             hex(plain.getString("vidfAnnexB"))
@@ -163,7 +163,7 @@ class TransportVectorTest {
         val badSchedule = schedule.copy(
             keyHostToDevice = ByteArray(32) { 9 }
         )
-        val wrong = TransportCrypto.SessionCryptoState(badSchedule, roleIsHost = false)
+        val wrong = TransportCrypto.SessionCryptoState(badSchedule, roleIsHost = false, kRoot = kRoot)
         try {
             wrong.open(EncryptedRecordKind.VIDEO, nonce, ct)
             fail("wrong key should fail")
@@ -172,7 +172,7 @@ class TransportVectorTest {
         }
 
         // Fresh device for replay after successful open on another instance.
-        val device2 = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false)
+        val device2 = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false, kRoot = kRoot)
         device2.open(EncryptedRecordKind.VIDEO, nonce, ct)
         try {
             device2.open(EncryptedRecordKind.VIDEO, nonce, ct)
@@ -185,16 +185,15 @@ class TransportVectorTest {
 
     @Test
     fun cryptoOnAndKeyFramesMatch() {
-        val frames = load().getJSONObject("frames")
+        val v = load()
+        val frames = v.getJSONObject("frames")
+        val aead = v.getJSONObject("aead")
         assertArrayEquals(
             hex(frames.getString("CRYPTO_ON_HOST")),
             AuthFrames.encode(
                 AuthFrames.Frame(
                     AuthFrames.Type.CRYPTO_ON,
-                    TransportFrames.CryptoOn(
-                        TransportCrypto.SUITE_CHACHA,
-                        TransportCrypto.ROLE_HOST
-                    ).encode()
+                    hex(aead.getString("cryptoOnHostPayload"))
                 )
             )
         )
@@ -203,10 +202,7 @@ class TransportVectorTest {
             AuthFrames.encode(
                 AuthFrames.Frame(
                     AuthFrames.Type.CRYPTO_ON,
-                    TransportFrames.CryptoOn(
-                        TransportCrypto.SUITE_CHACHA,
-                        TransportCrypto.ROLE_DEVICE
-                    ).encode()
+                    hex(aead.getString("cryptoOnDevicePayload"))
                 )
             )
         )

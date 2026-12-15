@@ -27,6 +27,7 @@ public enum TransportCryptoError: Error, Equatable {
     case suiteMismatch
     case cryptoNotReady
     case plaintextRejected
+    case confirmMismatch
 }
 
 /// Direction for nonce counters and AAD.
@@ -47,6 +48,11 @@ public enum TransportCrypto {
     public static let keyHostToDeviceInfo = Data("DUETOO-v3/key-host-to-device".utf8)
     public static let keyDeviceToHostInfo = Data("DUETOO-v3/key-device-to-host".utf8)
     public static let nonceSaltInfo = Data("DUETOO-v3/nonce-salt".utf8)
+    public static let confirmHostToDeviceInfo =
+        Data("DUETOO-v3/confirm-host-to-device".utf8)
+    public static let confirmDeviceToHostInfo =
+        Data("DUETOO-v3/confirm-device-to-host".utf8)
+    public static let confirmAadPrefix = Data("CRYPTO_ON".utf8)
 
     public static let aadVidf = Data("VIDF".utf8)
     public static let aadEtch = Data("ETCH".utf8)
@@ -56,15 +62,18 @@ public enum TransportCrypto {
     public static let nonceSize = 12
     public static let tagSize = 16
     public static let overhead = nonceSize + tagSize
+    /// Fixed nonce for sealed CRYPTO_ON confirm (confirm keys are one-shot).
+    public static let confirmNonce = Data(repeating: 0, count: nonceSize)
 
     public static func rootFromSessionKey(
         crypto: PairingCryptoProvider,
-        sessionKey: Data
+        sessionKey: Data,
+        transcript: Data
     ) -> Data {
         crypto.hkdfSHA256(
             ikm: sessionKey,
             salt: Data(),
-            info: rootInfo,
+            info: rootInfo + transcript,
             byteCount: 32
         )
     }
@@ -116,6 +125,66 @@ public enum TransportCrypto {
             keyDeviceToHost: d2h,
             nonceSaltHostToDevice: Data(salts.prefix(4)),
             nonceSaltDeviceToHost: Data(salts.suffix(4))
+        )
+    }
+
+    public static func confirmKeys(
+        crypto: PairingCryptoProvider,
+        kRoot: Data
+    ) -> (hostToDevice: Data, deviceToHost: Data) {
+        let h2d = crypto.hkdfSHA256(
+            ikm: kRoot,
+            salt: Data(),
+            info: confirmHostToDeviceInfo,
+            byteCount: 32
+        )
+        let d2h = crypto.hkdfSHA256(
+            ikm: kRoot,
+            salt: Data(),
+            info: confirmDeviceToHostInfo,
+            byteCount: 32
+        )
+        return (h2d, d2h)
+    }
+
+    public static func confirmAad(direction: TransportDirection) -> Data {
+        confirmAadPrefix + Data([direction.rawValue])
+    }
+
+    public static func sealConfirm(
+        aead: AeadCryptoProvider,
+        key: Data,
+        direction: TransportDirection,
+        plaintext: Data
+    ) throws -> Data {
+        let sealed = try aead.sealChaChaPoly(
+            key: key,
+            nonce: confirmNonce,
+            plaintext: plaintext,
+            aad: confirmAad(direction: direction)
+        )
+        return confirmNonce + sealed
+    }
+
+    public static func openConfirm(
+        aead: AeadCryptoProvider,
+        key: Data,
+        direction: TransportDirection,
+        blob: Data
+    ) throws -> Data {
+        guard blob.count >= overhead else {
+            throw TransportCryptoError.openFailed
+        }
+        let nonce = Data(blob.prefix(nonceSize))
+        let ct = Data(blob.dropFirst(nonceSize))
+        guard PairingCrypto.constantTimeEqual(nonce, confirmNonce) else {
+            throw TransportCryptoError.invalidNonce
+        }
+        return try aead.openChaChaPoly(
+            key: key,
+            nonce: nonce,
+            ciphertextAndTag: ct,
+            aad: confirmAad(direction: direction)
         )
     }
 
@@ -177,6 +246,20 @@ public struct TrafficKeySchedule: Equatable, Sendable {
         case .deviceToHost: return nonceSaltDeviceToHost
         }
     }
+
+    /// Overwrite key material in place (best-effort wipe).
+    public mutating func zeroize() {
+        keyHostToDevice = Data(repeating: 0, count: keyHostToDevice.count)
+        keyDeviceToHost = Data(repeating: 0, count: keyDeviceToHost.count)
+        nonceSaltHostToDevice = Data(
+            repeating: 0,
+            count: nonceSaltHostToDevice.count
+        )
+        nonceSaltDeviceToHost = Data(
+            repeating: 0,
+            count: nonceSaltDeviceToHost.count
+        )
+    }
 }
 
 public enum EncryptedRecordKind: Equatable, Sendable {
@@ -187,11 +270,13 @@ public enum EncryptedRecordKind: Equatable, Sendable {
 
 /// Monotonic directional counters + seal/open helpers for one TCP session.
 public final class SessionCryptoState {
-    public let schedule: TrafficKeySchedule
+    public private(set) var schedule: TrafficKeySchedule
     public private(set) var sendCounter: UInt64 = 0
     public private(set) var recvCounter: UInt64 = 0
     public let sendDirection: TransportDirection
     public let recvDirection: TransportDirection
+    private var confirmSendKey: Data
+    private var confirmRecvKey: Data
 
     private let aead: AeadCryptoProvider
     private let maxCounter: UInt64 = 1 << 62
@@ -199,17 +284,70 @@ public final class SessionCryptoState {
     public init(
         schedule: TrafficKeySchedule,
         aead: AeadCryptoProvider,
-        roleIsHost: Bool
+        roleIsHost: Bool,
+        confirmKeys: (hostToDevice: Data, deviceToHost: Data)
     ) {
         self.schedule = schedule
         self.aead = aead
         if roleIsHost {
             self.sendDirection = .hostToDevice
             self.recvDirection = .deviceToHost
+            self.confirmSendKey = confirmKeys.hostToDevice
+            self.confirmRecvKey = confirmKeys.deviceToHost
         } else {
             self.sendDirection = .deviceToHost
             self.recvDirection = .hostToDevice
+            self.confirmSendKey = confirmKeys.deviceToHost
+            self.confirmRecvKey = confirmKeys.hostToDevice
         }
+    }
+
+    public convenience init(
+        schedule: TrafficKeySchedule,
+        aead: AeadCryptoProvider,
+        roleIsHost: Bool,
+        crypto: PairingCryptoProvider,
+        kRoot: Data
+    ) {
+        self.init(
+            schedule: schedule,
+            aead: aead,
+            roleIsHost: roleIsHost,
+            confirmKeys: TransportCrypto.confirmKeys(crypto: crypto, kRoot: kRoot)
+        )
+    }
+
+    public convenience init(
+        crypto: PairingCryptoProvider & AeadCryptoProvider,
+        kRoot: Data,
+        roleIsHost: Bool
+    ) {
+        let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
+        self.init(
+            schedule: schedule,
+            aead: crypto,
+            roleIsHost: roleIsHost,
+            crypto: crypto,
+            kRoot: kRoot
+        )
+    }
+
+    public func sealConfirm(plaintext: Data) throws -> Data {
+        try TransportCrypto.sealConfirm(
+            aead: aead,
+            key: confirmSendKey,
+            direction: sendDirection,
+            plaintext: plaintext
+        )
+    }
+
+    public func openConfirm(blob: Data) throws -> Data {
+        try TransportCrypto.openConfirm(
+            aead: aead,
+            key: confirmRecvKey,
+            direction: recvDirection,
+            blob: blob
+        )
     }
 
     public func seal(
@@ -272,6 +410,9 @@ public final class SessionCryptoState {
     }
 
     public func zeroize() {
+        schedule.zeroize()
+        confirmSendKey = Data(repeating: 0, count: confirmSendKey.count)
+        confirmRecvKey = Data(repeating: 0, count: confirmRecvKey.count)
         sendCounter = maxCounter
         recvCounter = maxCounter
     }

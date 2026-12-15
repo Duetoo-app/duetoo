@@ -122,6 +122,7 @@ public final class HostSession {
     private var nonceH: Data?
     private var ephHPriv: Data?
     private var transportEphHPriv: Data?
+    private var transportEphHPub: Data?
     private var devicePub: Data?
     private var identPayload: Data?
     private var offerPayload: Data?
@@ -453,17 +454,38 @@ public final class HostSession {
         )
     }
 
+    /// Outcome of sealing one Annex-B frame for this session.
+    public enum VideoEncodeOutcome: Equatable, Sendable {
+        case sealed(Data)
+        case dropAndRequestKeyframe
+        case unavailable
+    }
+
     /// Seal Annex-B into a VIDF packet for this session (FR-013 per-session keys).
     public func encodeVideoPacket(_ annexB: Data) -> Data? {
-        guard state == .streaming, let sessionCrypto else { return nil }
+        if case .sealed(let packet) = encodeVideo(annexB) {
+            return packet
+        }
+        return nil
+    }
+
+    /// Seal Annex-B; oversize frames request an IDR instead of silent drop.
+    public func encodeVideo(_ annexB: Data) -> VideoEncodeOutcome {
+        guard state == .streaming, let sessionCrypto else {
+            return .unavailable
+        }
         do {
             let sealed = try sessionCrypto.seal(kind: .video, plaintext: annexB)
-            return EncryptedRecord.encodeVideo(
-                nonce: sealed.nonce,
-                ciphertextAndTag: sealed.ciphertextAndTag
+            return .sealed(
+                EncryptedRecord.encodeVideo(
+                    nonce: sealed.nonce,
+                    ciphertextAndTag: sealed.ciphertextAndTag
+                )
             )
+        } catch TransportCryptoError.plaintextRejected {
+            return .dropAndRequestKeyframe
         } catch {
-            return nil
+            return .unavailable
         }
     }
 
@@ -991,36 +1013,30 @@ public final class HostSession {
         guard let sessionKey else {
             return fail(.authFailed, log: "missing session key for crypto", now: now)
         }
+        guard let transcript else {
+            return fail(.authFailed, log: "missing transcript for crypto", now: now)
+        }
         pendingAuthTrusted = trusted
         hackReply = reply
         markAuthComplete()
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: sessionKey
+            sessionKey: sessionKey,
+            transcript: transcript
         )
-        let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        sessionCrypto = SessionCryptoState(
-            schedule: schedule,
-            aead: aead,
-            roleIsHost: true
-        )
-        state = .awaitingCryptoAck
-        let cryptoOn = TransportFrames.CryptoOn(role: TransportFrames.roleHost)
-        return HostSessionOutput(
-            framesToSend: [
-                AuthFrames.encode(
-                    AuthFrames.Frame(type: .cryptoOn, payload: cryptoOn.encode())
-                )
-            ],
-            events: [
-                .securityLog("CRYPTO_ON sent (first-pair) \(deviceName)")
-            ]
+        return installCryptoAndSendConfirm(
+            kRoot: kRoot,
+            log: "CRYPTO_ON sent (first-pair) \(deviceName)",
+            now: now
         )
     }
 
     private func beginTrustedKeyExchange(trusted: Bool, now: UInt64) -> HostSessionOutput {
         guard hello != nil, negotiatedReply != nil else {
             return fail(.authFailed, log: "missing hello", now: now)
+        }
+        guard let nonceC, let nonceH, let deviceId else {
+            return fail(.authFailed, log: "missing reconnect transcript", now: now)
         }
         pendingAuthTrusted = trusted
         hackReply = negotiatedReply
@@ -1029,10 +1045,24 @@ public final class HostSession {
         guard let ephPub = try? crypto.publicKey(privateKey: ephPriv) else {
             return fail(.authFailed, log: "transport eph failed", now: now)
         }
+        let offerMessage = PairingCrypto.keyOfferMessage(
+            nonceC: nonceC,
+            nonceH: nonceH,
+            deviceId: deviceId,
+            hostId: identity.hostId,
+            ephH: ephPub
+        )
+        guard let hostSig = try? crypto.sign(
+            privateKey: identity.privateKey,
+            message: offerMessage
+        ) else {
+            return fail(.authFailed, log: "KEY_OFFER sign failed", now: now)
+        }
         transportEphHPriv = ephPriv
+        transportEphHPub = ephPub
         state = .awaitingKeyConfirm
         let ok = AuthFrames.AuthOk(permission: permission, trusted: trusted)
-        let offer = TransportFrames.KeyOffer(ephH: ephPub)
+        let offer = TransportFrames.KeyOffer(ephH: ephPub, hostSig: hostSig)
         guard let offerPayload = offer.encode() else {
             return fail(.authFailed, log: "KEY_OFFER encode failed", now: now)
         }
@@ -1065,10 +1095,27 @@ public final class HostSession {
             guard frame.type == .keyConfirm,
                   let confirm = TransportFrames.KeyConfirm.decode(frame.payload),
                   let ephPriv = transportEphHPriv,
+                  let ephHPub = transportEphHPub,
                   let nonceC,
                   let nonceH,
-                  let deviceId else {
+                  let deviceId,
+                  let devicePub else {
                 return fail(.authFailed, log: "bad KEY_CONFIRM", now: now)
+            }
+            let confirmMessage = PairingCrypto.keyConfirmMessage(
+                nonceC: nonceC,
+                nonceH: nonceH,
+                deviceId: deviceId,
+                hostId: identity.hostId,
+                ephH: ephHPub,
+                ephC: confirm.ephC
+            )
+            guard crypto.verify(
+                publicKey: devicePub,
+                message: confirmMessage,
+                signature: confirm.deviceSig
+            ) else {
+                return fail(.authFailed, log: "KEY_CONFIRM signature", now: now)
             }
             guard let sharedZ = try? crypto.sharedSecret(
                 privateKey: ephPriv,
@@ -1084,26 +1131,43 @@ public final class HostSession {
                 deviceId: deviceId,
                 hostId: identity.hostId
             )
-            let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-            sessionCrypto = SessionCryptoState(
-                schedule: schedule,
-                aead: aead,
-                roleIsHost: true
-            )
             transportEphHPriv = nil
-            state = .awaitingCryptoAck
-            let cryptoOn = TransportFrames.CryptoOn(role: TransportFrames.roleHost)
-            return HostSessionOutput(
-                framesToSend: [
-                    AuthFrames.encode(
-                        AuthFrames.Frame(type: .cryptoOn, payload: cryptoOn.encode())
-                    )
-                ],
-                events: [
-                    .securityLog("CRYPTO_ON sent (trusted) \(deviceName)")
-                ]
+            transportEphHPub = nil
+            return installCryptoAndSendConfirm(
+                kRoot: kRoot,
+                log: "CRYPTO_ON sent (trusted) \(deviceName)",
+                now: now
             )
         }
+    }
+
+    private func installCryptoAndSendConfirm(
+        kRoot: Data,
+        log: String,
+        now: UInt64
+    ) -> HostSessionOutput {
+        _ = now
+        let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
+        let confirm = TransportCrypto.confirmKeys(crypto: crypto, kRoot: kRoot)
+        sessionCrypto = SessionCryptoState(
+            schedule: schedule,
+            aead: aead,
+            roleIsHost: true,
+            confirmKeys: confirm
+        )
+        state = .awaitingCryptoAck
+        let plain = TransportFrames.CryptoOn(role: TransportFrames.roleHost).plaintext()
+        guard let sealed = try? sessionCrypto?.sealConfirm(plaintext: plain) else {
+            return fail(.authFailed, log: "CRYPTO_ON seal failed", now: now)
+        }
+        return HostSessionOutput(
+            framesToSend: [
+                AuthFrames.encode(
+                    AuthFrames.Frame(type: .cryptoOn, payload: sealed)
+                )
+            ],
+            events: [.securityLog(log)]
+        )
     }
 
     private func handleCryptoAck(now: UInt64) -> HostSessionOutput {
@@ -1118,14 +1182,20 @@ public final class HostSession {
             )
         case .frame(let frame):
             guard frame.type == .cryptoOn,
-                  let on = TransportFrames.CryptoOn.decode(frame.payload) else {
+                  let sessionCrypto else {
                 return fail(.authFailed, log: "bad CRYPTO_ON", now: now)
             }
-            guard on.suiteId == TransportFrames.suiteChaCha else {
-                return fail(.authFailed, log: "suite mismatch", now: now)
+            guard let opened = try? sessionCrypto.openConfirm(blob: frame.payload),
+                  let on = TransportFrames.CryptoOn.decodePlaintext(opened) else {
+                return fail(.authFailed, log: "CRYPTO_ON open failed", now: now)
             }
-            guard on.role == TransportFrames.roleDevice else {
-                return fail(.authFailed, log: "unexpected CRYPTO_ON role", now: now)
+            let expected = TransportFrames.CryptoOn(
+                suiteId: TransportFrames.suiteChaCha,
+                role: TransportFrames.roleDevice
+            ).plaintext()
+            guard PairingCrypto.constantTimeEqual(opened, expected) else {
+                _ = on
+                return fail(.authFailed, log: "CRYPTO_ON confirm mismatch", now: now)
             }
             return finishCryptoAndStream(now: now)
         }
@@ -1178,21 +1248,21 @@ public final class HostSession {
                     case .frame(let frame, let consumed):
                         buffer.removeFirst(consumed)
                         if frame.type == .abort {
-                            // Abort may still be cleartext on cancel paths; also
-                            // accept sealed abort after CRYPTO_ON.
-                            if let sealed = EncryptedRecord.decodeSealedDautPayload(
+                            // Decision 5: cleartext ABORT after CRYPTO_ON is rejected.
+                            guard let sealed = EncryptedRecord.decodeSealedDautPayload(
                                 frame.payload
-                            ) {
-                                do {
-                                    _ = try sessionCrypto.open(
-                                        kind: .control,
-                                        nonce: sealed.nonce,
-                                        ciphertextAndTag: sealed.ciphertextAndTag,
-                                        dautType: frame.type.rawValue
-                                    )
-                                } catch {
-                                    return failCrypto(log: "abort open failed")
-                                }
+                            ) else {
+                                return failCrypto(log: "cleartext ABORT after CRYPTO_ON")
+                            }
+                            do {
+                                _ = try sessionCrypto.open(
+                                    kind: .control,
+                                    nonce: sealed.nonce,
+                                    ciphertextAndTag: sealed.ciphertextAndTag,
+                                    dautType: frame.type.rawValue
+                                )
+                            } catch {
+                                return failCrypto(log: "abort open failed")
                             }
                             return disconnect(reason: .disconnectedByMac)
                         }

@@ -77,6 +77,8 @@ class NetworkServer {
     var onForgetFailed: ((Data) -> Void)?
     /// Spec 014 ready-receiver cap exceeded.
     var onReadyReceiverCapExceeded: ((Data) -> Void)?
+    /// Spec 015 — sealed frame oversize; ask encoder for an IDR.
+    var onRequestKeyframe: (() -> Void)?
     /// Current Extend count from AppDelegate binder (for menu disable).
     var extendCapReachedProvider: (() -> Bool)?
 
@@ -879,7 +881,15 @@ class NetworkServer {
                 }
             }
             // Spec 015 / FR-013: seal per session key (never fan-out one blob).
-            guard let packet = session.encodeVideoPacket(videoData) else {
+            let encoded = session.encodeVideo(videoData)
+            let packet: Data
+            switch encoded {
+            case .sealed(let data):
+                packet = data
+            case .dropAndRequestKeyframe:
+                onRequestKeyframe?()
+                continue
+            case .unavailable:
                 continue
             }
             if let started = pendingSendStarted[key],

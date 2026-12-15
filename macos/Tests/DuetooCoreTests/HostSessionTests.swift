@@ -1255,14 +1255,27 @@ final class HostSessionTests: XCTestCase {
     @discardableResult
     private func completeTransport(_ session: HostSession) -> HostSessionOutput {
         var out = HostSessionOutput()
+        var usedKeyConfirm = false
         if session.state == .awaitingKeyConfirm {
+            usedKeyConfirm = true
             out.merge(
                 session.receive(transport.frames.KEY_CONFIRM.hexData, now: now)
             )
         }
         if session.state == .awaitingCryptoAck {
+            let payload: Data
+            if usedKeyConfirm {
+                payload = transport.aead.reconnectCryptoOnDevicePayload.hexData
+            } else {
+                payload = transport.aead.cryptoOnDevicePayload.hexData
+            }
             out.merge(
-                session.receive(transport.frames.CRYPTO_ON_DEVICE.hexData, now: now)
+                session.receive(
+                    AuthFrames.encode(
+                        AuthFrames.Frame(type: .cryptoOn, payload: payload)
+                    ),
+                    now: now
+                )
             )
         }
         return out
@@ -1271,14 +1284,11 @@ final class HostSessionTests: XCTestCase {
     private func makeEncryptedTouch(counter: UInt64) -> Data {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.derived.sessionKeyK.hexData
+            sessionKey: vectors.derived.sessionKeyK.hexData,
+            transcript: vectors.derived.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let device = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: false
-        )
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
         // Advance send counter to the requested value.
         for _ in 0..<counter {
             _ = try? device.seal(kind: .touch, plaintext: makeTouchPacket())

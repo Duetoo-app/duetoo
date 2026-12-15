@@ -18,10 +18,10 @@ enum class EncryptedRecordKind {
 }
 
 data class TrafficKeySchedule(
-    val keyHostToDevice: ByteArray,
-    val keyDeviceToHost: ByteArray,
-    val nonceSaltHostToDevice: ByteArray,
-    val nonceSaltDeviceToHost: ByteArray
+    var keyHostToDevice: ByteArray,
+    var keyDeviceToHost: ByteArray,
+    var nonceSaltHostToDevice: ByteArray,
+    var nonceSaltDeviceToHost: ByteArray
 ) {
     fun key(direction: TransportDirection): ByteArray = when (direction) {
         TransportDirection.HOST_TO_DEVICE -> keyHostToDevice
@@ -32,14 +32,25 @@ data class TrafficKeySchedule(
         TransportDirection.HOST_TO_DEVICE -> nonceSaltHostToDevice
         TransportDirection.DEVICE_TO_HOST -> nonceSaltDeviceToHost
     }
+
+    fun zeroize() {
+        keyHostToDevice.fill(0)
+        keyDeviceToHost.fill(0)
+        nonceSaltHostToDevice.fill(0)
+        nonceSaltDeviceToHost.fill(0)
+    }
 }
 
+@Suppress("TooManyFunctions")
 object TransportCrypto {
     val ROOT_INFO = "DUETOO-v3/root".toByteArray()
     val RECONNECT_INFO = "DUETOO-v3/reconnect-session".toByteArray()
     val KEY_HOST_TO_DEVICE = "DUETOO-v3/key-host-to-device".toByteArray()
     val KEY_DEVICE_TO_HOST = "DUETOO-v3/key-device-to-host".toByteArray()
     val NONCE_SALT = "DUETOO-v3/nonce-salt".toByteArray()
+    val CONFIRM_HOST_TO_DEVICE = "DUETOO-v3/confirm-host-to-device".toByteArray()
+    val CONFIRM_DEVICE_TO_HOST = "DUETOO-v3/confirm-device-to-host".toByteArray()
+    val CONFIRM_AAD_PREFIX = "CRYPTO_ON".toByteArray()
     val AAD_VIDF = "VIDF".toByteArray()
     val AAD_ETCH = "ETCH".toByteArray()
     val AAD_DAUT = "DAUT".toByteArray()
@@ -52,9 +63,13 @@ object TransportCrypto {
     const val ROLE_DEVICE = 2
     const val MAX_PLAINTEXT = 2_000_000
     private const val MAX_COUNTER = 1L shl 62
+    val CONFIRM_NONCE = ByteArray(NONCE_SIZE)
 
-    fun rootFromSessionKey(sessionKey: ByteArray): ByteArray =
-        PairingCrypto.hkdfSha256(sessionKey, ByteArray(0), ROOT_INFO, 32)
+    /** ChaCha20-Poly1305 requires API 28+; minSdk 26 must fail closed. */
+    fun isAeadAvailable(sdkInt: Int): Boolean = sdkInt >= 28
+
+    fun rootFromSessionKey(sessionKey: ByteArray, transcript: ByteArray): ByteArray =
+        PairingCrypto.hkdfSha256(sessionKey, ByteArray(0), ROOT_INFO + transcript, 32)
 
     fun rootFromReconnectEcdh(
         sharedZ: ByteArray,
@@ -77,6 +92,28 @@ object TransportCrypto {
             salts.copyOfRange(0, 4),
             salts.copyOfRange(4, 8)
         )
+    }
+
+    fun confirmKeys(kRoot: ByteArray): Pair<ByteArray, ByteArray> {
+        val h2d = PairingCrypto.hkdfSha256(kRoot, ByteArray(0), CONFIRM_HOST_TO_DEVICE, 32)
+        val d2h = PairingCrypto.hkdfSha256(kRoot, ByteArray(0), CONFIRM_DEVICE_TO_HOST, 32)
+        return h2d to d2h
+    }
+
+    fun confirmAad(direction: TransportDirection): ByteArray =
+        CONFIRM_AAD_PREFIX + byteArrayOf(direction.code.toByte())
+
+    fun sealConfirm(key: ByteArray, direction: TransportDirection, plaintext: ByteArray): ByteArray {
+        val sealed = sealChaChaPoly(key, CONFIRM_NONCE, plaintext, confirmAad(direction))
+        return CONFIRM_NONCE + sealed
+    }
+
+    fun openConfirm(key: ByteArray, direction: TransportDirection, blob: ByteArray): ByteArray {
+        require(blob.size >= OVERHEAD) { "short confirm" }
+        val nonce = blob.copyOfRange(0, NONCE_SIZE)
+        require(PairingCrypto.constantTimeEqual(nonce, CONFIRM_NONCE)) { "bad confirm nonce" }
+        val ct = blob.copyOfRange(NONCE_SIZE, blob.size)
+        return openChaChaPoly(key, nonce, ct, confirmAad(direction))
     }
 
     fun nonce(saltPrefix: ByteArray, counter: Long): ByteArray {
@@ -122,7 +159,7 @@ object TransportCrypto {
         aad: ByteArray
     ): ByteArray {
         require(key.size == 32 && nonce.size == 12)
-        require(ciphertextAndTag.size >= TAG_SIZE)
+        require(ciphertextAndTag.size >= TAG_SIZE) { "short ciphertext" }
         val cipher = Cipher.getInstance("ChaCha20-Poly1305")
         cipher.init(
             Cipher.DECRYPT_MODE,
@@ -134,9 +171,16 @@ object TransportCrypto {
     }
 
     class SessionCryptoState(
-        val schedule: TrafficKeySchedule,
-        roleIsHost: Boolean
+        private var schedule: TrafficKeySchedule,
+        roleIsHost: Boolean,
+        confirmKeys: Pair<ByteArray, ByteArray>
     ) {
+        constructor(schedule: TrafficKeySchedule, roleIsHost: Boolean, kRoot: ByteArray) : this(
+            schedule,
+            roleIsHost,
+            confirmKeys(kRoot)
+        )
+
         var sendCounter: Long = 0
             private set
         var recvCounter: Long = 0
@@ -151,6 +195,18 @@ object TransportCrypto {
         } else {
             TransportDirection.HOST_TO_DEVICE
         }
+        private var confirmSendKey: ByteArray =
+            if (roleIsHost) confirmKeys.first else confirmKeys.second
+        private var confirmRecvKey: ByteArray =
+            if (roleIsHost) confirmKeys.second else confirmKeys.first
+
+        fun schedule(): TrafficKeySchedule = schedule
+
+        fun sealConfirm(plaintext: ByteArray): ByteArray =
+            sealConfirm(confirmSendKey, sendDirection, plaintext)
+
+        fun openConfirm(blob: ByteArray): ByteArray =
+            openConfirm(confirmRecvKey, recvDirection, blob)
 
         fun seal(
             kind: EncryptedRecordKind,
@@ -158,7 +214,7 @@ object TransportCrypto {
             dautType: Int? = null
         ): Pair<ByteArray, ByteArray> {
             check(sendCounter < MAX_COUNTER) { "nonce exhausted" }
-            require(plaintext.size <= MAX_PLAINTEXT)
+            require(plaintext.size <= MAX_PLAINTEXT) { "oversize plaintext" }
             val nonce = nonce(schedule.salt(sendDirection), sendCounter)
             val aad = aad(kind, sendDirection, dautType)
             val sealed = sealChaChaPoly(
@@ -177,7 +233,7 @@ object TransportCrypto {
             ciphertextAndTag: ByteArray,
             dautType: Int? = null
         ): ByteArray {
-            require(nonce.size == NONCE_SIZE)
+            require(nonce.size == NONCE_SIZE) { "bad nonce size" }
             val expected = nonce(schedule.salt(recvDirection), recvCounter)
             require(nonce.contentEquals(expected)) { "nonce mismatch" }
             val aad = aad(kind, recvDirection, dautType)
@@ -192,6 +248,9 @@ object TransportCrypto {
         }
 
         fun zeroize() {
+            schedule.zeroize()
+            confirmSendKey.fill(0)
+            confirmRecvKey.fill(0)
             sendCounter = MAX_COUNTER
             recvCounter = MAX_COUNTER
         }
@@ -279,41 +338,50 @@ object EncryptedRecord {
 }
 
 object TransportFrames {
+    const val SIGNATURE_SIZE = 64
+    const val EPH_PUBLIC_SIZE = 65
+
     data class CryptoOn(val suiteId: Int, val role: Int) {
-        fun encode(): ByteArray = byteArrayOf(suiteId.toByte(), role.toByte())
+        fun plaintext(): ByteArray = byteArrayOf(suiteId.toByte(), role.toByte())
 
         companion object {
-            fun decode(payload: ByteArray): CryptoOn? {
+            fun decodePlaintext(payload: ByteArray): CryptoOn? {
                 if (payload.size != 2) return null
                 return CryptoOn(payload[0].toInt() and 0xFF, payload[1].toInt() and 0xFF)
             }
         }
     }
 
-    data class KeyOffer(val ephH: ByteArray) {
+    data class KeyOffer(val ephH: ByteArray, val hostSig: ByteArray) {
         fun encode(): ByteArray {
-            require(ephH.size == 65)
-            return ephH
+            require(ephH.size == EPH_PUBLIC_SIZE && hostSig.size == SIGNATURE_SIZE)
+            return ephH + hostSig
         }
 
         companion object {
             fun decode(payload: ByteArray): KeyOffer? {
-                if (payload.size != 65) return null
-                return KeyOffer(payload)
+                if (payload.size != EPH_PUBLIC_SIZE + SIGNATURE_SIZE) return null
+                return KeyOffer(
+                    payload.copyOfRange(0, EPH_PUBLIC_SIZE),
+                    payload.copyOfRange(EPH_PUBLIC_SIZE, payload.size)
+                )
             }
         }
     }
 
-    data class KeyConfirm(val ephC: ByteArray) {
+    data class KeyConfirm(val ephC: ByteArray, val deviceSig: ByteArray) {
         fun encode(): ByteArray {
-            require(ephC.size == 65)
-            return ephC
+            require(ephC.size == EPH_PUBLIC_SIZE && deviceSig.size == SIGNATURE_SIZE)
+            return ephC + deviceSig
         }
 
         companion object {
             fun decode(payload: ByteArray): KeyConfirm? {
-                if (payload.size != 65) return null
-                return KeyConfirm(payload)
+                if (payload.size != EPH_PUBLIC_SIZE + SIGNATURE_SIZE) return null
+                return KeyConfirm(
+                    payload.copyOfRange(0, EPH_PUBLIC_SIZE),
+                    payload.copyOfRange(EPH_PUBLIC_SIZE, payload.size)
+                )
             }
         }
     }

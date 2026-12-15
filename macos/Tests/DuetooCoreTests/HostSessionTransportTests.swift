@@ -108,7 +108,7 @@ final class HostSessionTransportTests: XCTestCase {
         junk.append(contentsOf: [0x00, 0x01, 0x02, 0x03])
         XCTAssertEqual(EncryptedRecord.decode(junk), .reject)
         XCTAssertNil(EncryptedRecord.decodeSealedDautPayload(Data([0x01])))
-        XCTAssertNil(TransportFrames.CryptoOn.decode(Data([0x01])))
+        XCTAssertNil(TransportFrames.CryptoOn.decodePlaintext(Data([0x01])))
         XCTAssertNil(TransportFrames.KeyOffer.decode(Data([0x01])))
         XCTAssertNil(TransportFrames.KeyConfirm.decode(Data([0x01])))
     }
@@ -225,13 +225,10 @@ final class HostSessionTransportTests: XCTestCase {
         // Sealed ABORT (control) should disconnect after successful open.
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.derived.sessionKeyK.hexData
+            sessionKey: vectors.derived.sessionKeyK.hexData,
+            transcript: vectors.derived.transcript.hexData
         )
-        let device = SessionCryptoState(
-            schedule: TransportCrypto.schedule(crypto: crypto, kRoot: kRoot),
-            aead: crypto,
-            roleIsHost: false
-        )
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
         let sealed = try! device.seal(
             kind: .control,
             plaintext: Data([1]),
@@ -253,32 +250,97 @@ final class HostSessionTransportTests: XCTestCase {
 
     func test_transportFramesDecodeHelpers() {
         XCTAssertEqual(
-            TransportFrames.CryptoOn.decode(Data([1, 2]) )?.role,
+            TransportFrames.CryptoOn.decodePlaintext(Data([1, 2]))?.role,
             2
         )
+        let signedOffer = Data(repeating: 2, count: 65) + Data(repeating: 1, count: 64)
+        let signedConfirm = Data(repeating: 3, count: 65) + Data(repeating: 1, count: 64)
         XCTAssertEqual(
-            TransportFrames.KeyOffer.decode(Data(repeating: 2, count: 65))?.ephH.count,
+            TransportFrames.KeyOffer.decode(signedOffer)?.ephH.count,
             65
         )
         XCTAssertEqual(
-            TransportFrames.KeyConfirm.decode(Data(repeating: 3, count: 65))?.ephC.count,
+            TransportFrames.KeyConfirm.decode(signedConfirm)?.ephC.count,
             65
         )
-        XCTAssertNil(TransportFrames.KeyOffer(ephH: Data([1])).encode())
-        XCTAssertNil(TransportFrames.KeyConfirm(ephC: Data([1])).encode())
+        XCTAssertNil(
+            TransportFrames.KeyOffer(ephH: Data([1]), hostSig: Data(count: 64)).encode()
+        )
+        XCTAssertNil(
+            TransportFrames.KeyConfirm(ephC: Data([1]), deviceSig: Data(count: 64)).encode()
+        )
         let aad = TransportCrypto.aad(kind: .control, direction: .hostToDevice, dautType: 0x15)
         XCTAssertEqual(aad.count, 6)
         XCTAssertEqual(SessionCryptoState(
-            schedule: TransportCrypto.schedule(
+            crypto: crypto,
+            kRoot: TransportCrypto.rootFromSessionKey(
                 crypto: crypto,
-                kRoot: TransportCrypto.rootFromSessionKey(
-                    crypto: crypto,
-                    sessionKey: vectors.derived.sessionKeyK.hexData
-                )
+                sessionKey: vectors.derived.sessionKeyK.hexData,
+                transcript: vectors.derived.transcript.hexData
             ),
-            aead: crypto,
             roleIsHost: true
         ).recvDirection, .deviceToHost)
+    }
+
+    func test_keySwapMitmFailsHandshake() throws {
+        try store.upsert(TrustRecord(
+            deviceId: vectors.ids.deviceId.hexData,
+            devicePub: vectors.keys.devicePub.hexData,
+            name: vectors.ids.name,
+            permission: .control,
+            createdAt: now
+        ))
+        let session = makeSession(address: "10.0.0.77")
+        crypto.enqueueRandom(vectors.ids.nonceH.hexData)
+        _ = session.receive(helloV3(), now: now)
+        _ = session.receive(vectors.frames.IDENT.hexData, now: now)
+        let message = PairingCrypto.deviceReauthMessage(
+            nonceC: vectors.ids.nonceC.hexData,
+            nonceH: vectors.ids.nonceH.hexData,
+            deviceId: vectors.ids.deviceId.hexData,
+            hostId: vectors.ids.hostId.hexData
+        )
+        let sig = try crypto.sign(
+            privateKey: vectors.keys.devicePriv.hexData,
+            message: message
+        )
+        crypto.enqueuePrivateKey(transport.keys.ephHPriv.hexData)
+        _ = session.receive(
+            AuthFrames.encode(AuthFrames.Frame(type: .proof, payload: sig)),
+            now: now
+        )
+        XCTAssertEqual(session.state, .awaitingKeyConfirm)
+        // MITM: swap ephC for a different one-time key but keep the signature
+        // that was computed over the legitimate ephC (or any non-matching sig).
+        var attackerEphC = Data(repeating: 0x42, count: 65)
+        attackerEphC[0] = 0x04
+        let swapped = TransportFrames.KeyConfirm(
+            ephC: attackerEphC,
+            deviceSig: transport.derived.keyConfirmSig.hexData
+        )
+        let frame = AuthFrames.encode(
+            AuthFrames.Frame(type: .keyConfirm, payload: swapped.encode()!)
+        )
+        let out = session.receive(frame, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(session.state, .closed)
+        XCTAssertFalse(session.canReceiveVideo)
+    }
+
+    func test_oversizeVideoRequestsKeyframe() {
+        let session = streamReady(address: "10.0.0.88")
+        let huge = Data(repeating: 0xAB, count: TransportCrypto.maxFramePlaintext + 1)
+        XCTAssertEqual(session.encodeVideo(huge), .dropAndRequestKeyframe)
+    }
+
+    func test_cleartextAbortAfterCryptoFailsClosed() {
+        let session = streamReady(address: "10.0.0.89")
+        let clearAbort = AuthFrames.encode(
+            AuthFrames.Frame(type: .abort, payload: Data([0x01]))
+        )
+        let out = session.receive(clearAbort, now: now)
+        XCTAssertTrue(out.closeConnection)
+        XCTAssertEqual(session.state, .closed)
     }
 
     // MARK: - Helpers
@@ -337,14 +399,27 @@ final class HostSessionTransportTests: XCTestCase {
     @discardableResult
     private func completeTransport(_ session: HostSession) -> HostSessionOutput {
         var out = HostSessionOutput()
+        var usedKeyConfirm = false
         if session.state == .awaitingKeyConfirm {
+            usedKeyConfirm = true
             out.merge(
                 session.receive(transport.frames.KEY_CONFIRM.hexData, now: now)
             )
         }
         if session.state == .awaitingCryptoAck {
+            let payload: Data
+            if usedKeyConfirm {
+                payload = transport.aead.reconnectCryptoOnDevicePayload.hexData
+            } else {
+                payload = transport.aead.cryptoOnDevicePayload.hexData
+            }
             out.merge(
-                session.receive(transport.frames.CRYPTO_ON_DEVICE.hexData, now: now)
+                session.receive(
+                    AuthFrames.encode(
+                        AuthFrames.Frame(type: .cryptoOn, payload: payload)
+                    ),
+                    now: now
+                )
             )
         }
         return out
@@ -353,14 +428,11 @@ final class HostSessionTransportTests: XCTestCase {
     private func makeEncryptedTouch() -> Data {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.derived.sessionKeyK.hexData
+            sessionKey: vectors.derived.sessionKeyK.hexData,
+            transcript: vectors.derived.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let device = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: false
-        )
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
         var plain = Data([0x00])
         for value: Float in [0.5, 0.5, 1.0] {
             var be = value.bitPattern.bigEndian

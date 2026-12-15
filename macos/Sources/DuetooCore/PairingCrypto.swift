@@ -33,6 +33,10 @@ public enum PairingCrypto {
     public static let qrKeyInfo = Data("DUETOO-v2/qr-key".utf8)
     public static let qrProofLabel = Data("DUETOO-v2/qr-proof".utf8)
     public static let hostFpLabel = Data("DUETOO-v2/host-fp".utf8)
+    /// Spec 015 — host signs KEY_OFFER ephemeral over reconnect transcript.
+    public static let keyOfferLabel = Data("DUETOO-v3/key-offer".utf8)
+    /// Spec 015 — device signs KEY_CONFIRM ephemeral (binds both eph keys).
+    public static let keyConfirmLabel = Data("DUETOO-v3/key-confirm".utf8)
 
     // swiftlint:disable:next function_parameter_count
     public static func commitment(
@@ -194,6 +198,29 @@ public enum PairingCrypto {
         hostId: Data
     ) -> Data {
         deviceReauthLabel + nonceC + nonceH + deviceId + hostId
+    }
+
+    /// Host ECDSA message for KEY_OFFER: label‖nonceC‖nonceH‖deviceId‖hostId‖ephH.
+    public static func keyOfferMessage(
+        nonceC: Data,
+        nonceH: Data,
+        deviceId: Data,
+        hostId: Data,
+        ephH: Data
+    ) -> Data {
+        keyOfferLabel + nonceC + nonceH + deviceId + hostId + ephH
+    }
+
+    /// Device ECDSA message for KEY_CONFIRM (binds ephH and ephC).
+    public static func keyConfirmMessage(
+        nonceC: Data,
+        nonceH: Data,
+        deviceId: Data,
+        hostId: Data,
+        ephH: Data,
+        ephC: Data
+    ) -> Data {
+        keyConfirmLabel + nonceC + nonceH + deviceId + hostId + ephH + ephC
     }
 
     public static func qrKey(

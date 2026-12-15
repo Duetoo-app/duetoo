@@ -114,6 +114,10 @@ public enum TransportFrames {
     public static let suiteChaCha: UInt8 = AeadSuite.chaCha20Poly1305.rawValue
     public static let roleHost: UInt8 = 1
     public static let roleDevice: UInt8 = 2
+    public static let signatureSize = 64
+    public static let ephPublicSize = 65
+    /// Sealed CRYPTO_ON: nonce ‖ ciphertext(suite‖role) ‖ tag.
+    public static let sealedCryptoOnSize = TransportCrypto.overhead + 2
 
     public struct CryptoOn: Equatable, Sendable {
         public var suiteId: UInt8
@@ -124,11 +128,11 @@ public enum TransportFrames {
             self.role = role
         }
 
-        public func encode() -> Data {
+        public func plaintext() -> Data {
             Data([suiteId, role])
         }
 
-        public static func decode(_ payload: Data) -> CryptoOn? {
+        public static func decodePlaintext(_ payload: Data) -> CryptoOn? {
             guard payload.count == 2 else { return nil }
             return CryptoOn(suiteId: payload[0], role: payload[1])
         }
@@ -136,33 +140,53 @@ public enum TransportFrames {
 
     public struct KeyOffer: Equatable, Sendable {
         public var ephH: Data
+        public var hostSig: Data
 
-        public init(ephH: Data) { self.ephH = ephH }
+        public init(ephH: Data, hostSig: Data) {
+            self.ephH = ephH
+            self.hostSig = hostSig
+        }
 
         public func encode() -> Data? {
-            guard ephH.count == 65 else { return nil }
-            return ephH
+            guard ephH.count == ephPublicSize,
+                  hostSig.count == signatureSize else { return nil }
+            return ephH + hostSig
         }
 
         public static func decode(_ payload: Data) -> KeyOffer? {
-            guard payload.count == 65 else { return nil }
-            return KeyOffer(ephH: payload)
+            guard payload.count == ephPublicSize + signatureSize else {
+                return nil
+            }
+            return KeyOffer(
+                ephH: Data(payload.prefix(ephPublicSize)),
+                hostSig: Data(payload.suffix(signatureSize))
+            )
         }
     }
 
     public struct KeyConfirm: Equatable, Sendable {
         public var ephC: Data
+        public var deviceSig: Data
 
-        public init(ephC: Data) { self.ephC = ephC }
+        public init(ephC: Data, deviceSig: Data) {
+            self.ephC = ephC
+            self.deviceSig = deviceSig
+        }
 
         public func encode() -> Data? {
-            guard ephC.count == 65 else { return nil }
-            return ephC
+            guard ephC.count == ephPublicSize,
+                  deviceSig.count == signatureSize else { return nil }
+            return ephC + deviceSig
         }
 
         public static func decode(_ payload: Data) -> KeyConfirm? {
-            guard payload.count == 65 else { return nil }
-            return KeyConfirm(ephC: payload)
+            guard payload.count == ephPublicSize + signatureSize else {
+                return nil
+            }
+            return KeyConfirm(
+                ephC: Data(payload.prefix(ephPublicSize)),
+                deviceSig: Data(payload.suffix(signatureSize))
+            )
         }
     }
 }

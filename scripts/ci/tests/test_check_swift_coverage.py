@@ -478,10 +478,15 @@ class AndroidGatedHelperTests(unittest.TestCase):
     def test_diff_cover_include_args_keeps_all_gated_globs(self) -> None:
         mod = self._load()
         globs = mod.gated_file_globs(self.GATES)
-        # Spec 010 baseline (10) + Spec 012 protocol/fixture globs
-        # (+ Rev 2 QrPairingPayload + SavedHostsPresenter
-        #  + multi-device ClientAuthTimeoutPolicy).
-        self.assertEqual(len(globs), 21)
+        # Expected set is whatever ci/coverage-gates.json lists — do not hard-code.
+        expected = json.loads(self.GATES.read_text(encoding="utf-8"))
+        expected_globs = next(
+            L["file_globs"]
+            for L in expected["platforms"]["android"]["layers"]
+            if L["role"] == "gated"
+        )
+        self.assertEqual(globs, expected_globs)
+        self.assertEqual(len(globs), len(expected_globs))
         self.assertIn("**/protocol/ClientAuthTimeoutPolicy.kt", globs)
         args = mod.diff_cover_include_args(globs)
         # Exactly one --include, followed by every glob (diff-cover store+nargs=+)

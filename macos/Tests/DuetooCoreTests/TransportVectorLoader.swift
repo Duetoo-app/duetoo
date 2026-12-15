@@ -7,6 +7,7 @@ struct TransportVectors: Decodable {
         var nonceC: String
         var nonceH: String
         var sessionKeyK: String
+        var transcript: String
     }
 
     struct Keys: Decodable {
@@ -28,6 +29,10 @@ struct TransportVectors: Decodable {
         var reconnectKeyDeviceToHost: String
         var reconnectNonceSaltHostToDevice: String
         var reconnectNonceSaltDeviceToHost: String
+        var confirmHostToDevice: String
+        var confirmDeviceToHost: String
+        var keyOfferSig: String
+        var keyConfirmSig: String
     }
 
     struct Plaintexts: Decodable {
@@ -43,6 +48,10 @@ struct TransportVectors: Decodable {
         var touchCiphertextAndTag: String
         var permissionNonce1: String
         var permissionCiphertextAndTag: String
+        var cryptoOnHostPayload: String
+        var cryptoOnDevicePayload: String
+        var reconnectCryptoOnHostPayload: String
+        var reconnectCryptoOnDevicePayload: String
     }
 
     struct Frames: Decodable {

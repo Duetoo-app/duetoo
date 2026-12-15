@@ -57,13 +57,21 @@ class ClientAuthMachineTest {
     }
 
     private fun completeCrypto(machine: ClientAuthMachine): ClientAuthOutput {
+        val aead = loadTransport().getJSONObject("aead")
         return machine.onControlFrame(
             AuthFrames.Frame(
                 AuthFrames.Type.CRYPTO_ON,
-                TransportFrames.CryptoOn(
-                    TransportCrypto.SUITE_CHACHA,
-                    TransportCrypto.ROLE_HOST
-                ).encode()
+                hex(aead.getString("cryptoOnHostPayload"))
+            )
+        )
+    }
+
+    private fun completeCryptoReconnect(machine: ClientAuthMachine): ClientAuthOutput {
+        val aead = loadTransport().getJSONObject("aead")
+        return machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.CRYPTO_ON,
+                hex(aead.getString("reconnectCryptoOnHostPayload"))
             )
         )
     }
@@ -158,6 +166,7 @@ class ClientAuthMachineTest {
         val v = load()
         val keysJson = v.getJSONObject("keys")
         val ids = v.getJSONObject("ids")
+        val t = loadTransport()
         val pins = InMemoryHostPinStore()
         pins.pin(
             hex(ids.getString("hostId")),
@@ -165,17 +174,19 @@ class ClientAuthMachineTest {
             ids.getString("hostName")
         )
         val machine = ClientAuthMachine(
-            vectorKeys(),
-            pins,
-            ids.getString("name"),
-            "10.0.0.5"
+            keys = vectorKeys(),
+            pins = pins,
+            deviceName = ids.getString("name"),
+            hostAddress = "10.0.0.5",
+            ephemeralFactory = {
+                hex(keysJson.getString("ephCPriv")) to hex(keysJson.getString("ephCPub"))
+            },
+            nonceFactory = { hex(ids.getString("nonceC")) }
         )
-        val begun = machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
-        val identFrame = AuthFrames.decode(begun.framesToSend[1]) as AuthFrames.Decode.Ok
-        val ident = AuthFrames.Ident.decode(identFrame.frame.payload)!!
-        val nonceH = PairingCrypto.randomBytes(32)
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
+        val nonceH = hex(ids.getString("nonceH"))
         val hostChallengeMsg = PairingCrypto.HOST_REAUTH +
-            ident.nonceC + nonceH +
+            hex(ids.getString("nonceC")) + nonceH +
             hex(ids.getString("deviceId")) +
             hex(ids.getString("hostId"))
         val hostSig = PairingCrypto.sign(
@@ -200,17 +211,13 @@ class ClientAuthMachineTest {
         assertEquals(DevicePermission.CONTROL, machine.currentPermission)
         assertFalse(authOk.ui!!.showViewOnlyChip)
 
-        val t = loadTransport()
-        val keyOffer = machine.onControlFrame(
-            AuthFrames.Frame(
-                AuthFrames.Type.KEY_OFFER,
-                hex(t.getJSONObject("keys").getString("ephHPub"))
-            )
-        )
+        val keyOfferPayload = hex(t.getJSONObject("frames").getString("KEY_OFFER"))
+        val offerDecoded = AuthFrames.decode(keyOfferPayload) as AuthFrames.Decode.Ok
+        val keyOffer = machine.onControlFrame(offerDecoded.frame)
         assertEquals(1, keyOffer.framesToSend.size)
         val confirm = AuthFrames.decode(keyOffer.framesToSend[0]) as AuthFrames.Decode.Ok
         assertEquals(AuthFrames.Type.KEY_CONFIRM, confirm.frame.type)
-        val cryptoOn = completeCrypto(machine)
+        val cryptoOn = completeCryptoReconnect(machine)
         assertEquals(1, cryptoOn.framesToSend.size)
         assertTrue(machine.isTransportReady)
 
@@ -218,6 +225,65 @@ class ClientAuthMachineTest {
         assertFalse(hack.abort)
         assertEquals(ClientAuthState.Approved, hack.ui?.state)
         assertNotNull(hack.configured)
+    }
+
+    @Test
+    fun keyOfferSignatureMitmFails() {
+        val v = load()
+        val keysJson = v.getJSONObject("keys")
+        val ids = v.getJSONObject("ids")
+        val pins = InMemoryHostPinStore()
+        pins.pin(
+            hex(ids.getString("hostId")),
+            hex(keysJson.getString("hostPub")),
+            ids.getString("hostName")
+        )
+        val machine = ClientAuthMachine(
+            keys = vectorKeys(),
+            pins = pins,
+            deviceName = ids.getString("name"),
+            hostAddress = "10.0.0.5",
+            ephemeralFactory = {
+                hex(keysJson.getString("ephCPriv")) to hex(keysJson.getString("ephCPub"))
+            },
+            nonceFactory = { hex(ids.getString("nonceC")) }
+        )
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
+        val nonceH = hex(ids.getString("nonceH"))
+        val hostChallengeMsg = PairingCrypto.HOST_REAUTH +
+            hex(ids.getString("nonceC")) + nonceH +
+            hex(ids.getString("deviceId")) +
+            hex(ids.getString("hostId"))
+        val hostSig = PairingCrypto.sign(
+            hex(keysJson.getString("hostPriv")),
+            hostChallengeMsg
+        )
+        machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.CHALLENGE,
+                hex(ids.getString("hostId")) + nonceH + hostSig
+            )
+        )
+        machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.AUTH_OK,
+                byteArrayOf(DevicePermission.CONTROL.toByte(), 1)
+            )
+        )
+        // MITM: swap ephH but keep the legitimate signature over the real ephH.
+        val t = loadTransport()
+        val real = TransportFrames.KeyOffer.decode(
+            (AuthFrames.decode(hex(t.getJSONObject("frames").getString("KEY_OFFER")))
+                as AuthFrames.Decode.Ok).frame.payload
+        )!!
+        val attackerEph = ByteArray(65) { 0x42 }
+        attackerEph[0] = 0x04
+        val swapped = TransportFrames.KeyOffer(attackerEph, real.hostSig).encode()
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(AuthFrames.Type.KEY_OFFER, swapped)
+        )
+        assertTrue(out.abort)
+        assertFalse(machine.isTransportReady)
     }
 
     @Test
@@ -230,11 +296,8 @@ class ClientAuthMachineTest {
         completeCrypto(machine)
         val v = loadTransport()
         val ids = v.getJSONObject("ids")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")))
-        val host = TransportCrypto.SessionCryptoState(
-            TransportCrypto.schedule(kRoot),
-            roleIsHost = true
-        )
+        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
+        val host = TransportCrypto.SessionCryptoState(TransportCrypto.schedule(kRoot), roleIsHost = true, kRoot = kRoot)
         val (nonce, ct) = host.seal(
             EncryptedRecordKind.CONTROL,
             byteArrayOf(DevicePermission.CONTROL.toByte()),
@@ -642,12 +705,15 @@ class ClientAuthMachineTest {
         completeCrypto(approved)
 
         val v = loadTransport()
+        val ids = v.getJSONObject("ids")
         val kRoot = TransportCrypto.rootFromSessionKey(
-            hex(v.getJSONObject("ids").getString("sessionKeyK"))
+            hex(ids.getString("sessionKeyK")),
+            hex(ids.getString("transcript"))
         )
         val host = TransportCrypto.SessionCryptoState(
             TransportCrypto.schedule(kRoot),
-            roleIsHost = true
+            roleIsHost = true,
+            kRoot = kRoot
         )
         val (mNonce, mCt) = host.seal(
             EncryptedRecordKind.CONTROL,

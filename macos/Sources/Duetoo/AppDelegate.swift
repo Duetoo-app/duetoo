@@ -253,6 +253,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onReadyReceiverCapExceeded = { _ in
             HostSupport.showErrorAlert(DisplayModePolicy.readyReceiverCapReason)
         }
+        server.onRequestKeyframe = { [weak self] in
+            self?.pipelineHub?.requestKeyframe(for: .primaryMirror)
+        }
     }
 
     private var pendingStartStreamingImmediately = true

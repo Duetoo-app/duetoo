@@ -252,11 +252,28 @@ final class InterimReviewB1B3Tests: XCTestCase {
     @discardableResult
     private func completeTransport(_ session: HostSession) -> HostSessionOutput {
         var out = HostSessionOutput()
+        var usedKeyConfirm = false
         if session.state == .awaitingKeyConfirm {
-            out.merge(session.receive(transport.frames.KEY_CONFIRM.hexData, now: now))
+            usedKeyConfirm = true
+            out.merge(
+                session.receive(transport.frames.KEY_CONFIRM.hexData, now: now)
+            )
         }
         if session.state == .awaitingCryptoAck {
-            out.merge(session.receive(transport.frames.CRYPTO_ON_DEVICE.hexData, now: now))
+            let payload: Data
+            if usedKeyConfirm {
+                payload = transport.aead.reconnectCryptoOnDevicePayload.hexData
+            } else {
+                payload = transport.aead.cryptoOnDevicePayload.hexData
+            }
+            out.merge(
+                session.receive(
+                    AuthFrames.encode(
+                        AuthFrames.Frame(type: .cryptoOn, payload: payload)
+                    ),
+                    now: now
+                )
+            )
         }
         return out
     }

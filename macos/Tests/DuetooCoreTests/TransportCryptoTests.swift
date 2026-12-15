@@ -14,7 +14,8 @@ final class TransportCryptoTests: XCTestCase {
     func test_firstPairKeyScheduleMatchesFixture() {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         XCTAssertEqual(kRoot, vectors.derived.kRootFirstPair.hexData)
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
@@ -65,19 +66,12 @@ final class TransportCryptoTests: XCTestCase {
     func test_sealOpenVidfAndTouchFixtures() throws {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let host = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: true
-        )
-        let device = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: false
-        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
 
         let sealedVid = try host.seal(
             kind: .video,
@@ -136,19 +130,12 @@ final class TransportCryptoTests: XCTestCase {
     func test_tamperBitFlipFailsClosed() throws {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let host = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: true
-        )
-        let device = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: false
-        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
         let sealed = try host.seal(
             kind: .video,
             plaintext: vectors.plaintexts.vidfAnnexB.hexData
@@ -172,20 +159,18 @@ final class TransportCryptoTests: XCTestCase {
     func test_wrongKeyFailsOpen() throws {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
         var bad = schedule
         bad.keyHostToDevice = Data(repeating: 9, count: 32)
-        let host = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: true
-        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
         let device = SessionCryptoState(
             schedule: bad,
             aead: crypto,
-            roleIsHost: false
+            roleIsHost: false,
+            confirmKeys: TransportCrypto.confirmKeys(crypto: crypto, kRoot: kRoot)
         )
         let sealed = try host.seal(
             kind: .video,
@@ -206,19 +191,12 @@ final class TransportCryptoTests: XCTestCase {
     func test_replayNonceRejected() throws {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let host = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: true
-        )
-        let device = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: false
-        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
+        let device = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: false)
         let first = try host.seal(
             kind: .video,
             plaintext: vectors.plaintexts.vidfAnnexB.hexData
@@ -241,14 +219,12 @@ final class TransportCryptoTests: XCTestCase {
         }
     }
 
-    func test_cryptoOnAndKeyFramesMatchFixture() {
+    func test_cryptoOnAndKeyFramesMatchFixture() throws {
         XCTAssertEqual(
             AuthFrames.encode(
                 AuthFrames.Frame(
                     type: .cryptoOn,
-                    payload: TransportFrames.CryptoOn(
-                        role: TransportFrames.roleHost
-                    ).encode()
+                    payload: vectors.aead.cryptoOnHostPayload.hexData
                 )
             ),
             vectors.frames.CRYPTO_ON_HOST.hexData
@@ -257,44 +233,69 @@ final class TransportCryptoTests: XCTestCase {
             AuthFrames.encode(
                 AuthFrames.Frame(
                     type: .cryptoOn,
-                    payload: TransportFrames.CryptoOn(
-                        role: TransportFrames.roleDevice
-                    ).encode()
+                    payload: vectors.aead.cryptoOnDevicePayload.hexData
                 )
             ),
             vectors.frames.CRYPTO_ON_DEVICE.hexData
         )
+        let offer = TransportFrames.KeyOffer(
+            ephH: vectors.keys.ephHPub.hexData,
+            hostSig: vectors.derived.keyOfferSig.hexData
+        )
         XCTAssertEqual(
             AuthFrames.encode(
-                AuthFrames.Frame(
-                    type: .keyOffer,
-                    payload: vectors.keys.ephHPub.hexData
-                )
+                AuthFrames.Frame(type: .keyOffer, payload: offer.encode()!)
             ),
             vectors.frames.KEY_OFFER.hexData
         )
+        let confirm = TransportFrames.KeyConfirm(
+            ephC: vectors.keys.ephCPub.hexData,
+            deviceSig: vectors.derived.keyConfirmSig.hexData
+        )
         XCTAssertEqual(
             AuthFrames.encode(
-                AuthFrames.Frame(
-                    type: .keyConfirm,
-                    payload: vectors.keys.ephCPub.hexData
-                )
+                AuthFrames.Frame(type: .keyConfirm, payload: confirm.encode()!)
             ),
             vectors.frames.KEY_CONFIRM.hexData
         )
+        // Sealed CRYPTO_ON opens to suite‖role under confirm keys.
+        let kRoot = TransportCrypto.rootFromSessionKey(
+            crypto: crypto,
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
+        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
+        let opened = try host.openConfirm(
+            blob: vectors.aead.cryptoOnDevicePayload.hexData
+        )
+        XCTAssertEqual(
+            opened,
+            TransportFrames.CryptoOn(role: TransportFrames.roleDevice).plaintext()
+        )
+    }
+
+    func test_zeroizeWipesTrafficKeys() {
+        let kRoot = TransportCrypto.rootFromSessionKey(
+            crypto: crypto,
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
+        )
+        let state = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
+        let before = state.schedule.keyHostToDevice
+        XCTAssertFalse(before.allSatisfy { $0 == 0 })
+        state.zeroize()
+        XCTAssertTrue(state.schedule.keyHostToDevice.allSatisfy { $0 == 0 })
+        XCTAssertTrue(state.schedule.keyDeviceToHost.allSatisfy { $0 == 0 })
     }
 
     func test_permissionUpdateSealedMatchesFixture() throws {
         let kRoot = TransportCrypto.rootFromSessionKey(
             crypto: crypto,
-            sessionKey: vectors.ids.sessionKeyK.hexData
+            sessionKey: vectors.ids.sessionKeyK.hexData,
+            transcript: vectors.ids.transcript.hexData
         )
         let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
-        let host = SessionCryptoState(
-            schedule: schedule,
-            aead: crypto,
-            roleIsHost: true
-        )
+        let host = SessionCryptoState(crypto: crypto, kRoot: kRoot, roleIsHost: true)
         // Consume video counter 0 first so permission uses nonce 1.
         _ = try host.seal(
             kind: .video,

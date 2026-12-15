@@ -108,9 +108,12 @@ class ClientAuthMachine(
     private var awaitingKeyOffer = false
     private var awaitingCryptoOn = false
     private var transportReady = false
+    @Volatile
     private var sessionCrypto: TransportCrypto.SessionCryptoState? = null
     private var reconnectNonceH: ByteArray? = null
     private var reconnectHostId: ByteArray? = null
+    private var reconnectHostPub: ByteArray? = null
+    private var offeredEphH: ByteArray? = null
 
     val isTransportReady: Boolean get() = transportReady
 
@@ -396,6 +399,7 @@ class ClientAuthMachine(
         )
         reconnectNonceH = challenge.nonceH
         reconnectHostId = challenge.hostId
+        reconnectHostPub = hostPub
         awaitingAuthOk = true
         awaitingKeyOffer = true
         return ClientAuthOutput(
@@ -446,10 +450,11 @@ class ClientAuthMachine(
             }
         }
         macAuthenticated = true
-        val kRoot = TransportCrypto.rootFromSessionKey(K)
+        val kRoot = TransportCrypto.rootFromSessionKey(K, T)
         sessionCrypto = TransportCrypto.SessionCryptoState(
             TransportCrypto.schedule(kRoot),
-            roleIsHost = false
+            roleIsHost = false,
+            kRoot = kRoot
         )
         awaitingCryptoOn = true
         state = ClientAuthState.Approved
@@ -495,12 +500,24 @@ class ClientAuthMachine(
         }
         val offerFrame = TransportFrames.KeyOffer.decode(payload)
             ?: return fail("bad KEY_OFFER")
-        awaitingKeyOffer = false
-        val (ephPriv, ephPub) = ephemeralFactory()
-        val z = PairingCrypto.ecdh(ephPriv, offerFrame.ephH)
         val nonceC = nonceC ?: return fail("no nonce")
         val nonceH = reconnectNonceH ?: return fail("no nonceH")
         val hostId = reconnectHostId ?: return fail("no hostId")
+        val hostPub = reconnectHostPub ?: return fail("no hostPub")
+        val offerMsg = PairingCrypto.keyOfferMessage(
+            nonceC,
+            nonceH,
+            keys.deviceId(),
+            hostId,
+            offerFrame.ephH
+        )
+        if (!PairingCrypto.verify(hostPub, offerMsg, offerFrame.hostSig)) {
+            return fail("KEY_OFFER signature")
+        }
+        awaitingKeyOffer = false
+        offeredEphH = offerFrame.ephH
+        val (ephPriv, ephPub) = ephemeralFactory()
+        val z = PairingCrypto.ecdh(ephPriv, offerFrame.ephH)
         val kRoot = TransportCrypto.rootFromReconnectEcdh(
             z,
             nonceC,
@@ -510,11 +527,21 @@ class ClientAuthMachine(
         )
         sessionCrypto = TransportCrypto.SessionCryptoState(
             TransportCrypto.schedule(kRoot),
-            roleIsHost = false
+            roleIsHost = false,
+            kRoot = kRoot
         )
         awaitingCryptoOn = true
         macAuthenticated = true
-        val confirm = TransportFrames.KeyConfirm(ephPub).encode()
+        val confirmMsg = PairingCrypto.keyConfirmMessage(
+            nonceC,
+            nonceH,
+            keys.deviceId(),
+            hostId,
+            offerFrame.ephH,
+            ephPub
+        )
+        val deviceSig = keys.sign(confirmMsg)
+        val confirm = TransportFrames.KeyConfirm(ephPub, deviceSig).encode()
         return ClientAuthOutput(
             framesToSend = listOf(
                 AuthFrames.encode(
@@ -536,21 +563,32 @@ class ClientAuthMachine(
         if (!awaitingCryptoOn) {
             return fail("CRYPTO_ON unexpected")
         }
-        val on = TransportFrames.CryptoOn.decode(payload) ?: return fail("bad CRYPTO_ON")
-        if (on.suiteId != TransportCrypto.SUITE_CHACHA) {
-            return fail("unsupported AEAD suite")
+        val crypto = sessionCrypto ?: return fail("CRYPTO_ON without keys")
+        val opened = try {
+            crypto.openConfirm(payload)
+        } catch (_: Exception) {
+            return fail("CRYPTO_ON open failed")
         }
-        if (on.role != TransportCrypto.ROLE_HOST) {
-            return fail("unexpected CRYPTO_ON role")
+        val expected = TransportFrames.CryptoOn(
+            TransportCrypto.SUITE_CHACHA,
+            TransportCrypto.ROLE_HOST
+        ).plaintext()
+        if (!PairingCrypto.constantTimeEqual(opened, expected)) {
+            return fail("CRYPTO_ON confirm mismatch")
         }
         awaitingCryptoOn = false
         transportReady = true
         macAuthenticated = true
         state = ClientAuthState.Approved
-        val reply = TransportFrames.CryptoOn(
+        val replyPlain = TransportFrames.CryptoOn(
             TransportCrypto.SUITE_CHACHA,
             TransportCrypto.ROLE_DEVICE
-        ).encode()
+        ).plaintext()
+        val reply = try {
+            crypto.sealConfirm(replyPlain)
+        } catch (_: Exception) {
+            return fail("CRYPTO_ON seal failed")
+        }
         return ClientAuthOutput(
             framesToSend = listOf(
                 AuthFrames.encode(
