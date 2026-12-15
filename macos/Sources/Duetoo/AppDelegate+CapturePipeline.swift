@@ -7,7 +7,8 @@ extension AppDelegate {
     func makeScreenCapture(
         displayID: CGDirectDisplayID,
         generation: Int,
-        plan: DisplayPlan
+        plan: DisplayPlan,
+        codec: StreamCodec
     ) -> ScreenCaptureManager {
         let link = preferredLinkKind()
         let fps = qualityPreset.fps
@@ -17,7 +18,7 @@ extension AppDelegate {
             fps: fps,
             preset: qualityPreset,
             link: link,
-            codec: streamCodec
+            codec: codec
         )
         let abr = AbrController.make(
             pixelWidth: plan.pixelWidth,
@@ -25,12 +26,12 @@ extension AppDelegate {
             fps: fps,
             preset: qualityPreset,
             link: link,
-            codec: streamCodec
+            codec: codec
         )
         DuetooLog.log(
             "Capture encode plan=\(plan.pixelWidth)x\(plan.pixelHeight) " +
             "preset=\(qualityPreset.rawValue) link=\(link) " +
-            "codec=\(streamCodec) bps=\(bps) fps=\(fps)"
+            "codec=\(codec) bps=\(bps) fps=\(fps)"
         )
         let capture = ScreenCaptureManager(
             displayID: displayID,
@@ -40,7 +41,7 @@ extension AppDelegate {
             capturePixelWidth: plan.pixelWidth,
             capturePixelHeight: plan.pixelHeight,
             averageBitRate: bps,
-            streamCodec: streamCodec,
+            streamCodec: codec,
             abr: abr
         )
         let onFail: (Error) -> Void = { [weak self] _ in

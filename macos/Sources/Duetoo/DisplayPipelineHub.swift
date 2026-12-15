@@ -19,8 +19,13 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private let makeCapture: (
         _ displayID: CGDirectDisplayID,
         _ generation: Int,
-        _ plan: DisplayPlan
+        _ plan: DisplayPlan,
+        _ codec: StreamCodec
     ) -> ScreenCaptureManager
+    private let codecForSource: (
+        _ sourceId: DisplaySourceID,
+        _ bindings: [SessionDisplayBinding]
+    ) -> StreamCodec
     private let sendVideo: (_ data: Data, _ deviceIds: [Data]) -> Void
     private let onAlert: (_ message: String) -> Void
 
@@ -32,12 +37,18 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
-        makeCapture: @escaping (CGDirectDisplayID, Int, DisplayPlan) -> ScreenCaptureManager,
+        makeCapture: @escaping (
+            CGDirectDisplayID, Int, DisplayPlan, StreamCodec
+        ) -> ScreenCaptureManager,
+        codecForSource: @escaping (
+            DisplaySourceID, [SessionDisplayBinding]
+        ) -> StreamCodec = { _, _ in .avc },
         sendVideo: @escaping (Data, [Data]) -> Void,
         onAlert: @escaping (String) -> Void
     ) {
         self.virtualDisplayManager = virtualDisplayManager
         self.makeCapture = makeCapture
+        self.codecForSource = codecForSource
         self.sendVideo = sendVideo
         self.onAlert = onAlert
     }
@@ -200,7 +211,8 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     ) {
         sessionGeneration += 1
         let generation = sessionGeneration
-        let capture = makeCapture(displayID, generation, plan)
+        let codec = codecForSource(sourceId, binder.allBindings())
+        let capture = makeCapture(displayID, generation, plan, codec)
         let routeSource = sourceId
         let needsRefresh = VirtualDisplayRefreshPolicy.needsArtificialRefresh(
             sourceIsMirror: sourceId.isMirrorSource

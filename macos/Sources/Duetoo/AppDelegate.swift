@@ -18,7 +18,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var streamingPlan: DisplayPlan?
     var chosenProfile: ChosenProfile = .baseline(level: 31)
     /// Spec 016 Phase C — AVC or HEVC for the next capture/encode.
+    /// Last-seen codec (menu/logging only). Capture uses `codecsByDevice`.
     var streamCodec: StreamCodec = .avc
+    /// Spec 016 — per-device negotiated codec (not a global last-writer).
+    var codecsByDevice: [Data: StreamCodec] = [:]
     /// Spec 016 Decision 6 — Energy / Balanced / Sharp (next stream start).
     var qualityPreset: QualityPreset = QualityPreset.load()
     private var lifecycle = StreamLifecycle()
@@ -204,19 +207,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !server.keychainAvailable {
             keychainNotice = "Can't save trusted devices (Keychain unavailable)"
         }
-        server.onNegotiated = { [weak self] hello, reply in
+        server.onNegotiated = { [weak self] hello, reply, deviceId in
             guard let self else { return }
             if case .ack(let ack) = reply {
                 self.lastHello = hello
-                self.streamCodec = ack.profile == StreamCodec.hevcProfileIdc
-                    ? .hevc : .avc
+                let codec = CodecNegotiation.streamCodec(ackProfile: ack.profile)
+                self.streamCodec = codec
+                if let deviceId {
+                    self.codecsByDevice[deviceId] = codec
+                }
                 self.chosenProfile = Handshake.choose(
                     CodecNegotiation.avcProfiles(from: hello)
                 )
                 self.updateMenu()
                 DuetooLog.log(
                     "Handshake \(hello.widthPx)x\(hello.heightPx) " +
-                    "codec \(self.streamCodec) " +
+                    "codec \(codec) " +
                     "profile \(self.chosenProfile.profile) " +
                     "preset \(self.qualityPreset.rawValue)"
                 )
@@ -253,6 +259,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onReceiverDisconnected = { [weak self] id, deviceId, reason in
             guard let self else { return }
             if let deviceId {
+                self.codecsByDevice.removeValue(forKey: deviceId)
                 Task { @MainActor in
                     self.pipelineHub?.release(deviceId: deviceId)
                 }
@@ -314,7 +321,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard pipelineHub == nil, let vdm = virtualDisplayManager else { return }
         pipelineHub = DisplayPipelineHub(
             virtualDisplayManager: vdm,
-            makeCapture: { [weak self] displayID, generation, plan in
+            makeCapture: { [weak self] displayID, generation, plan, codec in
                 guard let self else {
                     return ScreenCaptureManager(
                         displayID: displayID,
@@ -327,7 +334,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 return self.makeScreenCapture(
                     displayID: displayID,
                     generation: generation,
-                    plan: plan
+                    plan: plan,
+                    codec: codec
+                )
+            },
+            codecForSource: { [weak self] sourceId, bindings in
+                guard let self else { return .avc }
+                return SessionCodecPolicy.codec(
+                    for: sourceId,
+                    bindings: bindings,
+                    codecsByDevice: self.codecsByDevice,
+                    fallback: self.streamCodec
                 )
             },
             sendVideo: { [weak self] data, deviceIds in

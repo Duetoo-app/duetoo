@@ -63,4 +63,29 @@ public enum CodecNegotiation {
         }
         return .avc
     }
+
+    /// Map HACK/ACK profile_idc to StreamCodec.
+    public static func streamCodec(ackProfile: UInt8) -> StreamCodec {
+        ackProfile == StreamCodec.hevcProfileIdc ? .hevc : .avc
+    }
+}
+
+/// Resolve encode codec for a display source from per-device negotiations.
+public enum SessionCodecPolicy {
+    /// Per-session sources use that device's codec. Shared sources (legacy
+    /// primary Mirror) fall back to AVC when any consumer is AVC-only.
+    public static func codec(
+        for sourceId: DisplaySourceID,
+        bindings: [SessionDisplayBinding],
+        codecsByDevice: [Data: StreamCodec],
+        fallback: StreamCodec = .avc
+    ) -> StreamCodec {
+        let codecs = bindings
+            .filter { $0.sourceId == sourceId }
+            .compactMap { codecsByDevice[$0.deviceId] }
+        guard !codecs.isEmpty else { return fallback }
+        if codecs.contains(.avc) { return .avc }
+        if codecs.contains(.hevc) { return .hevc }
+        return fallback
+    }
 }

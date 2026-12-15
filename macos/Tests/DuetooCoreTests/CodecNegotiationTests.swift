@@ -82,4 +82,84 @@ final class CodecNegotiationTests: XCTestCase {
         XCTAssertEqual(avc.count, 1)
         XCTAssertEqual(avc[0].profile, 100)
     }
+
+    func test_sessionCodecIsPerSourceNotLastNegotiated() {
+        let hevcDevice = Data([0x01])
+        let avcDevice = Data([0x02])
+        let hevcSource = MirrorEncodePolicy.sourceId(for: hevcDevice, mode: .mirror)
+        let avcSource = MirrorEncodePolicy.sourceId(for: avcDevice, mode: .mirror)
+        XCTAssertNotEqual(hevcSource, avcSource)
+
+        let bindings = [
+            SessionDisplayBinding(
+                deviceId: hevcDevice,
+                mode: .mirror,
+                sourceId: hevcSource,
+                plan: .fallback,
+                canReceiveVideo: true
+            ),
+            SessionDisplayBinding(
+                deviceId: avcDevice,
+                mode: .mirror,
+                sourceId: avcSource,
+                plan: .fallback,
+                canReceiveVideo: true
+            )
+        ]
+        // Last negotiated was HEVC (global bug); per-source map must still
+        // give AVC to the AVC-only device.
+        let codecs: [Data: StreamCodec] = [
+            hevcDevice: .hevc,
+            avcDevice: .avc
+        ]
+        XCTAssertEqual(
+            SessionCodecPolicy.codec(
+                for: hevcSource,
+                bindings: bindings,
+                codecsByDevice: codecs,
+                fallback: .hevc
+            ),
+            .hevc
+        )
+        XCTAssertEqual(
+            SessionCodecPolicy.codec(
+                for: avcSource,
+                bindings: bindings,
+                codecsByDevice: codecs,
+                fallback: .hevc
+            ),
+            .avc
+        )
+    }
+
+    func test_sharedSourcePrefersAvcWhenMixed() {
+        let a = Data([0x0A])
+        let b = Data([0x0B])
+        let source = DisplaySourceID.primaryMirror
+        let bindings = [
+            SessionDisplayBinding(
+                deviceId: a,
+                mode: .mirror,
+                sourceId: source,
+                plan: .fallback,
+                canReceiveVideo: true
+            ),
+            SessionDisplayBinding(
+                deviceId: b,
+                mode: .mirror,
+                sourceId: source,
+                plan: .fallback,
+                canReceiveVideo: true
+            )
+        ]
+        let codecs: [Data: StreamCodec] = [a: .hevc, b: .avc]
+        XCTAssertEqual(
+            SessionCodecPolicy.codec(
+                for: source,
+                bindings: bindings,
+                codecsByDevice: codecs
+            ),
+            .avc
+        )
+    }
 }
