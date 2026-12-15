@@ -168,7 +168,6 @@ public enum DisplayReconcilePolicy {
         let expectedByKey = Dictionary(
             uniqueKeysWithValues: expected.map { ($0.key, $0) }
         )
-        var seenKeys = Set<String>()
         let mainBounds = mirrorMainBounds
             ?? DisplayArrangementPolicy.Rect(x: 0, y: 0, width: 0, height: 0)
 
