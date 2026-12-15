@@ -198,7 +198,77 @@ public enum DisplayArrangementPolicy {
         isActive && !isHardwareMirrored
     }
 
+    /// How a Duetoo virtual panel should sit in the macOS desktop.
+    ///
+    /// Spec 016 Mirror captures main — its CGVirtualDisplay is decorative and
+    /// MUST NOT become an independent extended region the cursor can enter
+    /// (Mostafa: mouse disappears to the right of the built-in). Attach it as
+    /// a hardware mirror of main instead. Extend stays independent past the
+    /// physical desktop.
+    public enum PanelPlacement: String, Equatable, Sendable {
+        case hardwareMirrorOfMain
+        case independentExtend
+    }
+
+    public static func placement(forSourceKey key: String) -> PanelPlacement {
+        if key == "primary-mirror" || key.hasPrefix("mirror-") {
+            return .hardwareMirrorOfMain
+        }
+        return .independentExtend
+    }
+
+    public static func placement(isMirrorSource: Bool) -> PanelPlacement {
+        isMirrorSource ? .hardwareMirrorOfMain : .independentExtend
+    }
+
+    /// Mirror attachment is correct when active and in a HW mirror set of main
+    /// (cursor cannot travel into a separate desktop).
+    public static func isAcceptableMirrorAttachment(
+        isActive: Bool,
+        isHardwareMirrored: Bool
+    ) -> Bool {
+        isActive && isHardwareMirrored
+    }
+
+    /// Independent Extend must stay free of HW mirror; Mirror attachment must
+    /// stay in a HW mirror set. Used by reconcile after reconfiguration.
+    public static func panelMatchesPlacement(
+        placement: PanelPlacement,
+        isActive: Bool,
+        isHardwareMirrored: Bool
+    ) -> Bool {
+        switch placement {
+        case .hardwareMirrorOfMain:
+            return isAcceptableMirrorAttachment(
+                isActive: isActive,
+                isHardwareMirrored: isHardwareMirrored
+            )
+        case .independentExtend:
+            return isIndependentPanel(
+                isActive: isActive,
+                isHardwareMirrored: isHardwareMirrored
+            )
+        }
+    }
+
+    /// True when a Mirror panel's origin would let the cursor leave the
+    /// physical desktop into a region nobody sees.
+    public static func mirrorPanelIsCursorTrap(
+        placement: PanelPlacement,
+        isHardwareMirrored: Bool,
+        originX: Int,
+        sessionPhysicalAnchorMaxX: Int
+    ) -> Bool {
+        guard placement == .hardwareMirrorOfMain else { return false }
+        if isHardwareMirrored { return false }
+        return originX >= max(sessionPhysicalAnchorMaxX, 0)
+    }
+
     public static let hardwareMirrorFailureReason =
         "virtual display stayed in a hardware mirror set " +
         "(cursor cannot enter; capture shows the built-in screen)"
+
+    public static let mirrorAttachmentFailureReason =
+        "Mirror virtual display was not hardware-mirrored onto main " +
+        "(cursor could leave the built-in into an unseen extended region)"
 }

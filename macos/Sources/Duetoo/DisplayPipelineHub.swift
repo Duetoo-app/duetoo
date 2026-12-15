@@ -119,12 +119,13 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         // After a sibling leaves, re-resolve Mirror capture by identity
         // (main may have moved) and log Extend panel placement for Mostafa.
         revalidateRemainingCaptureTargets()
+        _ = virtualDisplayManager.reconcileAfterReconfiguration()
         ActiveDisplayCatalog.logInventory("post-release-\(hex.prefix(8))")
     }
 
-    /// Temporary diagnostic + recovery: Mirror must track `isMain` by identity
-    /// after arrange; Extend must still sit past the session physical anchor.
-    private func revalidateRemainingCaptureTargets() {
+    /// Mirror must track `isMain` by identity after arrange; Extend placement
+    /// is logged for diagnostics. Called after release and display reconfig.
+    func revalidateRemainingCaptureTargets() {
         let snaps = ActiveDisplayCatalog.snapshots()
         let mainID = DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps)
             .map { CGDirectDisplayID($0) }

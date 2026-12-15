@@ -6,9 +6,9 @@ import DuetooCore
 // Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private var virtualDisplayManager: VirtualDisplayManager?
+    var virtualDisplayManager: VirtualDisplayManager?
     var screenCaptureManager: ScreenCaptureManager?
-    private var pipelineHub: DisplayPipelineHub?
+    var pipelineHub: DisplayPipelineHub?
     var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
 

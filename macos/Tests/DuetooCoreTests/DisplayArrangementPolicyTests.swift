@@ -266,6 +266,56 @@ final class DisplayArrangementPolicyTests: XCTestCase {
         )
     }
 
+    func test_mirrorSource_mustNotBeIndependentExtendedDesktop() {
+        // Spec 016 Mirror captures main; virtual must HW-mirror onto main so
+        // the cursor cannot leave the built-in into an unseen region.
+        XCTAssertEqual(
+            DisplayArrangementPolicy.placement(forSourceKey: "primary-mirror"),
+            .hardwareMirrorOfMain
+        )
+        XCTAssertEqual(
+            DisplayArrangementPolicy.placement(
+                forSourceKey: "mirror-aabbcc"
+            ),
+            .hardwareMirrorOfMain
+        )
+        XCTAssertEqual(
+            DisplayArrangementPolicy.placement(
+                forSourceKey: "extend-aabbcc"
+            ),
+            .independentExtend
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                isActive: true,
+                isHardwareMirrored: true
+            )
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                isActive: true,
+                isHardwareMirrored: false
+            )
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.mirrorPanelIsCursorTrap(
+                placement: .hardwareMirrorOfMain,
+                isHardwareMirrored: false,
+                originX: 3432,
+                sessionPhysicalAnchorMaxX: 3432
+            ),
+            "independent Mirror past physical = cursor trap"
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.mirrorPanelIsCursorTrap(
+                placement: .hardwareMirrorOfMain,
+                isHardwareMirrored: true,
+                originX: 0,
+                sessionPhysicalAnchorMaxX: 3432
+            )
+        )
+    }
+
     func test_physicalPinsPreserved_detectsBuiltinShoveAndMissingHDMI() {
         let pins = [
             DisplayIdentityPolicy.PhysicalPin(

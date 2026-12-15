@@ -113,8 +113,21 @@ extension AppDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self, self.isStreaming else { return }
+            guard let self else { return }
+            // Always reconcile Duetoo virtuals vs System Settings — even when
+            // not streaming — so Mirror/Extend UI and pending teardowns track
+            // CGDisplayReconfiguration / screen-parameter changes.
+            let issues = self.virtualDisplayManager?
+                .reconcileAfterReconfiguration() ?? []
+            if !issues.isEmpty || self.isStreaming {
+                DuetooLog.log(
+                    "Display reconfiguration: issues=\(issues.count) " +
+                    "streaming=\(self.isStreaming)"
+                )
+            }
             self.screenCaptureManager?.revalidateDisplayBind()
+            self.pipelineHub?.revalidateRemainingCaptureTargets()
+            self.updateMenu()
         }
     }
 }

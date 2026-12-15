@@ -15,6 +15,22 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         var displayID: CGDirectDisplayID
         var logicalWidth: Int
         var logicalHeight: Int
+        var placement: DisplayArrangementPolicy.PanelPlacement
+
+        init(
+            key: String,
+            displayID: CGDirectDisplayID,
+            logicalWidth: Int,
+            logicalHeight: Int,
+            placement: DisplayArrangementPolicy.PanelPlacement? = nil
+        ) {
+            self.key = key
+            self.displayID = displayID
+            self.logicalWidth = logicalWidth
+            self.logicalHeight = logicalHeight
+            self.placement = placement
+                ?? DisplayArrangementPolicy.placement(forSourceKey: key)
+        }
     }
 
     static func arrange( // swiftlint:disable:this function_body_length
@@ -26,11 +42,14 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         panels: [PanelRef],
         /// Physical maxX captured before any Duetoo virtual existed.
         sessionPhysicalAnchorMaxX: Int,
+        /// Main workspace id — Mirror panels hardware-mirror onto this.
+        mirrorTargetID: CGDirectDisplayID? = nil,
         forceReplace: Bool = false,
         log: (String) -> Void
     ) -> Bool {
         ActiveDisplayCatalog.logInventory("arrange-before")
         let frozenAnchor = max(sessionPhysicalAnchorMaxX, 0)
+        let mirrorTarget = mirrorTargetID ?? ActiveDisplayCatalog.mirrorCaptureID()
         let physicalRects = ActiveDisplayCatalog.snapshots()
             .filter { $0.role != .duetooVirtual }
             .map {
@@ -44,7 +63,8 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         log(
             "Arrangement frozenAnchor=\(frozenAnchor) " +
             "physicalCount=\(physicalRects.count) " +
-            "pins=\(physicalPins.count) forceReplace=\(forceReplace)"
+            "pins=\(physicalPins.count) mirrorTarget=\(mirrorTarget) " +
+            "forceReplace=\(forceReplace)"
         )
 
         let ordered = panels.sorted { lhs, rhs in
@@ -84,7 +104,10 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
             : needingFix
 
         var lastFailedX: Int?
-        let widest = placeSet.map(\.logicalWidth).max() ?? 1228
+        let extendOnly = placeSet.filter {
+            $0.placement == .independentExtend
+        }
+        let widest = extendOnly.map(\.logicalWidth).max() ?? 1228
         for attempt in 0..<4 {
             let livePhysical = ActiveDisplayCatalog.snapshots()
                 .filter { $0.role != .duetooVirtual }
@@ -102,6 +125,7 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
             placeAll(
                 panels: placeSet,
                 startingAt: startX,
+                mirrorTarget: mirrorTarget,
                 builtIn: builtIn,
                 builtInMode: builtInMode,
                 builtInOriginX: builtInOriginX,
@@ -139,7 +163,7 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 ActiveDisplayCatalog.logInventory("arrange-after")
                 return true
             }
-            if let first = ordered.first {
+            if let first = extendOnly.first {
                 let bounds = CGDisplayBounds(first.displayID)
                 lastFailedX = Int(bounds.origin.x)
             }
@@ -167,23 +191,30 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
             vendorID: vendor,
             productID: product
         )
-        let panelRect = DisplayArrangementPolicy.Rect(
-            x: Int(bounds.origin.x),
-            y: Int(bounds.origin.y),
-            width: Int(bounds.size.width),
-            height: Int(bounds.size.height)
-        )
-        let placementOK = DisplayArrangementPolicy.isAcceptableVirtualPlacement(
-            panel: panelRect,
-            sessionPhysicalAnchorMaxX: frozenAnchor,
-            physical: physical
-        )
-        return isOurs
-            && DisplayArrangementPolicy.isIndependentPanel(
+        guard isOurs else { return false }
+        switch panel.placement {
+        case .hardwareMirrorOfMain:
+            return DisplayArrangementPolicy.isAcceptableMirrorAttachment(
                 isActive: active,
                 isHardwareMirrored: hw
             )
-            && placementOK
+        case .independentExtend:
+            let panelRect = DisplayArrangementPolicy.Rect(
+                x: Int(bounds.origin.x),
+                y: Int(bounds.origin.y),
+                width: Int(bounds.size.width),
+                height: Int(bounds.size.height)
+            )
+            let placementOK = DisplayArrangementPolicy.isAcceptableVirtualPlacement(
+                panel: panelRect,
+                sessionPhysicalAnchorMaxX: frozenAnchor,
+                physical: physical
+            )
+            return DisplayArrangementPolicy.isIndependentPanel(
+                isActive: active,
+                isHardwareMirrored: hw
+            ) && placementOK
+        }
     }
 
     /// Place every panel in one configuration transaction so macOS cannot
@@ -191,6 +222,7 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
     private static func placeAll( // swiftlint:disable:this function_parameter_count
         panels: [PanelRef],
         startingAt: Int,
+        mirrorTarget: CGDirectDisplayID,
         builtIn: CGDirectDisplayID,
         builtInMode: CGDisplayMode?,
         builtInOriginX: Int32?,
@@ -206,7 +238,11 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
             return
         }
         placeVirtualPanels(
-            panels: panels, startingAt: startingAt, config: config, log: log
+            panels: panels,
+            startingAt: startingAt,
+            mirrorTarget: mirrorTarget,
+            config: config,
+            log: log
         )
         // Re-assert every physical pin by identity (HDMI + built-in).
         // Omitting HDMI from the transaction is what dropped it from the
@@ -223,8 +259,10 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         let result = CGCompleteDisplayConfiguration(config, option)
         for panel in panels {
             let final = CGDisplayBounds(panel.displayID)
+            let hw = CGDisplayIsInHWMirrorSet(panel.displayID) != 0
             log(
-                "Place \(panel.key) final=" +
+                "Place \(panel.key) placement=\(panel.placement.rawValue) " +
+                "hwMirror=\(hw) final=" +
                 String(
                     format: "(%.0f,%.0f) result=%d",
                     final.origin.x,
@@ -238,20 +276,34 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
     private static func placeVirtualPanels(
         panels: [PanelRef],
         startingAt: Int,
+        mirrorTarget: CGDirectDisplayID,
         config: CGDisplayConfigRef,
         log: (String) -> Void
     ) {
         let noMirrorParent = CGDirectDisplayID(0)
         var cursorX = startingAt
         for panel in panels {
-            _ = CGConfigureDisplayMirrorOfDisplay(
-                config, panel.displayID, noMirrorParent
-            )
-            _ = CGConfigureDisplayOrigin(
-                config, panel.displayID, Int32(cursorX), 0
-            )
-            log("Place \(panel.key) requestedX=\(cursorX)")
-            cursorX += max(panel.logicalWidth, 1)
+            switch panel.placement {
+            case .hardwareMirrorOfMain:
+                // Spec 016 Mirror captures main — attach virtual as HW mirror
+                // of main so System Settings shows Mirror (not Extend) and the
+                // cursor cannot enter a phantom desktop to the right.
+                _ = CGConfigureDisplayMirrorOfDisplay(
+                    config, panel.displayID, mirrorTarget
+                )
+                log(
+                    "Attach \(panel.key) hardwareMirrorOf main=\(mirrorTarget)"
+                )
+            case .independentExtend:
+                _ = CGConfigureDisplayMirrorOfDisplay(
+                    config, panel.displayID, noMirrorParent
+                )
+                _ = CGConfigureDisplayOrigin(
+                    config, panel.displayID, Int32(cursorX), 0
+                )
+                log("Place \(panel.key) requestedX=\(cursorX)")
+                cursorX += max(panel.logicalWidth, 1)
+            }
         }
     }
 

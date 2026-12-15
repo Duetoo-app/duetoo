@@ -25,6 +25,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         var name: String
         var logicalWidth: Int
         var logicalHeight: Int
+        var placement: DisplayArrangementPolicy.PanelPlacement
     }
 
     private var panels: [String: Panel] = [:]
@@ -37,8 +38,13 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     /// HDMI + built-in origins frozen before any virtual — re-asserted by
     /// vendor/product/serial on every arrange (Spec 014 identity targeting).
     private var savedPhysicalPins: [DisplayIdentityPolicy.PhysicalPin] = []
+    /// Keys released but still possibly visible in System Settings until WS
+    /// finishes tearing down the CGVirtualDisplay. Value = last known CG id.
+    private(set) var pendingTeardown: [String: CGDirectDisplayID] = [:]
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
+
+    var pendingTeardownKeys: Set<String> { Set(pendingTeardown.keys) }
 
     deinit { removeAllDisplays() }
 
@@ -169,22 +175,29 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         guard displayID != 0 else {
             return .failed("virtual displayID was 0 after applySettings")
         }
+        let placement = DisplayArrangementPolicy.placement(forSourceKey: key)
         panels[key] = Panel(
             virtualDisplay: display,
             displayID: displayID,
             name: name,
             logicalWidth: width,
-            logicalHeight: height
+            logicalHeight: height,
+            placement: placement
         )
+        pendingTeardown.removeValue(forKey: key)
         // Always re-lay every panel from the session physical anchor so a new
         // Extend cannot wedge into an HDMI/builtin gap left by a prior place.
+        // Mirror panels attach as HW mirrors of main (not independent desktops).
         guard arrangeAsIndependentPanels(forceReplace: true) else {
             panels.removeValue(forKey: key)
             lastDestroyAt = Date()
             if !panels.isEmpty {
                 _ = arrangeAsIndependentPanels(forceReplace: true)
             }
-            return .failed(DisplayArrangementPolicy.hardwareMirrorFailureReason)
+            let reason = placement == .hardwareMirrorOfMain
+                ? DisplayArrangementPolicy.mirrorAttachmentFailureReason
+                : DisplayArrangementPolicy.hardwareMirrorFailureReason
+            return .failed(reason)
         }
         Thread.sleep(forTimeInterval: 0.25)
         let bounds = CGDisplayBounds(displayID)
@@ -202,9 +215,13 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     func removeDisplay(key: String) {
-        guard panels.removeValue(forKey: key) != nil else { return }
+        guard let removed = panels.removeValue(forKey: key) else { return }
+        pendingTeardown[key] = removed.displayID
         lastDestroyAt = Date()
-        DuetooLog.log("Removing virtual display [\(key)]")
+        DuetooLog.log(
+            "Removing virtual display [\(key)] id=\(removed.displayID) " +
+            "(pending System Settings)"
+        )
         if panels.isEmpty {
             restoreBuiltInMode()
         } else {
@@ -217,12 +234,87 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
 
     func removeAllDisplays() {
         let keys = Array(panels.keys)
-        for key in keys { panels.removeValue(forKey: key) }
+        for key in keys {
+            if let removed = panels.removeValue(forKey: key) {
+                pendingTeardown[key] = removed.displayID
+            }
+        }
         if !keys.isEmpty {
             lastDestroyAt = Date()
             DuetooLog.log("Removing all virtual displays (\(keys.count))")
             restoreBuiltInMode()
         }
+    }
+
+    var expectedReconcilePanels: [DisplayReconcilePolicy.ExpectedPanel] {
+        panels.map {
+            .init(key: $0.key, placement: $0.value.placement)
+        }
+    }
+
+    func liveVirtualsForReconcile() -> [DisplayReconcilePolicy.LiveVirtual] {
+        var byID = Dictionary(
+            uniqueKeysWithValues: panels.map { ($0.value.displayID, $0.key) }
+        )
+        for (key, id) in pendingTeardown {
+            byID[id] = byID[id] ?? key
+        }
+        return DisplayIdentityPolicy.duetooVirtualDisplays(
+            ActiveDisplayCatalog.snapshots()
+        ).map { snap in
+            let id = CGDirectDisplayID(snap.id)
+            return DisplayReconcilePolicy.LiveVirtual(
+                displayID: snap.id,
+                serial: snap.serial,
+                isActive: CGDisplayIsActive(id) != 0,
+                isHardwareMirrored: CGDisplayIsInHWMirrorSet(id) != 0,
+                originX: snap.originX,
+                key: byID[id]
+            )
+        }
+    }
+
+    /// Re-apply arrangement after display reconfiguration (Mirror HW attach +
+    /// Extend placement + physical pins). Returns reconcile issues.
+    @discardableResult
+    func reconcileAfterReconfiguration() -> [DisplayReconcilePolicy.Issue] {
+        let liveIDs = Set(
+            DisplayIdentityPolicy.duetooVirtualDisplays(
+                ActiveDisplayCatalog.snapshots()
+            ).map { CGDirectDisplayID($0.id) }
+        )
+        let confirmed = pendingTeardown.filter { !liveIDs.contains($0.value) }
+        for key in confirmed.keys {
+            pendingTeardown.removeValue(forKey: key)
+        }
+        if !confirmed.isEmpty {
+            DuetooLog.log(
+                "Teardown confirmed gone from System Settings: " +
+                confirmed.keys.sorted().joined(separator: ",")
+            )
+        }
+
+        let issues = DisplayReconcilePolicy.issues(
+            expected: expectedReconcilePanels,
+            live: liveVirtualsForReconcile(),
+            pendingTeardownKeys: pendingTeardownKeys,
+            sessionPhysicalAnchorMaxX: savedPhysicalAnchorMaxX ?? 0
+        )
+        let actions = DisplayReconcilePolicy.actions(for: issues)
+        for action in actions {
+            switch action {
+            case .rearrange:
+                _ = arrangeAsIndependentPanels(forceReplace: true)
+            case .logInventory:
+                ActiveDisplayCatalog.logInventory("reconcile")
+                for issue in issues {
+                    DuetooLog.log("Reconcile issue: \(issue)")
+                }
+            case .refreshDeviceMenu:
+                break
+            }
+        }
+        return issues
     }
 
     func removeDisplay() { removeAllDisplays() }
@@ -286,7 +378,8 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
                 key: key,
                 displayID: panel.displayID,
                 logicalWidth: panel.logicalWidth,
-                logicalHeight: panel.logicalHeight
+                logicalHeight: panel.logicalHeight,
+                placement: panel.placement
             )
         }
         return VirtualDisplayArranger.arrange(
@@ -297,6 +390,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             physicalPins: savedPhysicalPins,
             panels: refs,
             sessionPhysicalAnchorMaxX: anchor,
+            mirrorTargetID: ActiveDisplayCatalog.mirrorCaptureID(),
             forceReplace: forceReplace,
             log: { DuetooLog.log($0) }
         )
@@ -308,6 +402,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             savedBuiltInOriginX = nil
             savedBuiltInOriginY = nil
             savedPhysicalPins = []
+            // Keep pendingTeardown until reconcile sees ids gone.
         }
         // Re-assert every physical pin (HDMI + built-in) by identity so a
         // failed mid-session arrange cannot leave builtin-as-main@0.
