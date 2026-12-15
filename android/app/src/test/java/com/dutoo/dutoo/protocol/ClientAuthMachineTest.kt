@@ -270,19 +270,55 @@ class ClientAuthMachineTest {
                 byteArrayOf(DevicePermission.CONTROL.toByte(), 1)
             )
         )
-        // MITM: swap ephH but keep the legitimate signature over the real ephH.
+        // MITM: valid attacker P-256 ephH + signature over the real ephH.
+        // Must fail signature verify (not ECDH on an invalid curve point).
         val t = loadTransport()
         val offerBytes = hex(t.getJSONObject("frames").getString("KEY_OFFER"))
         val offerDecoded = AuthFrames.decode(offerBytes) as AuthFrames.Decode.Ok
         val real = TransportFrames.KeyOffer.decode(offerDecoded.frame.payload)!!
-        val attackerEph = ByteArray(65) { 0x42 }
-        attackerEph[0] = 0x04
+        val (_, attackerEph) = PairingCrypto.generateEphemeral()
+        assertEquals(65, attackerEph.size)
+        assertEquals(0x04.toByte(), attackerEph[0])
+        // Prove the attacker point is a valid curve point (ECDH would succeed).
+        val (_, deviceEphPriv) = PairingCrypto.generateEphemeral()
+        val z = PairingCrypto.ecdh(deviceEphPriv, attackerEph)
+        assertEquals(32, z.size)
         val swapped = TransportFrames.KeyOffer(attackerEph, real.hostSig).encode()
         val out = machine.onControlFrame(
             AuthFrames.Frame(AuthFrames.Type.KEY_OFFER, swapped)
         )
         assertTrue(out.abort)
+        assertEquals("KEY_OFFER signature", out.ui?.message)
         assertFalse(machine.isTransportReady)
+    }
+
+    @Test
+    fun keyOfferMitmSignatureCheckIsWhatRejects() {
+        val t = loadTransport()
+        val ids = t.getJSONObject("ids")
+        val keysJson = load().getJSONObject("keys")
+        val offerBytes = hex(t.getJSONObject("frames").getString("KEY_OFFER"))
+        val offerDecoded = AuthFrames.decode(offerBytes) as AuthFrames.Decode.Ok
+        val real = TransportFrames.KeyOffer.decode(offerDecoded.frame.payload)!!
+        val (_, attackerEph) = PairingCrypto.generateEphemeral()
+        val offerMsg = PairingCrypto.keyOfferMessage(
+            hex(ids.getString("nonceC")),
+            hex(ids.getString("nonceH")),
+            hex(ids.getString("deviceId")),
+            hex(ids.getString("hostId")),
+            attackerEph
+        )
+        // Wrong-key / wrong-message signature must not verify.
+        assertFalse(
+            PairingCrypto.verify(
+                hex(keysJson.getString("hostPub")),
+                offerMsg,
+                real.hostSig
+            )
+        )
+        // Same attacker point is ECDH-valid (mutation would pass ECDH without verify).
+        val (devicePriv, _) = PairingCrypto.generateEphemeral()
+        assertEquals(32, PairingCrypto.ecdh(devicePriv, attackerEph).size)
     }
 
     @Test

@@ -221,6 +221,8 @@ final class HostSessionTransportTests: XCTestCase {
     func test_encodeVideoNilBeforeCryptoAndSealedAbort() {
         let pending = pairedPending()
         XCTAssertNil(pending.encodeVideoPacket(Data([0x00])))
+        // Release the single pending-pairing claim before a second session.
+        _ = pending.reject(now: now)
         let session = streamReady(address: "10.0.0.33")
         // Sealed ABORT (control) should disconnect after successful open.
         let kRoot = TransportCrypto.rootFromSessionKey(
@@ -310,10 +312,13 @@ final class HostSessionTransportTests: XCTestCase {
             now: now
         )
         XCTAssertEqual(session.state, .awaitingKeyConfirm)
-        // MITM: swap ephC for a different one-time key but keep the signature
-        // that was computed over the legitimate ephC (or any non-matching sig).
-        var attackerEphC = Data(repeating: 0x42, count: 65)
-        attackerEphC[0] = 0x04
+        // MITM: valid attacker P-256 ephC + signature that was over the real
+        // ephC (or any non-matching message). Must fail signature verify —
+        // not ECDH on an invalid curve point.
+        let attackerPriv = crypto.generatePrivateKey()
+        let attackerEphC = try crypto.publicKey(privateKey: attackerPriv)
+        XCTAssertEqual(attackerEphC.count, 65)
+        XCTAssertEqual(attackerEphC[0], 0x04)
         let swapped = TransportFrames.KeyConfirm(
             ephC: attackerEphC,
             deviceSig: transport.derived.keyConfirmSig.hexData
@@ -325,6 +330,46 @@ final class HostSessionTransportTests: XCTestCase {
         XCTAssertTrue(out.closeConnection)
         XCTAssertEqual(session.state, .closed)
         XCTAssertFalse(session.canReceiveVideo)
+        XCTAssertTrue(
+            out.events.contains {
+                if case .securityLog(let line) = $0 {
+                    return line.contains("KEY_CONFIRM signature")
+                }
+                return false
+            },
+            "must fail on signature check, not ECDH"
+        )
+    }
+
+    /// Mutation guard: with verify forced off, a valid attacker ephC must not
+    /// be rejected as a signature failure (ECDH would succeed).
+    func test_keySwapMitmRequiresSignatureCheck() throws {
+        crypto.verifyAlwaysFalse = false
+        let attackerPriv = crypto.generatePrivateKey()
+        let attackerEphC = try crypto.publicKey(privateKey: attackerPriv)
+        let hostEphPriv = transport.keys.ephHPriv.hexData
+        // ECDH with a real attacker point must succeed (proves point is valid).
+        let z = try crypto.sharedSecret(
+            privateKey: hostEphPriv,
+            peerPublicKey: attackerEphC
+        )
+        XCTAssertEqual(z.count, 32)
+        // Signature over the real confirm message must not verify for attacker eph.
+        let confirmMessage = PairingCrypto.keyConfirmMessage(
+            nonceC: vectors.ids.nonceC.hexData,
+            nonceH: vectors.ids.nonceH.hexData,
+            deviceId: vectors.ids.deviceId.hexData,
+            hostId: vectors.ids.hostId.hexData,
+            ephH: transport.keys.ephHPub.hexData,
+            ephC: attackerEphC
+        )
+        XCTAssertFalse(
+            crypto.verify(
+                publicKey: vectors.keys.devicePub.hexData,
+                message: confirmMessage,
+                signature: transport.derived.keyConfirmSig.hexData
+            )
+        )
     }
 
     func test_oversizeVideoRequestsKeyframe() {

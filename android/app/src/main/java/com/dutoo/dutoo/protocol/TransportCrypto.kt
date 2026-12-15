@@ -233,6 +233,7 @@ object TransportCrypto {
             ciphertextAndTag: ByteArray,
             dautType: Int? = null
         ): ByteArray {
+            check(recvCounter < MAX_COUNTER) { "nonce exhausted" }
             require(nonce.size == NONCE_SIZE) { "bad nonce size" }
             val expected = nonce(schedule.salt(recvDirection), recvCounter)
             require(nonce.contentEquals(expected)) { "nonce mismatch" }

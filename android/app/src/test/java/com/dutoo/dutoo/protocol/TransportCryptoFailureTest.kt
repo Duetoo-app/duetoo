@@ -123,6 +123,22 @@ class TransportCryptoFailureTest {
     }
 
     @Test
+    fun recvCounterExhaustedFailsOpen() {
+        val (_, host) = session()
+        host.zeroize()
+        try {
+            host.open(
+                EncryptedRecordKind.VIDEO,
+                ByteArray(TransportCrypto.NONCE_SIZE),
+                ByteArray(TransportCrypto.TAG_SIZE)
+            )
+            fail("exhausted recv counter should fail open")
+        } catch (e: IllegalStateException) {
+            assertTrue(e.message?.contains("nonce exhausted") == true)
+        }
+    }
+
+    @Test
     fun sealedCryptoOnRoundTrip() {
         val (kRoot, host) = session()
         val device = TransportCrypto.SessionCryptoState(

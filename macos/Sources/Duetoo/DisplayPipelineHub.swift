@@ -51,6 +51,10 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         return pipelines[binding.sourceId]?.displayID
     }
 
+    func sourceId(for deviceId: Data) -> DisplaySourceID? {
+        binder.binding(for: deviceId)?.sourceId
+    }
+
     func rememberDeviceName(_ name: String, for deviceId: Data) {
         deviceNames[deviceId] = name
     }

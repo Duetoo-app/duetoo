@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Spec 015 — AEAD seal/open injected beside pairing primitives.
 public protocol AeadCryptoProvider: AnyObject {
@@ -249,16 +250,26 @@ public struct TrafficKeySchedule: Equatable, Sendable {
 
     /// Overwrite key material in place (best-effort wipe).
     public mutating func zeroize() {
-        keyHostToDevice = Data(repeating: 0, count: keyHostToDevice.count)
-        keyDeviceToHost = Data(repeating: 0, count: keyDeviceToHost.count)
-        nonceSaltHostToDevice = Data(
-            repeating: 0,
-            count: nonceSaltHostToDevice.count
-        )
-        nonceSaltDeviceToHost = Data(
-            repeating: 0,
-            count: nonceSaltDeviceToHost.count
-        )
+        keyHostToDevice.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
+        keyDeviceToHost.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
+        nonceSaltHostToDevice.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
+        nonceSaltDeviceToHost.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
     }
 }
 
@@ -384,6 +395,9 @@ public final class SessionCryptoState {
         ciphertextAndTag: Data,
         dautType: UInt8? = nil
     ) throws -> Data {
+        guard recvCounter < maxCounter else {
+            throw TransportCryptoError.nonceExhausted
+        }
         guard nonce.count == TransportCrypto.nonceSize else {
             throw TransportCryptoError.invalidNonce
         }
@@ -411,8 +425,16 @@ public final class SessionCryptoState {
 
     public func zeroize() {
         schedule.zeroize()
-        confirmSendKey = Data(repeating: 0, count: confirmSendKey.count)
-        confirmRecvKey = Data(repeating: 0, count: confirmRecvKey.count)
+        confirmSendKey.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
+        confirmRecvKey.withUnsafeMutableBytes { raw in
+            if let base = raw.baseAddress, raw.count > 0 {
+                memset(base, 0, raw.count)
+            }
+        }
         sendCounter = maxCounter
         recvCounter = maxCounter
     }

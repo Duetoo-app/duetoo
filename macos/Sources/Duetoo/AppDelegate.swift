@@ -253,9 +253,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onReadyReceiverCapExceeded = { _ in
             HostSupport.showErrorAlert(DisplayModePolicy.readyReceiverCapReason)
         }
-        server.onRequestKeyframe = { [weak self] in
-            self?.pipelineHub?.requestKeyframe(for: .primaryMirror)
+        server.onRequestKeyframe = { [weak self] deviceId in
+            self?.requestKeyframeThrottled(for: deviceId)
         }
+    }
+
+    private var lastKeyframeRequestAt: Date?
+
+    /// Route IDR to the device's bound source; throttle to avoid oversize loops.
+    func requestKeyframeThrottled(for deviceId: Data?) {
+        let now = Date()
+        if let last = lastKeyframeRequestAt, now.timeIntervalSince(last) < 1.0 {
+            return
+        }
+        lastKeyframeRequestAt = now
+        let source: DisplaySourceID
+        if let deviceId,
+           let bound = pipelineHub?.sourceId(for: deviceId) {
+            source = bound
+        } else {
+            source = .primaryMirror
+        }
+        pipelineHub?.requestKeyframe(for: source)
     }
 
     private var pendingStartStreamingImmediately = true

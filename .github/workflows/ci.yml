@@ -4,7 +4,8 @@ name: ci
 
 on:
   pull_request:
-    branches: [dev, main]
+    # Include stacked feature/fix bases so #11–#14 get Actions (not only #10→dev).
+    branches: [dev, main, "feature/**", "fix/**"]
   push:
     branches: [dev, main]
   workflow_dispatch:

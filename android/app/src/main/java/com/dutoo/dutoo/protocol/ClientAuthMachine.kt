@@ -518,7 +518,11 @@ class ClientAuthMachine(
         awaitingKeyOffer = false
         offeredEphH = offerFrame.ephH
         val (ephPriv, ephPub) = ephemeralFactory()
-        val z = PairingCrypto.ecdh(ephPriv, offerFrame.ephH)
+        val z = try {
+            PairingCrypto.ecdh(ephPriv, offerFrame.ephH)
+        } catch (_: Exception) {
+            return fail("KEY_OFFER ECDH")
+        }
         val kRoot = TransportCrypto.rootFromReconnectEcdh(
             z,
             nonceC,

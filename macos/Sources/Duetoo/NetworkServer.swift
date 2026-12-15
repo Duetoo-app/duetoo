@@ -78,7 +78,8 @@ class NetworkServer {
     /// Spec 014 ready-receiver cap exceeded.
     var onReadyReceiverCapExceeded: ((Data) -> Void)?
     /// Spec 015 — sealed frame oversize; ask encoder for an IDR.
-    var onRequestKeyframe: (() -> Void)?
+    /// Device that needs an IDR (nil when unknown); host routes by binding.
+    var onRequestKeyframe: ((Data?) -> Void)?
     /// Current Extend count from AppDelegate binder (for menu disable).
     var extendCapReachedProvider: (() -> Bool)?
 
@@ -887,7 +888,7 @@ class NetworkServer {
             case .sealed(let data):
                 packet = data
             case .dropAndRequestKeyframe:
-                onRequestKeyframe?()
+                onRequestKeyframe?(session.deviceId)
                 continue
             case .unavailable:
                 continue
