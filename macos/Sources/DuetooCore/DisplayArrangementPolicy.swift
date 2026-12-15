@@ -134,21 +134,59 @@ public enum DisplayArrangementPolicy {
     /// Cocoa-space frame for a dirty-refresh window inside an `NSScreen.frame`.
     /// Never pass `CGDisplayBounds` here — CG y-down vs AppKit y-up puts the
     /// window on the wrong display and Extend SC starves.
+    ///
+    /// Defaults are a 2×2 corner pixel so Extend capture does not show a
+    /// visible colored square (roadmap-night MatePad report).
     public static func refreshWindowFrame(
         screenFrame: Rect,
-        inset: Int = 24,
-        maxWidth: Int = 320,
-        maxHeight: Int = 180
+        inset: Int = 0,
+        maxWidth: Int = VirtualDisplayRefreshPolicy.refreshPixelSize,
+        maxHeight: Int = VirtualDisplayRefreshPolicy.refreshPixelSize
     ) -> Rect {
         let inset = max(inset, 0)
-        let width = max(1, min(maxWidth, screenFrame.width - inset * 2))
-        let height = max(1, min(maxHeight, screenFrame.height - inset * 2))
+        let width = max(1, min(maxWidth, max(1, screenFrame.width - inset * 2)))
+        let height = max(1, min(maxHeight, max(1, screenFrame.height - inset * 2)))
         return Rect(
             x: screenFrame.x + inset,
             y: screenFrame.y + inset,
             width: width,
             height: height
         )
+    }
+
+    /// Start X for placing Duetoo panels. On retry after a failed landing,
+    /// jump past the failed origin so we do not park on HDMI again.
+    public static func placementStartX(
+        sessionAnchorMaxX: Int,
+        livePhysicalMaxX: Int,
+        attempt: Int,
+        lastFailedOriginX: Int? = nil,
+        failedPanelWidth: Int = 1228
+    ) -> Int {
+        var start = max(sessionAnchorMaxX, livePhysicalMaxX, 0)
+        if attempt > 0, let failed = lastFailedOriginX {
+            let pastFailed = failed + max(failedPanelWidth, 1) + 64
+            start = max(start, pastFailed)
+            // Extra slack on later attempts (macOS sometimes clamps).
+            start += attempt * 256
+        }
+        return start
+    }
+
+    /// True when every saved physical pin is still present at its origin
+    /// (matched by vendor/product/serial — never by list index).
+    public static func physicalPinsPreserved(
+        pins: [DisplayIdentityPolicy.PhysicalPin],
+        live: [DisplayIdentityPolicy.Snapshot],
+        originTolerance: Int = 2
+    ) -> Bool {
+        for pin in pins {
+            guard let snap = DisplayIdentityPolicy.match(pin: pin, in: live)
+            else { return false }
+            if abs(snap.originX - pin.originX) > originTolerance { return false }
+            if abs(snap.originY - pin.originY) > originTolerance { return false }
+        }
+        return true
     }
 
     /// Virtual panel is usable for capture / cursor only when active and not

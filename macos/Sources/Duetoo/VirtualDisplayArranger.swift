@@ -5,7 +5,11 @@ import Foundation
 /// Applies CoreGraphics display configuration so Duetoo panels are independent
 /// and placed past the physical desktop (built-in + HDMI) using a **session**
 /// frozen anchor. Identity comes from vendor/product — never origin heuristics.
-enum VirtualDisplayArranger {
+///
+/// Every configure transaction must re-assert **all** physical pins (HDMI +
+/// built-in). Touching only the laptop drops HDMI from the active set
+/// (Mostafa scramble: builtin→main@0, Extend parked on HDMI).
+enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
     struct PanelRef {
         var key: String
         var displayID: CGDirectDisplayID
@@ -18,6 +22,7 @@ enum VirtualDisplayArranger {
         builtInMode: CGDisplayMode?,
         builtInOriginX: Int32? = nil,
         builtInOriginY: Int32? = nil,
+        physicalPins: [DisplayIdentityPolicy.PhysicalPin] = [],
         panels: [PanelRef],
         /// Physical maxX captured before any Duetoo virtual existed.
         sessionPhysicalAnchorMaxX: Int,
@@ -38,7 +43,8 @@ enum VirtualDisplayArranger {
             }
         log(
             "Arrangement frozenAnchor=\(frozenAnchor) " +
-            "physicalCount=\(physicalRects.count) forceReplace=\(forceReplace)"
+            "physicalCount=\(physicalRects.count) " +
+            "pins=\(physicalPins.count) forceReplace=\(forceReplace)"
         )
 
         let ordered = panels.sorted { lhs, rhs in
@@ -58,21 +64,41 @@ enum VirtualDisplayArranger {
                 )
             }
         if needingFix.isEmpty {
-            logState(tag: "ok/unchanged", panels: panels, log: log)
-            return true
+            let live = ActiveDisplayCatalog.snapshots()
+            if physicalPins.isEmpty
+                || DisplayArrangementPolicy.physicalPinsPreserved(
+                    pins: physicalPins,
+                    live: live
+                ) {
+                logState(tag: "ok/unchanged", panels: panels, log: log)
+                return true
+            }
+            log("Physical pins drifted with panels OK — re-pinning")
         }
 
         // Always re-lay the full ordered set from the session anchor so a new
         // Extend cannot land on top of Mirror or into an HDMI/builtin gap.
         let placeSet = forceReplace || needingFix.count == ordered.count
+            || needingFix.isEmpty
             ? ordered
             : needingFix
 
-        // Prefer session anchor, but never land under a shoved laptop panel.
-        let livePhysicalMax = physicalRects.map { $0.x + $0.width }.max() ?? 0
-        let startX = max(frozenAnchor, livePhysicalMax)
-
-        for option in [CGConfigureOption.forSession, .permanently] {
+        var lastFailedX: Int?
+        let widest = placeSet.map(\.logicalWidth).max() ?? 1228
+        for attempt in 0..<4 {
+            let livePhysical = ActiveDisplayCatalog.snapshots()
+                .filter { $0.role != .duetooVirtual }
+            let livePhysicalMax = livePhysical
+                .map { $0.originX + $0.widthPoints }
+                .max() ?? 0
+            let startX = DisplayArrangementPolicy.placementStartX(
+                sessionAnchorMaxX: frozenAnchor,
+                livePhysicalMaxX: livePhysicalMax,
+                attempt: attempt,
+                lastFailedOriginX: lastFailedX,
+                failedPanelWidth: widest
+            )
+            let option: CGConfigureOption = attempt < 2 ? .forSession : .permanently
             placeAll(
                 panels: placeSet,
                 startingAt: startX,
@@ -80,11 +106,13 @@ enum VirtualDisplayArranger {
                 builtInMode: builtInMode,
                 builtInOriginX: builtInOriginX,
                 builtInOriginY: builtInOriginY,
+                physicalPins: physicalPins,
                 option: option,
                 log: log
             )
             Thread.sleep(forTimeInterval: 0.35)
-            let livePhysical = ActiveDisplayCatalog.snapshots()
+            let liveSnaps = ActiveDisplayCatalog.snapshots()
+            let livePhysicalRects = liveSnaps
                 .filter { $0.role != .duetooVirtual }
                 .map {
                     DisplayArrangementPolicy.Rect(
@@ -94,18 +122,31 @@ enum VirtualDisplayArranger {
                         height: $0.heightPoints
                     )
                 }
-            if ordered.allSatisfy({
+            let panelsOK = ordered.allSatisfy {
                 isAlreadyGood(
                     $0,
                     frozenAnchor: frozenAnchor,
-                    physical: livePhysical
+                    physical: livePhysicalRects
                 )
-            }) {
-                logState(tag: "ok/\(option.rawValue)", panels: panels, log: log)
+            }
+            let pinsOK = physicalPins.isEmpty
+                || DisplayArrangementPolicy.physicalPinsPreserved(
+                    pins: physicalPins,
+                    live: liveSnaps
+                )
+            if panelsOK && pinsOK {
+                logState(tag: "ok/\(option.rawValue)/a\(attempt)", panels: panels, log: log)
                 ActiveDisplayCatalog.logInventory("arrange-after")
                 return true
             }
-            log("Arrangement pass \(option.rawValue) incomplete — retrying")
+            if let first = ordered.first {
+                let bounds = CGDisplayBounds(first.displayID)
+                lastFailedX = Int(bounds.origin.x)
+            }
+            log(
+                "Arrangement pass \(option.rawValue) a\(attempt) incomplete " +
+                "panelsOK=\(panelsOK) pinsOK=\(pinsOK) — retrying"
+            )
         }
         logState(tag: "FAILED", panels: panels, log: log)
         ActiveDisplayCatalog.logInventory("arrange-failed")
@@ -146,7 +187,7 @@ enum VirtualDisplayArranger {
     }
 
     /// Place every panel in one configuration transaction so macOS cannot
-    /// shove panel N while we are placing panel N+1.
+    /// shove panel N while we are placing panel N+1. Always re-pin physicals.
     private static func placeAll( // swiftlint:disable:this function_parameter_count
         panels: [PanelRef],
         startingAt: Int,
@@ -154,6 +195,7 @@ enum VirtualDisplayArranger {
         builtInMode: CGDisplayMode?,
         builtInOriginX: Int32?,
         builtInOriginY: Int32?,
+        physicalPins: [DisplayIdentityPolicy.PhysicalPin],
         option: CGConfigureOption,
         log: (String) -> Void
     ) {
@@ -163,35 +205,21 @@ enum VirtualDisplayArranger {
             log("CGBeginDisplayConfiguration failed")
             return
         }
-        let noMirrorParent = CGDirectDisplayID(0)
-        var cursorX = startingAt
-        for panel in panels {
-            _ = CGConfigureDisplayMirrorOfDisplay(
-                config,
-                panel.displayID,
-                noMirrorParent
-            )
-            _ = CGConfigureDisplayOrigin(
-                config,
-                panel.displayID,
-                Int32(cursorX),
-                0
-            )
-            log(
-                "Place \(panel.key) requestedX=\(cursorX) " +
-                "option=\(option.rawValue)"
-            )
-            cursorX += max(panel.logicalWidth, 1)
-        }
-        // Re-assert laptop mode+origin only — never touch HDMI.
-        if CGDisplayIsBuiltin(builtIn) != 0 {
-            if let ox = builtInOriginX, let oy = builtInOriginY {
-                _ = CGConfigureDisplayOrigin(config, builtIn, ox, oy)
-            }
-            if let mode = builtInMode {
-                CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
-            }
-        }
+        placeVirtualPanels(
+            panels: panels, startingAt: startingAt, config: config, log: log
+        )
+        // Re-assert every physical pin by identity (HDMI + built-in).
+        // Omitting HDMI from the transaction is what dropped it from the
+        // active list and scrambled the desk (builtin main@0, Extend@1512).
+        pinPhysicalDisplays(
+            config: config,
+            builtIn: builtIn,
+            builtInMode: builtInMode,
+            builtInOriginX: builtInOriginX,
+            builtInOriginY: builtInOriginY,
+            physicalPins: physicalPins,
+            log: log
+        )
         let result = CGCompleteDisplayConfiguration(config, option)
         for panel in panels {
             let final = CGDisplayBounds(panel.displayID)
@@ -204,6 +232,88 @@ enum VirtualDisplayArranger {
                     result.rawValue
                 )
             )
+        }
+    }
+
+    private static func placeVirtualPanels(
+        panels: [PanelRef],
+        startingAt: Int,
+        config: CGDisplayConfigRef,
+        log: (String) -> Void
+    ) {
+        let noMirrorParent = CGDirectDisplayID(0)
+        var cursorX = startingAt
+        for panel in panels {
+            _ = CGConfigureDisplayMirrorOfDisplay(
+                config, panel.displayID, noMirrorParent
+            )
+            _ = CGConfigureDisplayOrigin(
+                config, panel.displayID, Int32(cursorX), 0
+            )
+            log("Place \(panel.key) requestedX=\(cursorX)")
+            cursorX += max(panel.logicalWidth, 1)
+        }
+    }
+
+    private static func pinPhysicalDisplays( // swiftlint:disable:this function_parameter_count
+        config: CGDisplayConfigRef,
+        builtIn: CGDirectDisplayID,
+        builtInMode: CGDisplayMode?,
+        builtInOriginX: Int32?,
+        builtInOriginY: Int32?,
+        physicalPins: [DisplayIdentityPolicy.PhysicalPin],
+        log: (String) -> Void
+    ) {
+        let live = ActiveDisplayCatalog.snapshots()
+        let noMirrorParent = CGDirectDisplayID(0)
+        if physicalPins.isEmpty {
+            pinBuiltInOnly(
+                config: config,
+                builtIn: builtIn,
+                builtInMode: builtInMode,
+                builtInOriginX: builtInOriginX,
+                builtInOriginY: builtInOriginY
+            )
+            return
+        }
+        for pin in physicalPins {
+            guard let snap = DisplayIdentityPolicy.match(pin: pin, in: live) else {
+                log(
+                    "Pin missing vendor=0x\(String(pin.vendorID, radix: 16)) " +
+                    "product=0x\(String(pin.productID, radix: 16)) " +
+                    "serial=\(pin.serial) — cannot re-assert"
+                )
+                continue
+            }
+            let id = CGDirectDisplayID(snap.id)
+            _ = CGConfigureDisplayMirrorOfDisplay(config, id, noMirrorParent)
+            _ = CGConfigureDisplayOrigin(
+                config, id, Int32(pin.originX), Int32(pin.originY)
+            )
+            if pin.isBuiltin, let mode = builtInMode, id == builtIn {
+                CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
+            }
+            log(
+                "Pin \(pin.isBuiltin ? "builtin" : "external") " +
+                "id=\(id) origin=(\(pin.originX),\(pin.originY))"
+            )
+        }
+    }
+
+    private static func pinBuiltInOnly(
+        config: CGDisplayConfigRef,
+        builtIn: CGDirectDisplayID,
+        builtInMode: CGDisplayMode?,
+        builtInOriginX: Int32?,
+        builtInOriginY: Int32?
+    ) {
+        if CGDisplayIsBuiltin(builtIn) != 0 {
+            if let ox = builtInOriginX, let oy = builtInOriginY {
+                _ = CGConfigureDisplayOrigin(config, builtIn, ox, oy)
+            }
+            if let mode = builtInMode {
+                CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
+            }
         }
     }
 

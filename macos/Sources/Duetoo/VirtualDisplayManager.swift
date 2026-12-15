@@ -18,7 +18,7 @@ struct VirtualDisplayCreateResult: Equatable {
 }
 
 /// Manages one or more concurrent Duetoo virtual displays (Spec 014).
-class VirtualDisplayManager {
+class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     private struct Panel {
         var virtualDisplay: AnyObject
         var displayID: CGDirectDisplayID
@@ -34,6 +34,9 @@ class VirtualDisplayManager {
     private var savedBuiltInOriginY: Int32?
     /// Physical desktop maxX before any Duetoo virtual — used for all places.
     private var savedPhysicalAnchorMaxX: Int?
+    /// HDMI + built-in origins frozen before any virtual — re-asserted by
+    /// vendor/product/serial on every arrange (Spec 014 identity targeting).
+    private var savedPhysicalPins: [DisplayIdentityPolicy.PhysicalPin] = []
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
 
@@ -249,6 +252,7 @@ class VirtualDisplayManager {
     private func rememberBuiltInMode() {
         ActiveDisplayCatalog.logInventory("remember-builtin")
         // Prefer the true laptop panel — never confuse HDMI-as-main with built-in.
+        let snaps = ActiveDisplayCatalog.snapshots()
         let builtIn = ActiveDisplayCatalog.builtinID() ?? CGMainDisplayID()
         savedBuiltInID = builtIn
         savedBuiltInMode = CGDisplayCopyDisplayMode(builtIn)
@@ -258,12 +262,14 @@ class VirtualDisplayManager {
         // Freeze physical anchor once — live maxX grows when OS shoves the laptop.
         let anchor = ActiveDisplayCatalog.physicalDesktopMaxX()
         savedPhysicalAnchorMaxX = anchor
+        savedPhysicalPins = DisplayIdentityPolicy.physicalPins(from: snaps)
         if let mode = savedBuiltInMode {
             let kind = CGDisplayIsBuiltin(builtIn) != 0 ? "builtin" : "fallback-main"
             DuetooLog.log(
                 "Saved \(kind) \(builtIn) mode \(mode.width)x\(mode.height) " +
                 "origin=(\(savedBuiltInOriginX!),\(savedBuiltInOriginY!)) " +
-                "sessionPhysicalAnchor=\(anchor)"
+                "sessionPhysicalAnchor=\(anchor) " +
+                "physicalPins=\(savedPhysicalPins.count)"
             )
         }
     }
@@ -288,6 +294,7 @@ class VirtualDisplayManager {
             builtInMode: savedBuiltInMode,
             builtInOriginX: savedBuiltInOriginX,
             builtInOriginY: savedBuiltInOriginY,
+            physicalPins: savedPhysicalPins,
             panels: refs,
             sessionPhysicalAnchorMaxX: anchor,
             forceReplace: forceReplace,
@@ -300,27 +307,66 @@ class VirtualDisplayManager {
             savedPhysicalAnchorMaxX = nil
             savedBuiltInOriginX = nil
             savedBuiltInOriginY = nil
+            savedPhysicalPins = []
         }
-        guard let builtIn = savedBuiltInID, let mode = savedBuiltInMode else { return }
-        // Only restore the laptop panel — do not touch HDMI arrangement/mode.
-        guard CGDisplayIsBuiltin(builtIn) != 0 else {
-            DuetooLog.log(
-                "Skip restore — saved id \(builtIn) is not built-in (HDMI desk)"
-            )
-            return
-        }
+        // Re-assert every physical pin (HDMI + built-in) by identity so a
+        // failed mid-session arrange cannot leave builtin-as-main@0.
         var config: CGDisplayConfigRef?
         guard CGBeginDisplayConfiguration(&config) == .success, let config else { return }
-        CGConfigureDisplayMirrorOfDisplay(config, builtIn, 0)
+        applyRestore(to: config)
+        let result = CGCompleteDisplayConfiguration(config, .permanently)
+        DuetooLog.log(
+            "Restored physical pins=\(savedPhysicalPins.count) " +
+            "result=\(result.rawValue)"
+        )
+        ActiveDisplayCatalog.logInventory("after-restore")
+    }
+
+    private func applyRestore(to config: CGDisplayConfigRef) {
+        let pins = savedPhysicalPins
+        let live = ActiveDisplayCatalog.snapshots()
+        let noMirror = CGDirectDisplayID(0)
+        if pins.isEmpty {
+            applyLegacyBuiltInRestore(config: config, noMirror: noMirror)
+            return
+        }
+        for pin in pins {
+            guard let snap = DisplayIdentityPolicy.match(pin: pin, in: live) else {
+                DuetooLog.log(
+                    "Restore pin missing serial=\(pin.serial) " +
+                    "vendor=0x\(String(pin.vendorID, radix: 16))"
+                )
+                continue
+            }
+            let id = CGDirectDisplayID(snap.id)
+            CGConfigureDisplayMirrorOfDisplay(config, id, noMirror)
+            CGConfigureDisplayOrigin(
+                config, id, Int32(pin.originX), Int32(pin.originY)
+            )
+            if pin.isBuiltin,
+               let mode = savedBuiltInMode,
+               let builtIn = savedBuiltInID,
+               id == builtIn {
+                CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
+            }
+        }
+    }
+
+    private func applyLegacyBuiltInRestore(
+        config: CGDisplayConfigRef,
+        noMirror: CGDirectDisplayID
+    ) {
+        guard let builtIn = savedBuiltInID,
+              let mode = savedBuiltInMode,
+              CGDisplayIsBuiltin(builtIn) != 0 else {
+            DuetooLog.log("Skip restore — no pins and no built-in")
+            return
+        }
+        CGConfigureDisplayMirrorOfDisplay(config, builtIn, noMirror)
         if let ox = savedBuiltInOriginX, let oy = savedBuiltInOriginY {
             CGConfigureDisplayOrigin(config, builtIn, ox, oy)
         }
         CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
-        let result = CGCompleteDisplayConfiguration(config, .permanently)
-        DuetooLog.log(
-            "Restored built-in mode \(mode.width)x\(mode.height): \(result.rawValue)"
-        )
-        ActiveDisplayCatalog.logInventory("after-restore")
     }
 
     static func availableDisplays() -> [(id: CGDirectDisplayID, name: String)] {

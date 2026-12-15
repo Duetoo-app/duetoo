@@ -106,9 +106,52 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     func release(deviceId: Data) {
+        let hex = deviceId.map { String(format: "%02x", $0) }.joined()
+        DuetooLog.log(
+            "DisplayPipelineHub.release device=\(hex) " +
+            "remainingBindings=\(binder.readyReceiverCount) " +
+            "pipelines=\(pipelines.count)"
+        )
+        ActiveDisplayCatalog.logInventory("pre-release-\(hex.prefix(8))")
         let result = binder.release(deviceId: deviceId)
         apply(effects: result.effects)
         deviceNames.removeValue(forKey: deviceId)
+        // After a sibling leaves, re-resolve Mirror capture by identity
+        // (main may have moved) and log Extend panel placement for Mostafa.
+        revalidateRemainingCaptureTargets()
+        ActiveDisplayCatalog.logInventory("post-release-\(hex.prefix(8))")
+    }
+
+    /// Temporary diagnostic + recovery: Mirror must track `isMain` by identity
+    /// after arrange; Extend must still sit past the session physical anchor.
+    private func revalidateRemainingCaptureTargets() {
+        let snaps = ActiveDisplayCatalog.snapshots()
+        let mainID = DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps)
+            .map { CGDirectDisplayID($0) }
+        for (sourceId, pipeline) in pipelines {
+            if sourceId.isMirrorSource, let mainID, pipeline.displayID != mainID {
+                DuetooLog.log(
+                    "Mirror capture drift \(sourceId.raw): " +
+                    "stored=\(pipeline.displayID) mainNow=\(mainID) — restarting"
+                )
+                restartCapture(for: sourceId, reason: "main-identity-drift")
+                continue
+            }
+            if !sourceId.isMirrorSource {
+                let bounds = CGDisplayBounds(pipeline.virtualDisplayID)
+                DuetooLog.log(
+                    "Extend placement check \(sourceId.raw) " +
+                    "virtual=\(pipeline.virtualDisplayID) " +
+                    String(
+                        format: "bounds=(%.0f,%.0f %.0fx%.0f)",
+                        bounds.origin.x,
+                        bounds.origin.y,
+                        bounds.size.width,
+                        bounds.size.height
+                    )
+                )
+            }
+        }
     }
 
     func stopAll() async {

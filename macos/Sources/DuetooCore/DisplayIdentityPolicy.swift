@@ -124,4 +124,63 @@ public enum DisplayIdentityPolicy {
     ) -> UInt32? {
         mainDisplay(snapshots)?.id
     }
+
+    /// Frozen physical-display pin used to re-assert HDMI + built-in after
+    /// virtual create/destroy. Match by vendor/product/serial — never index.
+    public struct PhysicalPin: Equatable, Sendable {
+        public var vendorID: UInt32
+        public var productID: UInt32
+        public var serial: UInt32
+        public var originX: Int
+        public var originY: Int
+        public var widthPoints: Int
+        public var heightPoints: Int
+        public var isBuiltin: Bool
+
+        public init(
+            vendorID: UInt32,
+            productID: UInt32,
+            serial: UInt32,
+            originX: Int,
+            originY: Int,
+            widthPoints: Int,
+            heightPoints: Int,
+            isBuiltin: Bool
+        ) {
+            self.vendorID = vendorID
+            self.productID = productID
+            self.serial = serial
+            self.originX = originX
+            self.originY = originY
+            self.widthPoints = widthPoints
+            self.heightPoints = heightPoints
+            self.isBuiltin = isBuiltin
+        }
+    }
+
+    public static func physicalPins(from snapshots: [Snapshot]) -> [PhysicalPin] {
+        physicalDisplays(snapshots).map { snap in
+            PhysicalPin(
+                vendorID: snap.vendorID,
+                productID: snap.productID,
+                serial: snap.serial,
+                originX: snap.originX,
+                originY: snap.originY,
+                widthPoints: snap.widthPoints,
+                heightPoints: snap.heightPoints,
+                isBuiltin: snap.isBuiltin
+            )
+        }
+    }
+
+    public static func match(
+        pin: PhysicalPin,
+        in snapshots: [Snapshot]
+    ) -> Snapshot? {
+        snapshots.first {
+            $0.vendorID == pin.vendorID
+                && $0.productID == pin.productID
+                && $0.serial == pin.serial
+        }
+    }
 }
