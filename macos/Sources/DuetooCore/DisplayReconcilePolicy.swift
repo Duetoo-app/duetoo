@@ -1,29 +1,72 @@
 import Foundation
 
-/// Pure gate for screen-parameter reconcile (Bean #14 cheap fix).
+/// Trailing debounce for screen-parameter reconcile (Bean #14).
 ///
-/// Only while streaming, and not more often than `minInterval`, so System
-/// Settings churn does not thrash CGDisplayConfiguration while idle.
-public enum DisplayReconcileSchedule {
+/// Leading edge runs when idle past `minInterval`. Events during the cooldown
+/// arm a trailing fire so the last state in a burst is not dropped.
+public struct DisplayReconcileDebouncer: Equatable, Sendable {
     public static let minInterval: TimeInterval = 0.35
 
-    /// CGConfigureOption.forSession raw value (keeps CoreGraphics out of Core).
-    public static let forSessionRaw: UInt32 = 1
-    /// CGConfigureOption.permanently raw value.
-    public static let permanentlyRaw: UInt32 = 2
+    public var lastCompletedAt: Date?
+    public var trailingFireAt: Date?
+    public var hasPending: Bool
 
-    /// Prefer session-scoped display configs (do not persist pins across reboot).
-    public static let preferredConfigureOptionRaw: UInt32 = forSessionRaw
+    public init(
+        lastCompletedAt: Date? = nil,
+        trailingFireAt: Date? = nil,
+        hasPending: Bool = false
+    ) {
+        self.lastCompletedAt = lastCompletedAt
+        self.trailingFireAt = trailingFireAt
+        self.hasPending = hasPending
+    }
 
-    public static func shouldRun(
-        isStreaming: Bool,
+    public enum Decision: Equatable, Sendable {
+        case runNow
+        case scheduleTrailing(fireAt: Date)
+        case ignore
+    }
+
+    public mutating func onEvent(
         now: Date,
-        lastRanAt: Date?,
-        minInterval: TimeInterval = minInterval
-    ) -> Bool {
-        guard isStreaming else { return false }
-        guard let lastRanAt else { return true }
-        return now.timeIntervalSince(lastRanAt) >= minInterval
+        isStreaming: Bool,
+        minInterval: TimeInterval = DisplayReconcileDebouncer.minInterval
+    ) -> Decision {
+        guard isStreaming else {
+            hasPending = false
+            trailingFireAt = nil
+            return .ignore
+        }
+        let idle: Bool
+        if let lastCompletedAt {
+            idle = now.timeIntervalSince(lastCompletedAt) >= minInterval
+        } else {
+            idle = true
+        }
+        if idle {
+            trailingFireAt = nil
+            hasPending = false
+            return .runNow
+        }
+        hasPending = true
+        let fireAt = now.addingTimeInterval(minInterval)
+        trailingFireAt = fireAt
+        return .scheduleTrailing(fireAt: fireAt)
+    }
+
+    public mutating func markCompleted(at now: Date) {
+        lastCompletedAt = now
+        hasPending = false
+        trailingFireAt = nil
+    }
+
+    public mutating func onTimer(now: Date) -> Bool {
+        guard hasPending,
+              let fireAt = trailingFireAt,
+              now >= fireAt else {
+            return false
+        }
+        return true
     }
 }
 
