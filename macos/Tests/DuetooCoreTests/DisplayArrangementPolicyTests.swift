@@ -316,6 +316,62 @@ final class DisplayArrangementPolicyTests: XCTestCase {
         )
     }
 
+    /// Mostafa / HDMI-as-main: Mirror attaches with hwMirror=true at (0,0) but
+    /// CGDisplayIsActive is false for the mirror member — must still pass.
+    func test_mirrorAttachment_externalMain_inactiveHardwareMirrorPasses() {
+        // External HDMI 1920x1080 MAIN id=3 @ (0,0); builtin extended.
+        let externalMain = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1920, height: 1080
+        )
+        let builtin = DisplayArrangementPolicy.Rect(
+            x: 1920, y: 98, width: 1512, height: 982
+        )
+        XCTAssertEqual(externalMain.x, 0)
+        XCTAssertEqual(builtin.x, 1920)
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                isActive: false,
+                isHardwareMirrored: true
+            ),
+            "HW mirror of external main is inactive in CG — still OK"
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.panelMatchesPlacement(
+                placement: .hardwareMirrorOfMain,
+                isActive: false,
+                isHardwareMirrored: true
+            )
+        )
+    }
+
+    func test_mirrorAttachment_builtinMain_inactiveHardwareMirrorPasses() {
+        // Built-in as MAIN @ (0,0); mirror member still reports active=false.
+        let builtinMain = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1512, height: 982
+        )
+        XCTAssertEqual(builtinMain.x, 0)
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                isActive: false,
+                isHardwareMirrored: true
+            )
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.panelMatchesPlacement(
+                placement: .hardwareMirrorOfMain,
+                isActive: false,
+                isHardwareMirrored: true
+            )
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                isActive: false,
+                isHardwareMirrored: false
+            ),
+            "inactive + not mirrored is not a successful Mirror attach"
+        )
+    }
+
     func test_physicalPinsPreserved_detectsBuiltinShoveAndMissingHDMI() {
         let pins = [
             DisplayIdentityPolicy.PhysicalPin(

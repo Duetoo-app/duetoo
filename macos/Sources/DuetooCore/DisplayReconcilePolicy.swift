@@ -200,6 +200,10 @@ public enum DisplayReconcilePolicy {
         case rearrange
         case refreshDeviceMenu
         case logInventory
+        /// Drop retained CGVirtualDisplay for a live orphan id.
+        case releaseOrphan(displayID: UInt32)
+        /// Drop every retained virtual still tracked in pendingTeardown.
+        case drainPendingTeardowns
     }
 
     public static func actions(for issues: [Issue]) -> [Action] {
@@ -214,6 +218,24 @@ public enum DisplayReconcilePolicy {
             }
         }
         if needsArrange { out.insert(.rearrange, at: 0) }
+        var releaseIDs = Set<UInt32>()
+        var drainPending = false
+        for issue in issues {
+            switch issue {
+            case .orphanVirtual(let id):
+                releaseIDs.insert(id)
+            case .teardownPending:
+                drainPending = true
+            case .mirrorNotHardwareMirrored, .extendNotIndependent, .missingExpected:
+                break
+            }
+        }
+        if drainPending {
+            out.append(.drainPendingTeardowns)
+        }
+        for id in releaseIDs.sorted() {
+            out.append(.releaseOrphan(displayID: id))
+        }
         return out
     }
 }

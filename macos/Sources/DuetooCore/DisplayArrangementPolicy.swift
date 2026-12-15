@@ -221,13 +221,18 @@ public enum DisplayArrangementPolicy {
         isMirrorSource ? .hardwareMirrorOfMain : .independentExtend
     }
 
-    /// Mirror attachment is correct when active and in a HW mirror set of main
-    /// (cursor cannot travel into a separate desktop).
+    /// Mirror attachment is correct when the panel is in a HW mirror set of
+    /// main (cursor cannot travel into a separate desktop).
+    ///
+    /// Do **not** require `CGDisplayIsActive`: macOS reports mirror *members*
+    /// as inactive whether main is the built-in or an external display. Live
+    /// log (HDMI main): `active=false hwMirror=true bounds=(0,0 …)` was
+    /// rejected every arrange pass when we required active.
     public static func isAcceptableMirrorAttachment(
-        isActive: Bool,
+        isActive _: Bool,
         isHardwareMirrored: Bool
     ) -> Bool {
-        isActive && isHardwareMirrored
+        isHardwareMirrored
     }
 
     /// Independent Extend must stay free of HW mirror; Mirror attachment must
@@ -270,5 +275,5 @@ public enum DisplayArrangementPolicy {
 
     public static let mirrorAttachmentFailureReason =
         "Mirror virtual display was not hardware-mirrored onto main " +
-        "(cursor could leave the built-in into an unseen extended region)"
+        "(cursor could leave the main display into an unseen extended region)"
 }
