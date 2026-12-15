@@ -80,7 +80,7 @@ data class ClientAuthOutput(
 /**
  * Tablet-side pairing / trusted-reconnect state machine (pure).
  */
-@Suppress("LongParameterList")
+@Suppress("LongParameterList", "CyclomaticComplexMethod")
 class ClientAuthMachine(
     private val keys: DeviceKeyStore,
     private val pins: HostPinStore,
@@ -105,9 +105,21 @@ class ClientAuthMachine(
     private var helloSent = false
     private var macAuthenticated = false
     private var awaitingAuthOk = false
+    private var awaitingKeyOffer = false
+    private var awaitingCryptoOn = false
+    private var transportReady = false
+
+    @Volatile
+    private var sessionCrypto: TransportCrypto.SessionCryptoState? = null
+    private var reconnectNonceH: ByteArray? = null
+    private var reconnectHostId: ByteArray? = null
+    private var reconnectHostPub: ByteArray? = null
+    private var offeredEphH: ByteArray? = null
+
+    val isTransportReady: Boolean get() = transportReady
 
     fun start(hello: HelloMessage): ClientAuthOutput {
-        val helloBytes = Handshake.encodeHello(hello.copy(version = 2))
+        val helloBytes = Handshake.encodeHello(hello.copy(version = 3))
         // Build IDENT with commitment to ephC.
         val (ephPriv, ephPub) = ephemeralFactory()
         this.ephPriv = ephPriv
@@ -145,14 +157,19 @@ class ClientAuthMachine(
         )
     }
 
+    @Suppress("CyclomaticComplexMethod")
     fun onControlFrame(frame: AuthFrames.Frame): ClientAuthOutput {
         return when (frame.type) {
             AuthFrames.Type.OFFER -> onOffer(frame.payload)
             AuthFrames.Type.CHALLENGE -> onChallenge(frame.payload)
             AuthFrames.Type.ACCEPT -> onAccept(frame.payload)
             AuthFrames.Type.AUTH_OK -> onAuthOk(frame.payload)
+            AuthFrames.Type.KEY_OFFER -> onKeyOffer(frame.payload)
+            AuthFrames.Type.CRYPTO_ON -> onCryptoOn(frame.payload)
             AuthFrames.Type.PERMISSION_UPDATE -> {
-                permission = frame.payload.firstOrNull()?.toInt()?.and(0xFF)
+                val plain = openControlPayload(frame.type, frame.payload)
+                    ?: return fail("bad sealed PERMISSION_UPDATE")
+                permission = plain.firstOrNull()?.toInt()?.and(0xFF)
                     ?: DevicePermission.VIEW_ONLY
                 ClientAuthOutput(
                     ui = PairingUiState(
@@ -166,7 +183,9 @@ class ClientAuthMachine(
                 )
             }
             AuthFrames.Type.DISPLAY_MODE -> {
-                val notify = AuthFrames.DisplayModeNotify.decode(frame.payload)
+                val plain = openControlPayload(frame.type, frame.payload)
+                    ?: return fail("bad sealed DISPLAY_MODE")
+                val notify = AuthFrames.DisplayModeNotify.decode(plain)
                 if (notify != null) {
                     displayMode = notify.mode
                 }
@@ -186,13 +205,22 @@ class ClientAuthMachine(
                 )
             }
             AuthFrames.Type.SESSION_END -> {
-                val reason = frame.payload.firstOrNull()?.toInt()?.and(0xFF) ?: 0
+                val plain = if (sessionCrypto != null) {
+                    openControlPayload(frame.type, frame.payload)
+                        ?: return fail("bad sealed SESSION_END")
+                } else {
+                    frame.payload
+                }
+                val reason = plain.firstOrNull()?.toInt()?.and(0xFF) ?: 0
                 val message = when (reason) {
                     2 -> "Removed from the host's trusted devices"
                     1 -> "Disconnected by the host"
                     else -> "Disconnected"
                 }
                 state = ClientAuthState.Failed
+                sessionCrypto?.zeroize()
+                sessionCrypto = null
+                transportReady = false
                 ClientAuthOutput(
                     ui = PairingUiState(
                         state = ClientAuthState.Failed,
@@ -225,8 +253,8 @@ class ClientAuthMachine(
     }
 
     fun onHack(config: HandshakeReply.Config): ClientAuthOutput {
-        if (!macAuthenticated) {
-            return fail("HACK before host authentication")
+        if (!macAuthenticated || !transportReady) {
+            return fail("HACK before transport crypto")
         }
         state = ClientAuthState.Approved
         return ClientAuthOutput(
@@ -239,6 +267,29 @@ class ClientAuthMachine(
                 hostAddress = hostAddress
             )
         )
+    }
+
+    fun openVideoFrame(payload: ByteArray): ByteArray? {
+        val crypto = sessionCrypto ?: return null
+        if (payload.size < TransportCrypto.OVERHEAD) return null
+        val nonce = payload.copyOfRange(0, TransportCrypto.NONCE_SIZE)
+        val ct = payload.copyOfRange(TransportCrypto.NONCE_SIZE, payload.size)
+        return try {
+            crypto.open(EncryptedRecordKind.VIDEO, nonce, ct)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun sealTouchPacket(plaintext13: ByteArray): ByteArray? {
+        val crypto = sessionCrypto ?: return null
+        if (!transportReady) return null
+        return try {
+            val (nonce, sealed) = crypto.seal(EncryptedRecordKind.TOUCH, plaintext13)
+            EncryptedRecord.encodeTouch(nonce, sealed)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun cancel(): ClientAuthOutput {
@@ -347,7 +398,11 @@ class ClientAuthMachine(
             challenge.hostId, hostPub, challenge.nonceH,
             ByteArray(65), 0, hostName
         )
+        reconnectNonceH = challenge.nonceH
+        reconnectHostId = challenge.hostId
+        reconnectHostPub = hostPub
         awaitingAuthOk = true
+        awaitingKeyOffer = true
         return ClientAuthOutput(
             framesToSend = listOf(
                 AuthFrames.encode(AuthFrames.Frame(AuthFrames.Type.PROOF, sig))
@@ -396,6 +451,13 @@ class ClientAuthMachine(
             }
         }
         macAuthenticated = true
+        val kRoot = TransportCrypto.rootFromSessionKey(K, T)
+        sessionCrypto = TransportCrypto.SessionCryptoState(
+            TransportCrypto.schedule(kRoot),
+            roleIsHost = false,
+            kRoot = kRoot
+        )
+        awaitingCryptoOn = true
         state = ClientAuthState.Approved
         return ClientAuthOutput(
             ui = PairingUiState(
@@ -403,7 +465,8 @@ class ClientAuthMachine(
                 hostName = offer.hostName,
                 hostAddress = hostAddress,
                 permission = permission,
-                showViewOnlyChip = permission == DevicePermission.VIEW_ONLY
+                showViewOnlyChip = permission == DevicePermission.VIEW_ONLY,
+                message = "Securing connection…"
             )
         )
     }
@@ -416,9 +479,127 @@ class ClientAuthMachine(
         if (payload.size >= 2) {
             permission = payload[0].toInt() and 0xFF
         }
+        // Spec 015: AUTH_OK then KEY_OFFER before CRYPTO_ON / HACK.
+        macAuthenticated = false
+        state = ClientAuthState.WaitingForMac
+        return ClientAuthOutput(
+            ui = PairingUiState(
+                state = ClientAuthState.WaitingForMac,
+                permission = permission,
+                showViewOnlyChip = permission == DevicePermission.VIEW_ONLY,
+                hostName = offer?.hostName.orEmpty(),
+                hostAddress = hostAddress,
+                message = "Securing connection…"
+            )
+        )
+    }
+
+    @Suppress("ReturnCount")
+    private fun onKeyOffer(payload: ByteArray): ClientAuthOutput {
+        if (!awaitingKeyOffer) {
+            return fail("KEY_OFFER unexpected")
+        }
+        val offerFrame = TransportFrames.KeyOffer.decode(payload)
+            ?: return fail("bad KEY_OFFER")
+        val nonceC = nonceC ?: return fail("no nonce")
+        val nonceH = reconnectNonceH ?: return fail("no nonceH")
+        val hostId = reconnectHostId ?: return fail("no hostId")
+        val hostPub = reconnectHostPub ?: return fail("no hostPub")
+        val offerMsg = PairingCrypto.keyOfferMessage(
+            nonceC,
+            nonceH,
+            keys.deviceId(),
+            hostId,
+            offerFrame.ephH
+        )
+        if (!PairingCrypto.verify(hostPub, offerMsg, offerFrame.hostSig)) {
+            return fail("KEY_OFFER signature")
+        }
+        awaitingKeyOffer = false
+        offeredEphH = offerFrame.ephH
+        val (ephPriv, ephPub) = ephemeralFactory()
+        val z = try {
+            PairingCrypto.ecdh(ephPriv, offerFrame.ephH)
+        } catch (_: Exception) {
+            return fail("KEY_OFFER ECDH")
+        }
+        val kRoot = TransportCrypto.rootFromReconnectEcdh(
+            z,
+            nonceC,
+            nonceH,
+            keys.deviceId(),
+            hostId
+        )
+        sessionCrypto = TransportCrypto.SessionCryptoState(
+            TransportCrypto.schedule(kRoot),
+            roleIsHost = false,
+            kRoot = kRoot
+        )
+        awaitingCryptoOn = true
+        macAuthenticated = true
+        val confirmMsg = PairingCrypto.keyConfirmMessage(
+            nonceC,
+            nonceH,
+            keys.deviceId(),
+            hostId,
+            offerFrame.ephH,
+            ephPub
+        )
+        val deviceSig = keys.sign(confirmMsg)
+        val confirm = TransportFrames.KeyConfirm(ephPub, deviceSig).encode()
+        return ClientAuthOutput(
+            framesToSend = listOf(
+                AuthFrames.encode(
+                    AuthFrames.Frame(AuthFrames.Type.KEY_CONFIRM, confirm)
+                )
+            ),
+            ui = PairingUiState(
+                state = ClientAuthState.WaitingForMac,
+                permission = permission,
+                hostName = offer?.hostName.orEmpty(),
+                hostAddress = hostAddress,
+                message = "Securing connection…"
+            )
+        )
+    }
+
+    @Suppress("ReturnCount")
+    private fun onCryptoOn(payload: ByteArray): ClientAuthOutput {
+        if (!awaitingCryptoOn) {
+            return fail("CRYPTO_ON unexpected")
+        }
+        val crypto = sessionCrypto ?: return fail("CRYPTO_ON without keys")
+        val opened = try {
+            crypto.openConfirm(payload)
+        } catch (_: Exception) {
+            return fail("CRYPTO_ON open failed")
+        }
+        val expected = TransportFrames.CryptoOn(
+            TransportCrypto.SUITE_CHACHA,
+            TransportCrypto.ROLE_HOST
+        ).plaintext()
+        if (!PairingCrypto.constantTimeEqual(opened, expected)) {
+            return fail("CRYPTO_ON confirm mismatch")
+        }
+        awaitingCryptoOn = false
+        transportReady = true
         macAuthenticated = true
         state = ClientAuthState.Approved
+        val replyPlain = TransportFrames.CryptoOn(
+            TransportCrypto.SUITE_CHACHA,
+            TransportCrypto.ROLE_DEVICE
+        ).plaintext()
+        val reply = try {
+            crypto.sealConfirm(replyPlain)
+        } catch (_: Exception) {
+            return fail("CRYPTO_ON seal failed")
+        }
         return ClientAuthOutput(
+            framesToSend = listOf(
+                AuthFrames.encode(
+                    AuthFrames.Frame(AuthFrames.Type.CRYPTO_ON, reply)
+                )
+            ),
             ui = PairingUiState(
                 state = ClientAuthState.Approved,
                 permission = permission,
@@ -429,8 +610,26 @@ class ClientAuthMachine(
         )
     }
 
+    private fun openControlPayload(type: Int, payload: ByteArray): ByteArray? {
+        val crypto = sessionCrypto ?: return null
+        val sealed = EncryptedRecord.decodeSealedDautPayload(payload) ?: return null
+        return try {
+            crypto.open(
+                EncryptedRecordKind.CONTROL,
+                sealed.first,
+                sealed.second,
+                type
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun fail(message: String): ClientAuthOutput {
         state = ClientAuthState.Failed
+        sessionCrypto?.zeroize()
+        sessionCrypto = null
+        transportReady = false
         return ClientAuthOutput(
             abort = true,
             ui = PairingUiState(

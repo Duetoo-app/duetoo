@@ -11,6 +11,10 @@ public enum HostSessionState: Equatable, Sendable {
     case pendingApproval
     case acceptSent
     case authenticated
+    /// Spec 015 — trusted reconnect ECDH (KEY_CONFIRM).
+    case awaitingKeyConfirm
+    /// Spec 015 — waiting for peer CRYPTO_ON before HACK/streaming.
+    case awaitingCryptoAck
     case streaming
     case closed
 }
@@ -99,6 +103,7 @@ public final class HostSession {
     public let limits: PairingLimits
 
     private let crypto: PairingCryptoProvider
+    private let aead: AeadCryptoProvider
     private let store: TrustedDeviceStore
     private let policy: PairingPolicy
     private let incoming: IncomingRequestPolicy
@@ -116,12 +121,17 @@ public final class HostSession {
     private var nonceC: Data?
     private var nonceH: Data?
     private var ephHPriv: Data?
+    private var transportEphHPriv: Data?
+    private var transportEphHPub: Data?
     private var devicePub: Data?
     private var identPayload: Data?
     private var offerPayload: Data?
     private var trustOnAccept = true
     private var countedAsUnauth = true
     private var fromTrustedReconnect = false
+    private var sessionCrypto: SessionCryptoState?
+    private var pendingAuthTrusted = false
+    private var hackReply: HandshakeReply?
     /// Live panel toggles applied when a QR_PROOF arrives (FR-088).
     public var qrApprovalPermission: DevicePermission = .viewOnly
     public var qrApprovalRemember: Bool = true
@@ -135,10 +145,18 @@ public final class HostSession {
     }
 
     public var isReady: Bool {
-        state == .streaming || state == .authenticated || state == .acceptSent
+        switch state {
+        case .streaming, .authenticated, .acceptSent,
+             .awaitingKeyConfirm, .awaitingCryptoAck:
+            return true
+        default:
+            return false
+        }
     }
 
-    public var canReceiveVideo: Bool { state == .streaming }
+    public var canReceiveVideo: Bool {
+        state == .streaming && sessionCrypto != nil
+    }
 
     public var isPendingApproval: Bool {
         state == .pendingApproval || state == .awaitingHostDecision
@@ -157,6 +175,7 @@ public final class HostSession {
         sessionToken: ObjectIdentifier,
         identity: HostIdentity,
         crypto: PairingCryptoProvider,
+        aead: AeadCryptoProvider,
         store: TrustedDeviceStore,
         policy: PairingPolicy,
         incoming: IncomingRequestPolicy = IncomingRequestPolicy(),
@@ -171,6 +190,7 @@ public final class HostSession {
         self.sessionToken = sessionToken
         self.identity = identity
         self.crypto = crypto
+        self.aead = aead
         self.store = store
         self.policy = policy
         self.incoming = incoming
@@ -232,6 +252,10 @@ public final class HostSession {
                 output.merge(handlePendingApprovalBytes(now: now))
             case .acceptSent, .authenticated:
                 break
+            case .awaitingKeyConfirm:
+                output.merge(handleKeyConfirm(now: now))
+            case .awaitingCryptoAck:
+                output.merge(handleCryptoAck(now: now))
             case .streaming:
                 output.merge(handleStreamingBytes())
             case .closed:
@@ -240,11 +264,15 @@ public final class HostSession {
             if state == before, buffer.count == beforeCount { break }
             if state == .streaming || state == .acceptSent { break }
         }
-        // QR one-shot: drop pairing-panel event if we already authenticated.
-        if output.events.contains(where: {
-            if case .authenticated = $0 { return true }
-            return false
-        }) {
+        // QR one-shot: drop pairing-panel event once past approval (crypto may
+        // still be finishing — authenticated fires after CRYPTO_ON).
+        if state == .awaitingCryptoAck
+            || state == .awaitingKeyConfirm
+            || state == .streaming
+            || output.events.contains(where: {
+                if case .authenticated = $0 { return true }
+                return false
+            }) {
             output.events.removeAll {
                 if case .needsPairingPanel = $0 { return true }
                 return false
@@ -365,9 +393,13 @@ public final class HostSession {
             try? store.updateDisplayMode(deviceId: deviceId, displayMode: mode)
         }
         guard state == .streaming else { return .empty }
-        return HostSessionOutput(
-            framesToSend: [AuthFrames.encodeDisplayMode(mode)]
-        )
+        guard let frame = encodeControlFrame(
+            type: .displayMode,
+            plaintext: Data([mode.rawValue])
+        ) else {
+            return failCrypto(log: "display mode seal failed")
+        }
+        return HostSessionOutput(framesToSend: [frame])
     }
 
     public func setPermission(_ permission: DevicePermission) -> HostSessionOutput {
@@ -381,17 +413,28 @@ public final class HostSession {
         if previous == .control && permission == .viewOnly {
             events.append(.shouldReleaseMouse)
         }
-        return HostSessionOutput(
-            framesToSend: [AuthFrames.encodePermissionUpdate(permission)],
-            events: events
-        )
+        guard let frame = encodeControlFrame(
+            type: .permissionUpdate,
+            plaintext: Data([permission.rawValue])
+        ) else {
+            return failCrypto(log: "permission seal failed")
+        }
+        return HostSessionOutput(framesToSend: [frame], events: events)
     }
 
     public func disconnect(reason: AuthFrames.SessionEndReason) -> HostSessionOutput {
         guard state != .closed else { return .empty }
         var frames: [Data] = []
-        if state == .streaming || state == .authenticated || state == .acceptSent {
-            frames.append(AuthFrames.encodeSessionEnd(reason))
+        if state == .streaming || state == .authenticated || state == .acceptSent
+            || state == .awaitingCryptoAck || state == .awaitingKeyConfirm {
+            if let frame = encodeControlFrame(
+                type: .sessionEnd,
+                plaintext: Data([reason.rawValue])
+            ) {
+                frames.append(frame)
+            } else if sessionCrypto == nil {
+                frames.append(AuthFrames.encodeSessionEnd(reason))
+            }
         }
         var events: [HostSessionEvent] = [
             .closed(reason: "session end \(reason.rawValue)"),
@@ -400,6 +443,8 @@ public final class HostSession {
         if permission == .control {
             events.append(.shouldReleaseMouse)
         }
+        sessionCrypto?.zeroize()
+        sessionCrypto = nil
         markClosed()
         policy.clearPending(session: sessionToken)
         return HostSessionOutput(
@@ -407,6 +452,41 @@ public final class HostSession {
             events: events,
             closeConnection: true
         )
+    }
+
+    /// Outcome of sealing one Annex-B frame for this session.
+    public enum VideoEncodeOutcome: Equatable, Sendable {
+        case sealed(Data)
+        case dropAndRequestKeyframe
+        case unavailable
+    }
+
+    /// Seal Annex-B into a VIDF packet for this session (FR-013 per-session keys).
+    public func encodeVideoPacket(_ annexB: Data) -> Data? {
+        if case .sealed(let packet) = encodeVideo(annexB) {
+            return packet
+        }
+        return nil
+    }
+
+    /// Seal Annex-B; oversize frames request an IDR instead of silent drop.
+    public func encodeVideo(_ annexB: Data) -> VideoEncodeOutcome {
+        guard state == .streaming, let sessionCrypto else {
+            return .unavailable
+        }
+        do {
+            let sealed = try sessionCrypto.seal(kind: .video, plaintext: annexB)
+            return .sealed(
+                EncryptedRecord.encodeVideo(
+                    nonce: sealed.nonce,
+                    ciphertextAndTag: sealed.ciphertextAndTag
+                )
+            )
+        } catch TransportCryptoError.plaintextRejected {
+            return .dropAndRequestKeyframe
+        } catch {
+            return .unavailable
+        }
     }
 
     public func forgetAndDisconnect(now: UInt64) -> ForgetOutcome {
@@ -714,7 +794,7 @@ public final class HostSession {
         }
         policy.recordSuccess(keys: lockoutKeys())
         fromTrustedReconnect = true
-        return enterAuthenticated(trusted: true, now: now)
+        return beginTrustedKeyExchange(trusted: true, now: now)
     }
 
     private func beginOffer(now: UInt64) -> HostSessionOutput {
@@ -927,26 +1007,211 @@ public final class HostSession {
     }
 
     private func enterAuthenticated(trusted: Bool, now: UInt64) -> HostSessionOutput {
-        guard let hello, let reply = negotiatedReply else {
+        guard hello != nil, let reply = negotiatedReply else {
             return fail(.authFailed, log: "missing hello", now: now)
         }
-        state = .streaming
+        guard let sessionKey else {
+            return fail(.authFailed, log: "missing session key for crypto", now: now)
+        }
+        guard let transcript else {
+            return fail(.authFailed, log: "missing transcript for crypto", now: now)
+        }
+        pendingAuthTrusted = trusted
+        hackReply = reply
         markAuthComplete()
-        var frames: [Data] = []
-        if fromTrustedReconnect {
-            let ok = AuthFrames.AuthOk(permission: permission, trusted: trusted)
-            frames.append(
+        let kRoot = TransportCrypto.rootFromSessionKey(
+            crypto: crypto,
+            sessionKey: sessionKey,
+            transcript: transcript
+        )
+        return installCryptoAndSendConfirm(
+            kRoot: kRoot,
+            log: "CRYPTO_ON sent (first-pair) \(deviceName)",
+            now: now
+        )
+    }
+
+    private func beginTrustedKeyExchange(trusted: Bool, now: UInt64) -> HostSessionOutput {
+        guard hello != nil, negotiatedReply != nil else {
+            return fail(.authFailed, log: "missing hello", now: now)
+        }
+        guard let nonceC, let nonceH, let deviceId else {
+            return fail(.authFailed, log: "missing reconnect transcript", now: now)
+        }
+        pendingAuthTrusted = trusted
+        hackReply = negotiatedReply
+        markAuthComplete()
+        let ephPriv = crypto.generatePrivateKey()
+        guard let ephPub = try? crypto.publicKey(privateKey: ephPriv) else {
+            return fail(.authFailed, log: "transport eph failed", now: now)
+        }
+        let offerMessage = PairingCrypto.keyOfferMessage(
+            nonceC: nonceC,
+            nonceH: nonceH,
+            deviceId: deviceId,
+            hostId: identity.hostId,
+            ephH: ephPub
+        )
+        guard let hostSig = try? crypto.sign(
+            privateKey: identity.privateKey,
+            message: offerMessage
+        ) else {
+            return fail(.authFailed, log: "KEY_OFFER sign failed", now: now)
+        }
+        transportEphHPriv = ephPriv
+        transportEphHPub = ephPub
+        state = .awaitingKeyConfirm
+        let ok = AuthFrames.AuthOk(permission: permission, trusted: trusted)
+        let offer = TransportFrames.KeyOffer(ephH: ephPub, hostSig: hostSig)
+        guard let offerPayload = offer.encode() else {
+            return fail(.authFailed, log: "KEY_OFFER encode failed", now: now)
+        }
+        return HostSessionOutput(
+            framesToSend: [
                 AuthFrames.encode(
                     AuthFrames.Frame(type: .authOk, payload: ok.encode())
+                ),
+                AuthFrames.encode(
+                    AuthFrames.Frame(type: .keyOffer, payload: offerPayload)
                 )
+            ],
+            events: [
+                .securityLog("KEY_OFFER sent \(deviceName)")
+            ]
+        )
+    }
+
+    private func handleKeyConfirm(now: UInt64) -> HostSessionOutput {
+        switch nextDautFrame() {
+        case .needMore:
+            return .empty
+        case .malformed:
+            return fail(
+                .authFailed,
+                log: "malformed DAUT during KEY_CONFIRM from \(remoteAddress)",
+                now: now
+            )
+        case .frame(let frame):
+            guard frame.type == .keyConfirm,
+                  let confirm = TransportFrames.KeyConfirm.decode(frame.payload),
+                  let ephPriv = transportEphHPriv,
+                  let ephHPub = transportEphHPub,
+                  let nonceC,
+                  let nonceH,
+                  let deviceId,
+                  let devicePub else {
+                return fail(.authFailed, log: "bad KEY_CONFIRM", now: now)
+            }
+            let confirmMessage = PairingCrypto.keyConfirmMessage(
+                nonceC: nonceC,
+                nonceH: nonceH,
+                deviceId: deviceId,
+                hostId: identity.hostId,
+                ephH: ephHPub,
+                ephC: confirm.ephC
+            )
+            guard crypto.verify(
+                publicKey: devicePub,
+                message: confirmMessage,
+                signature: confirm.deviceSig
+            ) else {
+                return fail(.authFailed, log: "KEY_CONFIRM signature", now: now)
+            }
+            guard let sharedZ = try? crypto.sharedSecret(
+                privateKey: ephPriv,
+                peerPublicKey: confirm.ephC
+            ) else {
+                return fail(.authFailed, log: "reconnect ECDH failed", now: now)
+            }
+            let kRoot = TransportCrypto.rootFromReconnectEcdh(
+                crypto: crypto,
+                sharedZ: sharedZ,
+                nonceC: nonceC,
+                nonceH: nonceH,
+                deviceId: deviceId,
+                hostId: identity.hostId
+            )
+            transportEphHPriv = nil
+            transportEphHPub = nil
+            return installCryptoAndSendConfirm(
+                kRoot: kRoot,
+                log: "CRYPTO_ON sent (trusted) \(deviceName)",
+                now: now
             )
         }
-        frames.append(Handshake.encodeReply(reply))
+    }
+
+    private func installCryptoAndSendConfirm(
+        kRoot: Data,
+        log: String,
+        now: UInt64
+    ) -> HostSessionOutput {
+        _ = now
+        let schedule = TransportCrypto.schedule(crypto: crypto, kRoot: kRoot)
+        let confirm = TransportCrypto.confirmKeys(crypto: crypto, kRoot: kRoot)
+        sessionCrypto = SessionCryptoState(
+            schedule: schedule,
+            aead: aead,
+            roleIsHost: true,
+            confirmKeys: confirm
+        )
+        state = .awaitingCryptoAck
+        let plain = TransportFrames.CryptoOn(role: TransportFrames.roleHost).plaintext()
+        guard let sealed = try? sessionCrypto?.sealConfirm(plaintext: plain) else {
+            return fail(.authFailed, log: "CRYPTO_ON seal failed", now: now)
+        }
+        return HostSessionOutput(
+            framesToSend: [
+                AuthFrames.encode(
+                    AuthFrames.Frame(type: .cryptoOn, payload: sealed)
+                )
+            ],
+            events: [.securityLog(log)]
+        )
+    }
+
+    private func handleCryptoAck(now: UInt64) -> HostSessionOutput {
+        switch nextDautFrame() {
+        case .needMore:
+            return .empty
+        case .malformed:
+            return fail(
+                .authFailed,
+                log: "malformed DAUT during CRYPTO_ON from \(remoteAddress)",
+                now: now
+            )
+        case .frame(let frame):
+            guard frame.type == .cryptoOn,
+                  let sessionCrypto else {
+                return fail(.authFailed, log: "bad CRYPTO_ON", now: now)
+            }
+            guard let opened = try? sessionCrypto.openConfirm(blob: frame.payload),
+                  let on = TransportFrames.CryptoOn.decodePlaintext(opened) else {
+                return fail(.authFailed, log: "CRYPTO_ON open failed", now: now)
+            }
+            let expected = TransportFrames.CryptoOn(
+                suiteId: TransportFrames.suiteChaCha,
+                role: TransportFrames.roleDevice
+            ).plaintext()
+            guard PairingCrypto.constantTimeEqual(opened, expected) else {
+                _ = on
+                return fail(.authFailed, log: "CRYPTO_ON confirm mismatch", now: now)
+            }
+            return finishCryptoAndStream(now: now)
+        }
+    }
+
+    private func finishCryptoAndStream(now: UInt64) -> HostSessionOutput {
+        _ = now
+        guard let hello, let reply = hackReply ?? negotiatedReply else {
+            return fail(.authFailed, log: "missing hack reply", now: 0)
+        }
+        state = .streaming
         let trigger: AutoStartTrigger = fromTrustedReconnect
             ? .trustedReconnect
             : .codeOrQrApproved
         return HostSessionOutput(
-            framesToSend: frames,
+            framesToSend: [Handshake.encodeReply(reply)],
             events: [
                 .authenticated(
                     hello: hello,
@@ -954,16 +1219,19 @@ public final class HostSession {
                     permission: permission,
                     deviceId: deviceId ?? Data(),
                     name: deviceName,
-                    trusted: trusted,
+                    trusted: pendingAuthTrusted,
                     trigger: trigger
-                )
+                ),
+                .securityLog("transport crypto on \(deviceName)")
             ]
         )
     }
 
     private func handleStreamingBytes() -> HostSessionOutput {
-        // May include DAUT control (ABORT) interleaved; touch packets otherwise.
         var output = HostSessionOutput()
+        guard let sessionCrypto else {
+            return failCrypto(log: "streaming without crypto")
+        }
         while true {
             if buffer.count >= 4 {
                 let magic = readMagic(buffer)
@@ -980,20 +1248,107 @@ public final class HostSession {
                     case .frame(let frame, let consumed):
                         buffer.removeFirst(consumed)
                         if frame.type == .abort {
+                            // Decision 5: cleartext ABORT after CRYPTO_ON is rejected.
+                            guard let sealed = EncryptedRecord.decodeSealedDautPayload(
+                                frame.payload
+                            ) else {
+                                return failCrypto(log: "cleartext ABORT after CRYPTO_ON")
+                            }
+                            do {
+                                _ = try sessionCrypto.open(
+                                    kind: .control,
+                                    nonce: sealed.nonce,
+                                    ciphertextAndTag: sealed.ciphertextAndTag,
+                                    dautType: frame.type.rawValue
+                                )
+                            } catch {
+                                return failCrypto(log: "abort open failed")
+                            }
                             return disconnect(reason: .disconnectedByMac)
+                        }
+                        guard let sealed = EncryptedRecord.decodeSealedDautPayload(
+                            frame.payload
+                        ) else {
+                            return failCrypto(log: "cleartext control after CRYPTO_ON")
+                        }
+                        do {
+                            _ = try sessionCrypto.open(
+                                kind: .control,
+                                nonce: sealed.nonce,
+                                ciphertextAndTag: sealed.ciphertextAndTag,
+                                dautType: frame.type.rawValue
+                            )
+                        } catch {
+                            return failCrypto(log: "control open failed")
                         }
                         continue
                     }
                 }
+                if magic == EncryptedRecord.etchMagic {
+                    switch EncryptedRecord.decode(buffer) {
+                    case .needMore:
+                        return output
+                    case .reject:
+                        return failCrypto(log: "bad ETCH")
+                    case .touch(let nonce, let ct, let consumed):
+                        buffer.removeFirst(consumed)
+                        do {
+                            let plain = try sessionCrypto.open(
+                                kind: .touch,
+                                nonce: nonce,
+                                ciphertextAndTag: ct
+                            )
+                            let parsed = TouchPackets.parse(plain)
+                            let allowed = InputGate.filter(
+                                parsed.events,
+                                permission: permission
+                            )
+                            output.touches.append(contentsOf: allowed)
+                        } catch {
+                            return failCrypto(log: "touch open failed")
+                        }
+                        continue
+                    case .video:
+                        return failCrypto(log: "unexpected VIDF inbound")
+                    }
+                }
+                // Cleartext 13-byte touch after CRYPTO_ON is rejected (FR-002).
+                if buffer.count >= TouchPackets.size {
+                    return failCrypto(log: "cleartext touch after CRYPTO_ON")
+                }
             }
             break
         }
-        let parsed = TouchPackets.parse(buffer)
-        buffer = parsed.leftover
-        let allowed = InputGate.filter(parsed.events, permission: permission)
-        // Consume all parsed events' bytes even when dropping (view-only).
-        output.touches = allowed
         return output
+    }
+
+    private func encodeControlFrame(
+        type: AuthFrames.FrameType,
+        plaintext: Data
+    ) -> Data? {
+        if let sessionCrypto {
+            do {
+                let sealed = try sessionCrypto.seal(
+                    kind: .control,
+                    plaintext: plaintext,
+                    dautType: type.rawValue
+                )
+                let payload = EncryptedRecord.encodeSealedDautPayload(
+                    nonce: sealed.nonce,
+                    ciphertextAndTag: sealed.ciphertextAndTag
+                )
+                return AuthFrames.encode(AuthFrames.Frame(type: type, payload: payload))
+            } catch {
+                return nil
+            }
+        }
+        return AuthFrames.encode(AuthFrames.Frame(type: type, payload: plaintext))
+    }
+
+    private func failCrypto(log: String) -> HostSessionOutput {
+        sessionCrypto?.zeroize()
+        sessionCrypto = nil
+        return failCloseHerr(code: AuthFrames.HerrCode.authFailed.rawValue, log: log, now: 0)
     }
 
     private func tickTimeout(now: UInt64) -> HostSessionOutput {
@@ -1201,7 +1556,17 @@ public final class HostSession {
             releaseUnauth(remoteAddress)
             countedAsUnauth = false
         }
+        sessionCrypto?.zeroize()
+        sessionCrypto = nil
         state = .closed
+    }
+
+    /// Spec 015 — sealed DISPLAY_MODE notify for NetworkServer after crypto on.
+    public func sealedDisplayModeNotify() -> Data? {
+        encodeControlFrame(
+            type: .displayMode,
+            plaintext: Data([displayMode.rawValue])
+        )
     }
 
     private func markAuthComplete() {

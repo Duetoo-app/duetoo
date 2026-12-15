@@ -46,7 +46,7 @@ final class TouchPacketTests: XCTestCase {
 
     func testHelloAndATouchInTheSameBuffer() {
         let hello = HelloMessage(
-            version: 2,
+            version: 3,
             widthPx: 1920,
             heightPx: 1200,
             densityDpi: 220,

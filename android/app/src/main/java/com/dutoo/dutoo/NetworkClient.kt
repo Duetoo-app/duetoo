@@ -98,7 +98,7 @@ class NetworkClient(
             scannedQr = scannedQr
         )
         auth = machine
-        val start = machine.start(hello.copy(version = 2))
+        val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
             pairingUi = it
@@ -157,7 +157,9 @@ class NetworkClient(
                 }
                 if (configured) {
                     for (video in demux.videoFrames) {
-                        onVideoFrame(video)
+                        val plain = machine.openVideoFrame(video)
+                            ?: throw java.io.IOException("video decrypt failed")
+                        onVideoFrame(plain)
                     }
                 }
             } catch (e: SocketTimeoutException) {
@@ -220,7 +222,8 @@ class NetworkClient(
             buffer.putFloat(event.y)
             buffer.putFloat(event.pressure)
 
-            outputStream?.write(buffer.array())
+            val sealed = auth?.sealTouchPacket(buffer.array()) ?: return
+            outputStream?.write(sealed)
             outputStream?.flush()
         } catch (e: Exception) {
             // Ignore send errors

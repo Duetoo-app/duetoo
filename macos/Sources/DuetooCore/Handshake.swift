@@ -100,7 +100,7 @@ public enum ChosenProfile: Equatable {
 }
 
 public enum Handshake {
-    public static let version: UInt16 = 2
+    public static let version: UInt16 = 3
     public static let helloMagic: UInt32 = 0x48454C4F
     public static let ackMagic: UInt32 = 0x4841434B
     public static let errorMagic: UInt32 = 0x48455252

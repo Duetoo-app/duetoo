@@ -33,6 +33,8 @@ object PairingCrypto {
     val QR_KEY = "DUETOO-v2/qr-key".toByteArray()
     val QR_PROOF = "DUETOO-v2/qr-proof".toByteArray()
     val HOST_FP = "DUETOO-v2/host-fp".toByteArray()
+    val KEY_OFFER = "DUETOO-v3/key-offer".toByteArray()
+    val KEY_CONFIRM = "DUETOO-v3/key-confirm".toByteArray()
 
     fun sha256(vararg parts: ByteArray): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256")
@@ -52,7 +54,9 @@ object PairingCrypto {
         info: ByteArray,
         length: Int = 32
     ): ByteArray {
-        val prk = hmacSha256(salt, ikm)
+        // RFC 5869: empty salt → HashLen zeros (JCA rejects empty SecretKeySpec).
+        val effectiveSalt = if (salt.isEmpty()) ByteArray(32) else salt
+        val prk = hmacSha256(effectiveSalt, ikm)
         var t = ByteArray(0)
         var okm = ByteArray(0)
         var counter = 1
@@ -162,6 +166,33 @@ object PairingCrypto {
     /** 128-bit fingerprint of the host identity public key. */
     fun hostFingerprint(hostPub: ByteArray): ByteArray =
         sha256(HOST_FP, hostPub).copyOf(16)
+
+    fun keyOfferMessage(
+        nonceC: ByteArray,
+        nonceH: ByteArray,
+        deviceId: ByteArray,
+        hostId: ByteArray,
+        ephH: ByteArray
+    ): ByteArray = KEY_OFFER + nonceC + nonceH + deviceId + hostId + ephH
+
+    @Suppress("LongParameterList")
+    fun keyConfirmMessage(
+        nonceC: ByteArray,
+        nonceH: ByteArray,
+        deviceId: ByteArray,
+        hostId: ByteArray,
+        ephH: ByteArray,
+        ephC: ByteArray
+    ): ByteArray = KEY_CONFIRM + nonceC + nonceH + deviceId + hostId + ephH + ephC
+
+    fun constantTimeEqual(left: ByteArray, right: ByteArray): Boolean {
+        if (left.size != right.size) return false
+        var diff = 0
+        for (i in left.indices) {
+            diff = diff or (left[i].toInt() xor right[i].toInt())
+        }
+        return diff == 0
+    }
 
     fun randomBytes(count: Int): ByteArray {
         val out = ByteArray(count)
