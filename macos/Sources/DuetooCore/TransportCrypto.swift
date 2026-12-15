@@ -251,22 +251,22 @@ public struct TrafficKeySchedule: Equatable, Sendable {
     /// Overwrite key material in place (best-effort wipe).
     public mutating func zeroize() {
         keyHostToDevice.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
         keyDeviceToHost.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
         nonceSaltHostToDevice.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
         nonceSaltDeviceToHost.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
@@ -426,12 +426,12 @@ public final class SessionCryptoState {
     public func zeroize() {
         schedule.zeroize()
         confirmSendKey.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
         confirmRecvKey.withUnsafeMutableBytes { raw in
-            if let base = raw.baseAddress, raw.count > 0 {
+            if let base = raw.baseAddress, !raw.isEmpty {
                 memset(base, 0, raw.count)
             }
         }
