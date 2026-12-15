@@ -38,4 +38,17 @@ final class DisplaySettleTests: XCTestCase {
         XCTAssertTrue(ok)
         XCTAssertEqual(ticks, 1)
     }
+
+    /// RunLoop pump on main lets nested GCD main work run (Bean Round 6).
+    func test_wait_onMainPumpsRunLoopAllowingNestedWork() {
+        let exp = expectation(description: "nested main work")
+        var nested = false
+        DispatchQueue.main.async {
+            nested = true
+            exp.fulfill()
+        }
+        DisplaySettle.wait(0.2)
+        wait(for: [exp], timeout: 0.5)
+        XCTAssertTrue(nested)
+    }
 }

@@ -208,6 +208,20 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             onAlert("Failed to create virtual display for \(name): \(detail)")
             return
         }
+        // Create settles on the main RunLoop — release can defer-remove the
+        // panel before we get here; never start a pipeline on a gone virtual.
+        let stillOwned = virtualDisplayManager.displayID(for: sourceId.raw)
+            .map { UInt32($0) }
+        guard DisplayPipelineAcquirePolicy.shouldStartPipeline(
+            createdDisplayID: UInt32(displayID),
+            stillOwnedDisplayID: stillOwned
+        ) else {
+            DuetooLog.log(
+                "Abort pipeline for \(name): virtual id=\(displayID) " +
+                "no longer owned after create (released mid-settle)"
+            )
+            return
+        }
         // Mirror: capture the main workspace display (may be HDMI when it is
         // main — Spec 013 interaction). Virtual panel stays for Displays list.
         // Extend: capture the Duetoo virtual panel (vendor 0x544F).

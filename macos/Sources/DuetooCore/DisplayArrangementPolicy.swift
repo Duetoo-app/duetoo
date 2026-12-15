@@ -221,17 +221,54 @@ public enum DisplayArrangementPolicy {
         isMirrorSource ? .hardwareMirrorOfMain : .independentExtend
     }
 
+    /// Points of slack for HW-mirror bounds compare (rounding / timing).
+    public static let mirrorBoundsTolerancePoints: Int = 2
+
     /// Mirror attachment is correct when the panel mirrors the **main**
-    /// display id (`CGDisplayMirrorsDisplay`) and shares that main display's
-    /// bounds. Do not use `CGDisplayIsActive` (mirror members are inactive)
-    /// or a bare `CGDisplayIsInHWMirrorSet` bit (too loose — Bean Round 5).
+    /// display id (`CGDisplayMirrorsDisplay`) and matches that main display's
+    /// bounds within `mirrorBoundsTolerancePoints`. Do not use
+    /// `CGDisplayIsActive` (mirror members are inactive) or a bare
+    /// `CGDisplayIsInHWMirrorSet` bit (too loose — Bean Round 5 / 6 D1).
     public static func isAcceptableMirrorAttachment(
         mirrorsDisplayID: UInt32,
         mainDisplayID: UInt32,
         panelBounds: Rect,
         mainBounds: Rect
     ) -> Bool {
-        mirrorsDisplayID == mainDisplayID && panelBounds == mainBounds
+        mirrorsDisplayID == mainDisplayID
+            && boundsMatchWithinTolerance(panelBounds, mainBounds)
+    }
+
+    public static func boundsMatchWithinTolerance(
+        _ lhs: Rect,
+        _ rhs: Rect,
+        tolerance: Int = mirrorBoundsTolerancePoints
+    ) -> Bool {
+        abs(lhs.x - rhs.x) <= tolerance
+            && abs(lhs.y - rhs.y) <= tolerance
+            && abs(lhs.width - rhs.width) <= tolerance
+            && abs(lhs.height - rhs.height) <= tolerance
+    }
+
+    /// Loggable summary for every Mirror arrange pass (Bean Round 6 D1).
+    public static func mirrorAttachmentDiagnostic(
+        mirrorsDisplayID: UInt32,
+        mainDisplayID: UInt32,
+        panelBounds: Rect,
+        mainBounds: Rect
+    ) -> String {
+        let ok = isAcceptableMirrorAttachment(
+            mirrorsDisplayID: mirrorsDisplayID,
+            mainDisplayID: mainDisplayID,
+            panelBounds: panelBounds,
+            mainBounds: mainBounds
+        )
+        return "mirrorAttach ok=\(ok) mirrors=\(mirrorsDisplayID) " +
+            "main=\(mainDisplayID) " +
+            "panelBounds=(\(panelBounds.x),\(panelBounds.y) " +
+            "\(panelBounds.width)x\(panelBounds.height)) " +
+            "mainBounds=(\(mainBounds.x),\(mainBounds.y) " +
+            "\(mainBounds.width)x\(mainBounds.height))"
     }
 
     /// Independent Extend must stay free of HW mirror; Mirror attachment must

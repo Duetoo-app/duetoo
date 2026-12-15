@@ -389,6 +389,45 @@ final class DisplayArrangementPolicyTests: XCTestCase {
         )
     }
 
+    func test_mirrorAttachment_allowsSmallBoundsTolerance() {
+        let mainID: UInt32 = 3
+        let main = DisplayArrangementPolicy.Rect(
+            x: 0, y: 0, width: 1920, height: 1080
+        )
+        let near = DisplayArrangementPolicy.Rect(
+            x: 1, y: -1, width: 1920, height: 1080
+        )
+        let far = DisplayArrangementPolicy.Rect(
+            x: 8, y: 0, width: 1920, height: 1080
+        )
+        XCTAssertTrue(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                mirrorsDisplayID: mainID,
+                mainDisplayID: mainID,
+                panelBounds: near,
+                mainBounds: main
+            )
+        )
+        XCTAssertFalse(
+            DisplayArrangementPolicy.isAcceptableMirrorAttachment(
+                mirrorsDisplayID: mainID,
+                mainDisplayID: mainID,
+                panelBounds: far,
+                mainBounds: main
+            )
+        )
+        let diag = DisplayArrangementPolicy.mirrorAttachmentDiagnostic(
+            mirrorsDisplayID: mainID,
+            mainDisplayID: mainID,
+            panelBounds: far,
+            mainBounds: main
+        )
+        XCTAssertTrue(diag.contains("mirrors=\(mainID)"))
+        XCTAssertTrue(diag.contains("main=\(mainID)"))
+        XCTAssertTrue(diag.contains("panelBounds="))
+        XCTAssertTrue(diag.contains("mainBounds="))
+    }
+
     func test_physicalPinsPreserved_detectsBuiltinShoveAndMissingHDMI() {
         let pins = [
             DisplayIdentityPolicy.PhysicalPin(

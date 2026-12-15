@@ -1,0 +1,56 @@
+import Foundation
+
+/// Serializes virtual-display create against remove / reconcile / nested create.
+///
+/// `DisplaySettle.wait` pumps the main RunLoop, so GCD main work (hub release,
+/// second acquire, trailing reconcile) can re-enter `VirtualDisplayManager`
+/// mid-create. An in-progress create must defer those ops until it finishes
+/// (Bean Round 6).
+public final class VirtualDisplayOperationGate: @unchecked Sendable {
+    public enum DeferredOperation: Equatable, Sendable {
+        case create(
+            key: String,
+            name: String,
+            width: Int,
+            height: Int,
+            scale: Int
+        )
+        case remove(key: String)
+        case removeAll
+        case reconcile
+    }
+
+    private var createInProgress = false
+    private var deferred: [DeferredOperation] = []
+
+    public init() {}
+
+    public var isCreateInProgress: Bool { createInProgress }
+    public var deferredOperations: [DeferredOperation] { deferred }
+
+    /// Begin an exclusive create. Returns `false` when one is already running
+    /// (caller should enqueue via `deferIfBusy` instead of nesting).
+    @discardableResult
+    public func beginCreate() -> Bool {
+        if createInProgress { return false }
+        createInProgress = true
+        return true
+    }
+
+    /// End the exclusive create and return ops that arrived while busy.
+    public func endCreate() -> [DeferredOperation] {
+        createInProgress = false
+        let pending = deferred
+        deferred.removeAll()
+        return pending
+    }
+
+    /// When create is in progress, enqueue `op` and return `true` (do not run
+    /// it now). When idle, return `false` (caller runs immediately).
+    @discardableResult
+    public func deferIfBusy(_ op: DeferredOperation) -> Bool {
+        guard createInProgress else { return false }
+        deferred.append(op)
+        return true
+    }
+}

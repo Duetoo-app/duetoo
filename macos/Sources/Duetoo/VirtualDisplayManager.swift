@@ -30,11 +30,15 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     private var savedPhysicalPins: [DisplayIdentityPolicy.PhysicalPin] = []
     /// Per-id teardown ledger + retains until reconcile drain (Bean Round 5).
     private let teardown = VirtualDisplayTeardownController()
+    /// Defers remove / reconcile / nested create while create settles
+    /// (Bean Round 6 — RunLoop re-entrancy).
+    private let ops = VirtualDisplayOperationGate()
     private var nextSerial: UInt32 = 1
     private var lastDestroyAt: Date?
 
     var pendingTeardownKeys: Set<String> { teardown.pendingKeys }
     var pendingTeardownIDs: Set<UInt32> { teardown.pendingIDs }
+    var isCreateInProgress: Bool { ops.isCreateInProgress }
 
     deinit { removeAllDisplays() }
 
@@ -71,7 +75,43 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         height: Int,
         scale: Int
     ) -> VirtualDisplayCreateResult {
-        removeDisplay(key: key)
+        if !ops.beginCreate() {
+            _ = ops.deferIfBusy(
+                .create(
+                    key: key,
+                    name: name,
+                    width: width,
+                    height: height,
+                    scale: scale
+                )
+            )
+            DuetooLog.log(
+                "Virtual display create deferred — already in progress " +
+                "key=\(key)"
+            )
+            return .failed("create already in progress")
+        }
+        let result = performCreateDisplayDetailed(
+            key: key,
+            name: name,
+            width: width,
+            height: height,
+            scale: scale
+        )
+        let deferred = ops.endCreate()
+        runDeferredOperations(deferred)
+        return result
+    }
+
+    private func performCreateDisplayDetailed(
+        key: String,
+        name: String,
+        width: Int,
+        height: Int,
+        scale: Int
+    ) -> VirtualDisplayCreateResult {
+        // Same-key replace is part of create — not an external remove.
+        removeDisplayNow(key: key)
         settleAfterDestroyIfNeeded()
         if panels.isEmpty { rememberBuiltInMode() }
         let first = attemptCreate(
@@ -89,13 +129,18 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         // Thread.sleep on main (blocks teardown — Bean Round 5).
         teardown.drainPendingRetains()
         DisplaySettle.wait(0.55)
-        return attemptCreate(
+        let second = attemptCreate(
             key: key,
             name: name,
             width: width,
             height: height,
             scale: scale
         )
+        if second.displayID == nil {
+            // Both attempts failed — release promptly (Bean Round 6 NB5).
+            teardown.drainPendingRetains()
+        }
+        return second
     }
 
     private func attemptCreate(
@@ -217,18 +262,26 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     func removeDisplay(key: String) {
+        if ops.deferIfBusy(.remove(key: key)) {
+            DuetooLog.log(
+                "Virtual display remove deferred during create key=\(key)"
+            )
+            return
+        }
+        removeDisplayNow(key: key)
+    }
+
+    private func removeDisplayNow(key: String) {
         // Drain retains for this key's pending ids before replacing the panel.
         for id in teardown.pendingIDs where teardown.ledger.key(for: id) == key {
             _ = teardown.release(displayID: id)
         }
         guard let removed = panels.removeValue(forKey: key) else { return }
-        teardown.trackFailure(
+        // Intentional remove: ledger only — no dead retain+release (Bean R6).
+        teardown.trackPending(
             displayID: removed.displayID,
-            key: key,
-            retain: removed.virtualDisplay as AnyObject
+            key: key
         )
-        // Explicit drain starts WS teardown while keeping id in the ledger.
-        _ = teardown.release(displayID: removed.displayID)
         lastDestroyAt = Date()
         DuetooLog.log(
             "Removing virtual display [\(key)] id=\(removed.displayID) " +
@@ -236,6 +289,7 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         )
         if panels.isEmpty {
             restoreBuiltInMode()
+            pruneConfirmedTeardowns()
         } else {
             DisplaySettle.wait(0.2)
             _ = arrangeAsIndependentPanels(forceReplace: true)
@@ -243,13 +297,20 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     func removeAllDisplays() {
+        if ops.deferIfBusy(.removeAll) {
+            DuetooLog.log("Virtual display removeAll deferred during create")
+            return
+        }
+        removeAllDisplaysNow()
+    }
+
+    private func removeAllDisplaysNow() {
         let keys = Array(panels.keys)
         for key in keys {
             if let removed = panels.removeValue(forKey: key) {
-                teardown.trackFailure(
+                teardown.trackPending(
                     displayID: removed.displayID,
-                    key: key,
-                    retain: removed.virtualDisplay as AnyObject
+                    key: key
                 )
             }
         }
@@ -259,6 +320,8 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             DuetooLog.log("Removing all virtual displays (\(keys.count))")
             restoreBuiltInMode()
         }
+        // Idle prune so pending entries do not linger until next stream.
+        pruneConfirmedTeardowns()
     }
 
     var expectedReconcilePanels: [DisplayReconcilePolicy.ExpectedPanel] {
@@ -300,6 +363,14 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     /// Extend placement + physical pins). Returns reconcile issues.
     @discardableResult
     func reconcileAfterReconfiguration() -> [DisplayReconcilePolicy.Issue] {
+        if ops.deferIfBusy(.reconcile) {
+            DuetooLog.log("Reconcile deferred during virtual create")
+            return []
+        }
+        return reconcileAfterReconfigurationNow()
+    }
+
+    private func reconcileAfterReconfigurationNow() -> [DisplayReconcilePolicy.Issue] {
         pruneConfirmedTeardowns()
         let mainID = ActiveDisplayCatalog.mirrorCaptureID()
         let mainBoundsCG = CGDisplayBounds(mainID)
@@ -323,6 +394,29 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
             issues: issues
         )
         return issues
+    }
+
+    private func runDeferredOperations(
+        _ deferred: [VirtualDisplayOperationGate.DeferredOperation]
+    ) {
+        for op in deferred {
+            switch op {
+            case let .create(key, name, width, height, scale):
+                _ = createDisplayDetailed(
+                    key: key,
+                    name: name,
+                    width: width,
+                    height: height,
+                    scale: scale
+                )
+            case .remove(let key):
+                removeDisplay(key: key)
+            case .removeAll:
+                removeAllDisplays()
+            case .reconcile:
+                _ = reconcileAfterReconfiguration()
+            }
+        }
     }
 
     private func pruneConfirmedTeardowns() {

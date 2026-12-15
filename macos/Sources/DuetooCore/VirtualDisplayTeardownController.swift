@@ -26,6 +26,12 @@ public final class VirtualDisplayTeardownController: @unchecked Sendable {
         }
     }
 
+    /// Ledger-only tracking (intentional remove / Stop). No retain — the
+    /// caller has already dropped the CGVirtualDisplay (Bean Round 6 D-dead).
+    public func trackPending(displayID: UInt32, key: String) {
+        ledger.track(displayID: displayID, key: key)
+    }
+
     /// Track an already-dropped orphan id until it leaves the online list.
     public func trackOrphan(displayID: UInt32, key: String? = nil) {
         guard !ledger.isPending(displayID: displayID) else { return }

@@ -217,21 +217,24 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         switch panel.placement {
         case .hardwareMirrorOfMain:
             let mainBounds = CGDisplayBounds(mirrorTarget)
+            let panelRect = DisplayArrangementPolicy.Rect(
+                x: Int(bounds.origin.x),
+                y: Int(bounds.origin.y),
+                width: Int(bounds.size.width),
+                height: Int(bounds.size.height)
+            )
+            let mainRect = DisplayArrangementPolicy.Rect(
+                x: Int(mainBounds.origin.x),
+                y: Int(mainBounds.origin.y),
+                width: Int(mainBounds.size.width),
+                height: Int(mainBounds.size.height)
+            )
+            let mirrors = CGDisplayMirrorsDisplay(panel.displayID)
             return DisplayArrangementPolicy.isAcceptableMirrorAttachment(
-                mirrorsDisplayID: CGDisplayMirrorsDisplay(panel.displayID),
+                mirrorsDisplayID: mirrors,
                 mainDisplayID: mirrorTarget,
-                panelBounds: DisplayArrangementPolicy.Rect(
-                    x: Int(bounds.origin.x),
-                    y: Int(bounds.origin.y),
-                    width: Int(bounds.size.width),
-                    height: Int(bounds.size.height)
-                ),
-                mainBounds: DisplayArrangementPolicy.Rect(
-                    x: Int(mainBounds.origin.x),
-                    y: Int(mainBounds.origin.y),
-                    width: Int(mainBounds.size.width),
-                    height: Int(mainBounds.size.height)
-                )
+                panelBounds: panelRect,
+                mainBounds: mainRect
             )
         case .independentExtend:
             let panelRect = DisplayArrangementPolicy.Rect(
@@ -292,6 +295,20 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
             log: log
         )
         let result = CGCompleteDisplayConfiguration(config, option)
+        logPlaceResults(
+            panels: panels,
+            mirrorTarget: mirrorTarget,
+            configResult: result.rawValue,
+            log: log
+        )
+    }
+
+    private static func logPlaceResults(
+        panels: [PanelRef],
+        mirrorTarget: CGDirectDisplayID,
+        configResult: Int32,
+        log: (String) -> Void
+    ) {
         for panel in panels {
             // Poll mirror attachment — a single immediate read is often stale.
             if panel.placement == .hardwareMirrorOfMain {
@@ -309,7 +326,27 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                     format: "(%.0f,%.0f) result=%d",
                     final.origin.x,
                     final.origin.y,
-                    result.rawValue
+                    configResult
+                )
+            )
+            guard panel.placement == .hardwareMirrorOfMain else { continue }
+            let mainBounds = CGDisplayBounds(mirrorTarget)
+            log(
+                DisplayArrangementPolicy.mirrorAttachmentDiagnostic(
+                    mirrorsDisplayID: mirrors,
+                    mainDisplayID: mirrorTarget,
+                    panelBounds: DisplayArrangementPolicy.Rect(
+                        x: Int(final.origin.x),
+                        y: Int(final.origin.y),
+                        width: Int(final.size.width),
+                        height: Int(final.size.height)
+                    ),
+                    mainBounds: DisplayArrangementPolicy.Rect(
+                        x: Int(mainBounds.origin.x),
+                        y: Int(mainBounds.origin.y),
+                        width: Int(mainBounds.size.width),
+                        height: Int(mainBounds.size.height)
+                    )
                 )
             )
         }

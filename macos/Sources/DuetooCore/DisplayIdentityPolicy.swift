@@ -101,10 +101,12 @@ public enum DisplayIdentityPolicy {
         snapshots.first { $0.role == .builtin }
     }
 
+    /// Physical main workspace only — never a Duetoo virtual, even if an
+    /// online mirror member reports `isMain` (Bean Round 6 D2).
     public static func mainDisplay(
         _ snapshots: [Snapshot]
     ) -> Snapshot? {
-        snapshots.first { $0.isMain }
+        snapshots.first { $0.isMain && $0.role != .duetooVirtual }
     }
 
     /// Right edge of the physical desktop (built-in + HDMI). Panels should

@@ -75,6 +75,30 @@ final class DisplayIdentityPolicyTests: XCTestCase {
         XCTAssertEqual(DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps), 3)
     }
 
+    /// Online mirror members can report isMain; never capture a Duetoo virtual.
+    func test_mainDisplay_excludesDuetooVirtualEvenIfMarkedMain() {
+        let snaps = [
+            snap(
+                id: 41, main: true, builtin: false,
+                vendor: 0x544F, product: 0x4455, x: 0, w: 1920
+            ),
+            snap(
+                id: 3, main: true, builtin: false,
+                vendor: 0x410C, product: 0xC330, x: 0, w: 1920
+            ),
+            snap(
+                id: 1, main: false, builtin: true,
+                vendor: 0x0610, product: 0xA059, x: 1920, w: 1512
+            ),
+        ]
+        XCTAssertEqual(DisplayIdentityPolicy.mainDisplay(snaps)?.id, 3)
+        XCTAssertEqual(DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps), 3)
+        XCTAssertNotEqual(
+            DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps),
+            41
+        )
+    }
+
     func test_physicalPins_matchByVendorProductSerialNotIndex() {
         let snaps = [
             snap(
