@@ -28,17 +28,28 @@ public final class VirtualDisplayOperationGate: @unchecked Sendable {
     public var isCreateInProgress: Bool { createInProgress }
     public var deferredOperations: [DeferredOperation] { deferred }
 
-    /// Begin an exclusive create. Returns `false` when one is already running
-    /// (caller should enqueue via `deferIfBusy` instead of nesting).
+    /// Begin an exclusive create/wait session. Returns `false` when one is
+    /// already running (caller returns `.busy` or `deferIfBusy`).
     @discardableResult
     public func beginCreate() -> Bool {
+        beginExclusive()
+    }
+
+    /// Exclusive session for any RunLoop-waiting op (create, remove settle,
+    /// reconcile arrange — Bean Round 7 NB1).
+    @discardableResult
+    public func beginExclusive() -> Bool {
         if createInProgress { return false }
         createInProgress = true
         return true
     }
 
-    /// End the exclusive create and return ops that arrived while busy.
+    /// End the exclusive session and return ops that arrived while busy.
     public func endCreate() -> [DeferredOperation] {
+        endExclusive()
+    }
+
+    public func endExclusive() -> [DeferredOperation] {
         createInProgress = false
         let pending = deferred
         deferred.removeAll()

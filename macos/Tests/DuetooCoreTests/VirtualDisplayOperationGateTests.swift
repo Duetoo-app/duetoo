@@ -14,34 +14,11 @@ final class VirtualDisplayOperationGateTests: XCTestCase {
         XCTAssertTrue(gate.deferredOperations.isEmpty)
     }
 
-    func test_secondCreateDuringCreate_isDeferred() {
+    func test_secondCreateDuringCreate_beginFails() {
         let gate = VirtualDisplayOperationGate()
         XCTAssertTrue(gate.beginCreate())
         XCTAssertFalse(gate.beginCreate(), "nested create must not begin")
-        XCTAssertTrue(
-            gate.deferIfBusy(
-                .create(
-                    key: "extend-a",
-                    name: "A",
-                    width: 100,
-                    height: 100,
-                    scale: 2
-                )
-            )
-        )
-        let pending = gate.endCreate()
-        XCTAssertEqual(
-            pending,
-            [
-                .create(
-                    key: "extend-a",
-                    name: "A",
-                    width: 100,
-                    height: 100,
-                    scale: 2
-                ),
-            ]
-        )
+        XCTAssertEqual(gate.endCreate(), [])
     }
 
     func test_reconcileDuringCreate_isDeferred_idleRunsImmediately() {
@@ -50,6 +27,35 @@ final class VirtualDisplayOperationGateTests: XCTestCase {
         XCTAssertTrue(gate.beginCreate())
         XCTAssertTrue(gate.deferIfBusy(.reconcile))
         XCTAssertEqual(gate.endCreate(), [.reconcile])
+    }
+
+    func test_deferredOpsSafeAfterCreate_dropsCreates() {
+        let ops: [VirtualDisplayOperationGate.DeferredOperation] = [
+            .create(key: "a", name: "A", width: 1, height: 1, scale: 1),
+            .remove(key: "b"),
+            .reconcile,
+            .removeAll,
+        ]
+        XCTAssertEqual(
+            DisplayPipelineAcquirePolicy.deferredOpsSafeAfterCreate(ops),
+            [.remove(key: "b"), .reconcile, .removeAll]
+        )
+    }
+
+    func test_createStatus_busyIsNotFailure() {
+        XCTAssertTrue(VirtualDisplayCreateStatus.busy.shouldRetryAcquire)
+        XCTAssertFalse(VirtualDisplayCreateStatus.busy.shouldAlertFailure)
+        XCTAssertTrue(
+            VirtualDisplayCreateStatus.failed("x").shouldAlertFailure
+        )
+        XCTAssertEqual(
+            DisplayPipelineAcquirePolicy.busyRetryBudget(afterBusyAttempts: 0),
+            1
+        )
+        XCTAssertEqual(
+            DisplayPipelineAcquirePolicy.busyRetryBudget(afterBusyAttempts: 1),
+            0
+        )
     }
 }
 
@@ -91,43 +97,31 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
         )
     }
 
-    func test_secondCreateDuringCreate_defersAndDoesNotRememberTwice() {
+    func test_secondCreateDuringCreate_returnsBusy_noDeferredOrphanCreate() {
         let orch = VirtualDisplayCreateOrchestrator()
-        var calls = 0
+        var nestedStatus: VirtualDisplayCreateStatus?
         orch.attemptHandler = { key, _ in
-            calls += 1
             if key == "primary-mirror" {
                 return .ok(10, retain: "p10")
             }
             return .ok(20, retain: "p20")
         }
         orch.nestedWork = {
-            _ = orch.create(key: "extend-b")
+            nestedStatus = orch.create(key: "extend-b").status
         }
 
         let first = orch.create(key: "primary-mirror")
         XCTAssertEqual(first.ownedDisplayID, 10)
+        XCTAssertEqual(nestedStatus, .busy)
         XCTAssertEqual(orch.rememberBuiltInCalls, 1)
-        XCTAssertEqual(orch.panels["extend-b"], nil)
-        XCTAssertEqual(
-            orch.lastDeferredFromCreate.first,
-            .create(
-                key: "extend-b",
-                name: "panel",
-                width: 100,
-                height: 100,
-                scale: 1
-            )
+        XCTAssertNil(orch.panels["extend-b"])
+        XCTAssertFalse(
+            orch.lastDeferredFromCreate.contains {
+                if case .create = $0 { return true }
+                return false
+            },
+            "must not auto-create deferred panels (hub retries)"
         )
-
-        orch.runDeferred(orch.lastDeferredFromCreate)
-        XCTAssertEqual(orch.panels["extend-b"], 20)
-        XCTAssertEqual(
-            orch.rememberBuiltInCalls,
-            1,
-            "nested create must not re-freeze physical layout"
-        )
-        XCTAssertEqual(calls, 2)
     }
 
     func test_managerShaped_failThenRetry_keepsFailedIdAndPromptDrainOnDualFail() {
@@ -182,5 +176,162 @@ final class VirtualDisplayCreateOrchestratorTests: XCTestCase {
                 stillOwnedDisplayID: nil
             )
         )
+    }
+
+    /// Bean Round 7 B1: second acquire mid-create → busy → retry → one panel
+    /// and one pipeline per device, no alert, no orphan.
+    func test_secondAcquireMidCreate_onePanelOnePipelinePerDeviceNoAlert() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        var nextID: UInt32 = 10
+        orch.attemptHandler = { _, _ in
+            let id = nextID
+            nextID += 1
+            return .ok(id, retain: "r\(id)")
+        }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("primary-mirror")
+        hub.bindSource("extend-b")
+        orch.nestedWork = {
+            hub.acquire(key: "extend-b")
+        }
+
+        hub.acquire(key: "primary-mirror")
+        XCTAssertEqual(hub.pipelines["primary-mirror"], 10)
+        XCTAssertNil(hub.pipelines["extend-b"])
+        XCTAssertEqual(hub.scheduledRetries, ["extend-b"])
+        XCTAssertTrue(hub.alerts.isEmpty)
+        XCTAssertNil(orch.panels["extend-b"], "no orphan before retry")
+
+        // Outer create finished — clear re-entry hook before async retry
+        // (real hub retries on a fresh main-queue turn).
+        orch.nestedWork = nil
+        orch.runDeferred(orch.lastDeferredFromCreate)
+        hub.flushRetries()
+
+        XCTAssertEqual(hub.pipelines.count, 2, "\(hub.pipelines) alerts=\(hub.alerts)")
+        XCTAssertEqual(orch.panels.count, 2)
+        XCTAssertEqual(Set(hub.pipelines.keys), Set(orch.panels.keys))
+        XCTAssertEqual(hub.pipelines["extend-b"], orch.panels["extend-b"])
+        XCTAssertTrue(hub.alerts.isEmpty, "alerts=\(hub.alerts)")
+    }
+
+    /// Mid-create disconnect: release between create ok and capture bind →
+    /// no Capture bind, no encoded frame (Bean Round 7 / Mostafa force-stop).
+    func test_releaseBetweenAcquireAndCapture_noBindNoEncode() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(41, retain: "r41") }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("primary-mirror")
+        hub.betweenAcquireAndCapture = { key in
+            hub.releaseSource(key)
+        }
+        hub.acquire(key: "primary-mirror")
+        XCTAssertTrue(hub.captureBinds.isEmpty)
+        XCTAssertTrue(hub.encodedFrames.isEmpty)
+        XCTAssertTrue(hub.pipelines.isEmpty)
+        XCTAssertNil(orch.panels["primary-mirror"])
+        XCTAssertTrue(hub.alerts.isEmpty)
+    }
+
+    /// Back-key variant: release after a brief bind attempt still must not
+    /// leave an owned panel encoding (no frame after stop).
+    func test_releaseAfterCaptureStopped_abortsBeforeEncode() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(7, retain: "r7") }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("extend-a")
+        var released = false
+        hub.betweenAcquireAndCapture = { key in
+            // Simulate "Screen capture stopped" then late bind race.
+            hub.releaseSource(key)
+            released = true
+        }
+        hub.acquire(key: "extend-a")
+        XCTAssertTrue(released)
+        XCTAssertTrue(hub.captureBinds.isEmpty)
+        XCTAssertTrue(hub.encodedFrames.isEmpty)
+        XCTAssertTrue(
+            DisplayPipelineAcquirePolicy.shouldBindCapture(
+                sourceStillBound: false,
+                createdDisplayID: 7,
+                stillOwnedDisplayID: 7
+            ) == false
+        )
+    }
+
+    func test_removeSettle_holdsExclusiveGate() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.removeNeedsSettle = true
+        orch.attemptHandler = { _, _ in .ok(1, retain: "r") }
+        _ = orch.create(key: "a")
+        orch.remove(key: "a")
+        XCTAssertEqual(orch.exclusiveWaitSessions, 1)
+    }
+
+    func test_reconcile_holdsExclusive_andDeferredRemoveAll() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(9, retain: "r") }
+        _ = orch.create(key: "a")
+        _ = orch.create(key: "b")
+        XCTAssertEqual(orch.panels.count, 2)
+        orch.reconcile()
+        XCTAssertEqual(orch.exclusiveWaitSessions, 1)
+        orch.runDeferred([
+            .create(key: "c", name: "C", width: 1, height: 1, scale: 1),
+            .removeAll,
+            .reconcile,
+        ])
+        XCTAssertTrue(orch.panels.isEmpty)
+        XCTAssertGreaterThanOrEqual(orch.exclusiveWaitSessions, 2)
+    }
+
+    func test_hubAcquire_alertsOnRealFailure_andExhaustedBusy() {
+        let failOrch = VirtualDisplayCreateOrchestrator()
+        failOrch.attemptHandler = { _, _ in
+            .failed("boom", id: 1, retain: "r")
+        }
+        let failHub = HubAcquireSimulator(orch: failOrch)
+        failHub.bindSource("a")
+        failHub.acquire(key: "a")
+        XCTAssertEqual(failHub.alerts, ["boom"])
+        XCTAssertTrue(failHub.pipelines.isEmpty)
+
+        let busyOrch = VirtualDisplayCreateOrchestrator()
+        busyOrch.attemptHandler = { _, _ in .ok(1, retain: "r") }
+        let busyHub = HubAcquireSimulator(orch: busyOrch)
+        busyHub.bindSource("x")
+        XCTAssertTrue(busyOrch.gate.beginExclusive())
+        busyHub.acquire(key: "x")
+        XCTAssertEqual(busyHub.scheduledRetries, ["x"])
+        // Simulate budget already used then another busy.
+        busyHub.flushRetries() // still exclusive → busy again → exhausted
+        XCTAssertFalse(busyHub.alerts.isEmpty)
+        _ = busyOrch.gate.endExclusive()
+    }
+
+    func test_hubAcquire_skipsPipelineWhenOwnershipLost() {
+        let orch = VirtualDisplayCreateOrchestrator()
+        orch.attemptHandler = { _, _ in .ok(5, retain: "r") }
+        let hub = HubAcquireSimulator(orch: orch)
+        hub.bindSource("a")
+        hub.betweenAcquireAndCapture = { _ in
+            orch.remove(key: "a")
+        }
+        hub.acquire(key: "a")
+        XCTAssertTrue(hub.pipelines.isEmpty)
+        XCTAssertTrue(hub.captureBinds.isEmpty)
+        XCTAssertTrue(hub.alerts.isEmpty)
+    }
+
+    func test_createStatus_accessors() {
+        XCTAssertEqual(VirtualDisplayCreateStatus.ok(3).displayID, 3)
+        XCTAssertNil(VirtualDisplayCreateStatus.busy.displayID)
+        XCTAssertNil(VirtualDisplayCreateStatus.failed("e").displayID)
+        XCTAssertEqual(
+            VirtualDisplayCreateStatus.failed("e").failureReason,
+            "e"
+        )
+        XCTAssertNil(VirtualDisplayCreateStatus.ok(1).failureReason)
+        XCTAssertNil(VirtualDisplayCreateStatus.busy.failureReason)
     }
 }

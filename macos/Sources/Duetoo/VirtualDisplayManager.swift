@@ -75,32 +75,26 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         height: Int,
         scale: Int
     ) -> VirtualDisplayCreateResult {
-        if !ops.beginCreate() {
-            _ = ops.deferIfBusy(
-                .create(
-                    key: key,
-                    name: name,
-                    width: width,
-                    height: height,
-                    scale: scale
-                )
-            )
+        // Gate policy lives in Core — busy means hub retries, never alert +
+        // orphan deferred create (Bean Round 7 B1).
+        if !ops.beginExclusive() {
             DuetooLog.log(
-                "Virtual display create deferred — already in progress " +
-                "key=\(key)"
+                "Virtual display create busy — hub will retry key=\(key)"
             )
-            return .failed("create already in progress")
+            return .busy
         }
-        let result = performCreateDisplayDetailed(
+        defer {
+            let deferred = DisplayPipelineAcquirePolicy
+                .deferredOpsSafeAfterCreate(ops.endExclusive())
+            runDeferredOperations(deferred)
+        }
+        return performCreateDisplayDetailed(
             key: key,
             name: name,
             width: width,
             height: height,
             scale: scale
         )
-        let deferred = ops.endCreate()
-        runDeferredOperations(deferred)
-        return result
     }
 
     private func performCreateDisplayDetailed(
@@ -290,7 +284,10 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         if panels.isEmpty {
             restoreBuiltInMode()
             pruneConfirmedTeardowns()
-        } else {
+            return
+        }
+        // Hold exclusive across RunLoop wait + rearrange (Bean Round 7 NB1).
+        withExclusiveWait("remove-\(key)") {
             DisplaySettle.wait(0.2)
             _ = arrangeAsIndependentPanels(forceReplace: true)
         }
@@ -371,29 +368,54 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     }
 
     private func reconcileAfterReconfigurationNow() -> [DisplayReconcilePolicy.Issue] {
-        pruneConfirmedTeardowns()
-        let mainID = ActiveDisplayCatalog.mirrorCaptureID()
-        let mainBoundsCG = CGDisplayBounds(mainID)
-        let mainBounds = DisplayArrangementPolicy.Rect(
-            x: Int(mainBoundsCG.origin.x),
-            y: Int(mainBoundsCG.origin.y),
-            width: Int(mainBoundsCG.size.width),
-            height: Int(mainBoundsCG.size.height)
-        )
-        let issues = DisplayReconcilePolicy.issues(
-            expected: expectedReconcilePanels,
-            live: liveVirtualsForReconcile(),
-            pendingTeardownKeys: pendingTeardownKeys,
-            pendingTeardownIDs: pendingTeardownIDs,
-            sessionPhysicalAnchorMaxX: savedPhysicalAnchorMaxX ?? 0,
-            mirrorMainID: mainID,
-            mirrorMainBounds: mainBounds
-        )
-        applyReconcileActions(
-            DisplayReconcilePolicy.actions(for: issues),
-            issues: issues
-        )
+        // Arrange may poll mirrors on the RunLoop — hold exclusive (R7 NB1).
+        var issues: [DisplayReconcilePolicy.Issue] = []
+        withExclusiveWait("reconcile") {
+            pruneConfirmedTeardowns()
+            let mainID = ActiveDisplayCatalog.mirrorCaptureID()
+            let mainBoundsCG = CGDisplayBounds(mainID)
+            let mainBounds = DisplayArrangementPolicy.Rect(
+                x: Int(mainBoundsCG.origin.x),
+                y: Int(mainBoundsCG.origin.y),
+                width: Int(mainBoundsCG.size.width),
+                height: Int(mainBoundsCG.size.height)
+            )
+            issues = DisplayReconcilePolicy.issues(
+                expected: expectedReconcilePanels,
+                live: liveVirtualsForReconcile(),
+                pendingTeardownKeys: pendingTeardownKeys,
+                pendingTeardownIDs: pendingTeardownIDs,
+                sessionPhysicalAnchorMaxX: savedPhysicalAnchorMaxX ?? 0,
+                mirrorMainID: mainID,
+                mirrorMainBounds: mainBounds
+            )
+            applyReconcileActions(
+                DisplayReconcilePolicy.actions(for: issues),
+                issues: issues
+            )
+        }
         return issues
+    }
+
+    /// Run body while holding the exclusive gate so nested create/remove see
+    /// busy/defer instead of re-entering mid-wait.
+    private func withExclusiveWait(_ tag: String, _ body: () -> Void) {
+        if ops.isCreateInProgress {
+            // Already inside create/exclusive — body runs inline (same stack).
+            body()
+            return
+        }
+        guard ops.beginExclusive() else {
+            DuetooLog.log("Exclusive wait skipped (\(tag)) — gate busy")
+            body()
+            return
+        }
+        defer {
+            let deferred = DisplayPipelineAcquirePolicy
+                .deferredOpsSafeAfterCreate(ops.endExclusive())
+            runDeferredOperations(deferred)
+        }
+        body()
     }
 
     private func runDeferredOperations(
@@ -401,14 +423,9 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
     ) {
         for op in deferred {
             switch op {
-            case let .create(key, name, width, height, scale):
-                _ = createDisplayDetailed(
-                    key: key,
-                    name: name,
-                    width: width,
-                    height: height,
-                    scale: scale
-                )
+            case .create:
+                // Hub retries busy creates — never auto-spawn orphans.
+                break
             case .remove(let key):
                 removeDisplay(key: key)
             case .removeAll:

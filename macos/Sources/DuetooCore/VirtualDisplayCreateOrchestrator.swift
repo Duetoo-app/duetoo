@@ -2,30 +2,31 @@ import Foundation
 
 /// Manager-shaped create → fail → retry without CoreGraphics.
 ///
-/// Mirrors `VirtualDisplayManager.createDisplayDetailed`: gate exclusivity,
+/// Mirrors `VirtualDisplayManager.createDisplayDetailed`: exclusive gate,
 /// replace-key remove, attempt, drain + settle hook, second attempt, and
-/// prompt release of retains when both attempts fail (Bean Round 6).
+/// `.busy` (not `.failed`) when another create holds the gate (Bean Round 7).
 public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
     public struct Attempt: Equatable, Sendable {
-        public var ownedDisplayID: UInt32?
+        public var status: VirtualDisplayCreateStatus
         public var failedDisplayID: UInt32?
-        public var failureReason: String?
         public var retainToken: String?
 
         public init(
-            ownedDisplayID: UInt32? = nil,
+            status: VirtualDisplayCreateStatus,
             failedDisplayID: UInt32? = nil,
-            failureReason: String? = nil,
             retainToken: String? = nil
         ) {
-            self.ownedDisplayID = ownedDisplayID
+            self.status = status
             self.failedDisplayID = failedDisplayID
-            self.failureReason = failureReason
             self.retainToken = retainToken
         }
 
+        public var ownedDisplayID: UInt32? { status.displayID }
+        public var isBusy: Bool { status.isBusy }
+        public var failureReason: String? { status.failureReason }
+
         public static func ok(_ id: UInt32, retain: String) -> Attempt {
-            Attempt(ownedDisplayID: id, retainToken: retain)
+            Attempt(status: .ok(id), retainToken: retain)
         }
 
         public static func failed(
@@ -34,10 +35,14 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
             retain: String
         ) -> Attempt {
             Attempt(
+                status: .failed(reason),
                 failedDisplayID: id,
-                failureReason: reason,
                 retainToken: retain
             )
+        }
+
+        public static var busy: Attempt {
+            Attempt(status: .busy)
         }
     }
 
@@ -49,6 +54,8 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
     public private(set) var removedKeys: [String] = []
     public private(set) var lastDeferredFromCreate:
         [VirtualDisplayOperationGate.DeferredOperation] = []
+    /// Exclusive ops that wait (remove settle / reconcile arrange).
+    public private(set) var exclusiveWaitSessions = 0
 
     /// Invoked during an in-progress create (simulates RunLoop re-entry).
     public var nestedWork: (() -> Void)?
@@ -56,6 +63,9 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
     public var attemptHandler: (String, Int) -> Attempt = { _, _ in
         .failed("unset", id: 0, retain: "x")
     }
+
+    /// When remove settles, hold the exclusive gate (Bean Round 7 NB1).
+    public var removeNeedsSettle = false
 
     public init() {}
 
@@ -68,19 +78,15 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
         scale: Int = 1
     ) -> Attempt {
         if !gate.beginCreate() {
-            _ = gate.deferIfBusy(
-                .create(
-                    key: key,
-                    name: name,
-                    width: width,
-                    height: height,
-                    scale: scale
-                )
-            )
-            return Attempt(failureReason: "create already in progress")
+            // Do not enqueue a create — hub retries (Bean Round 7 B1).
+            return .busy
+        }
+        defer {
+            lastDeferredFromCreate = DisplayPipelineAcquirePolicy
+                .deferredOpsSafeAfterCreate(gate.endCreate())
         }
 
-        removeNow(key: key)
+        removeNow(key: key, holdExclusiveForSettle: false)
         if panels.isEmpty {
             rememberBuiltInCalls += 1
         }
@@ -88,7 +94,6 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
         let first = runAttempt(key: key, index: 0)
         nestedWork?()
         if first.ownedDisplayID != nil {
-            finishCreate()
             return first
         }
 
@@ -99,37 +104,42 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
         if second.ownedDisplayID == nil {
             teardown.drainPendingRetains()
         }
-        finishCreate()
         return second
     }
 
     public func remove(key: String) {
         if gate.deferIfBusy(.remove(key: key)) { return }
-        removeNow(key: key)
+        removeNow(key: key, holdExclusiveForSettle: removeNeedsSettle)
     }
 
     public func reconcile() {
         if gate.deferIfBusy(.reconcile) { return }
+        // Reconcile may arrange with RunLoop waits — hold exclusive.
+        guard gate.beginCreate() else {
+            _ = gate.deferIfBusy(.reconcile)
+            return
+        }
+        defer {
+            _ = DisplayPipelineAcquirePolicy.deferredOpsSafeAfterCreate(
+                gate.endCreate()
+            )
+        }
+        exclusiveWaitSessions += 1
     }
 
     public func runDeferred(
         _ ops: [VirtualDisplayOperationGate.DeferredOperation]
     ) {
-        for op in ops {
+        let safe = DisplayPipelineAcquirePolicy.deferredOpsSafeAfterCreate(ops)
+        for op in safe {
             switch op {
-            case let .create(key, name, width, height, scale):
-                _ = create(
-                    key: key,
-                    name: name,
-                    width: width,
-                    height: height,
-                    scale: scale
-                )
+            case .create:
+                break
             case .remove(let key):
                 remove(key: key)
             case .removeAll:
                 for key in Array(panels.keys) {
-                    removeNow(key: key)
+                    removeNow(key: key, holdExclusiveForSettle: false)
                 }
             case .reconcile:
                 reconcile()
@@ -137,14 +147,18 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
         }
     }
 
-    private func finishCreate() {
-        lastDeferredFromCreate = gate.endCreate()
-    }
-
-    private func removeNow(key: String) {
+    private func removeNow(key: String, holdExclusiveForSettle: Bool) {
         removedKeys.append(key)
         guard let id = panels.removeValue(forKey: key) else { return }
         teardown.trackPending(displayID: id, key: key)
+        guard holdExclusiveForSettle else { return }
+        guard gate.beginCreate() else { return }
+        defer {
+            _ = DisplayPipelineAcquirePolicy.deferredOpsSafeAfterCreate(
+                gate.endCreate()
+            )
+        }
+        exclusiveWaitSessions += 1
     }
 
     private func runAttempt(key: String, index: Int) -> Attempt {
@@ -171,16 +185,85 @@ public final class VirtualDisplayCreateOrchestrator: @unchecked Sendable {
     }
 }
 
-/// Hub acquire must not start a pipeline if create's display was released
-/// mid-settle (Bean Round 6).
-public enum DisplayPipelineAcquirePolicy {
-    public static func shouldStartPipeline(
-        createdDisplayID: UInt32?,
-        stillOwnedDisplayID: UInt32?
-    ) -> Bool {
-        guard let createdDisplayID, let stillOwnedDisplayID else {
-            return false
+/// Hub-shaped acquire over the orchestrator (Bean Round 7 B1 / mid-create
+/// disconnect). Busy → one retry. Capture bind requires source still bound
+/// and panel still owned — otherwise no bind and no encode.
+public final class HubAcquireSimulator: @unchecked Sendable {
+    public let orch: VirtualDisplayCreateOrchestrator
+    public private(set) var pipelines: [String: UInt32] = [:]
+    public private(set) var alerts: [String] = []
+    public private(set) var scheduledRetries: [String] = []
+    public private(set) var captureBinds: [String] = []
+    public private(set) var encodedFrames: [String] = []
+    public private(set) var boundSources: Set<String> = []
+    /// Invoked after create succeeds, before capture bind (inject release).
+    public var betweenAcquireAndCapture: ((String) -> Void)?
+    private var busyAttempts: [String: Int] = [:]
+    private var pendingRetries: [() -> Void] = []
+
+    public init(orch: VirtualDisplayCreateOrchestrator) {
+        self.orch = orch
+    }
+
+    public func bindSource(_ key: String) {
+        boundSources.insert(key)
+    }
+
+    public func releaseSource(_ key: String) {
+        boundSources.remove(key)
+        pipelines.removeValue(forKey: key)
+        // Always tear down virtual — even when no pipeline yet (R7).
+        orch.remove(key: key)
+    }
+
+    public func acquire(key: String) {
+        if pipelines[key] != nil { return }
+        let result = orch.create(key: key)
+        if result.status.shouldRetryAcquire {
+            let used = busyAttempts[key, default: 0]
+            let budget = DisplayPipelineAcquirePolicy.busyRetryBudget(
+                afterBusyAttempts: used
+            )
+            guard budget > 0 else {
+                alerts.append("exhausted busy retries for \(key)")
+                return
+            }
+            busyAttempts[key] = used + 1
+            scheduledRetries.append(key)
+            pendingRetries.append { [weak self] in
+                self?.acquire(key: key)
+            }
+            return
         }
-        return createdDisplayID == stillOwnedDisplayID
+        if result.status.shouldAlertFailure {
+            alerts.append(result.failureReason ?? "unknown")
+            return
+        }
+        guard let id = result.ownedDisplayID else { return }
+        betweenAcquireAndCapture?(key)
+        guard DisplayPipelineAcquirePolicy.shouldBindCapture(
+            sourceStillBound: boundSources.contains(key),
+            createdDisplayID: id,
+            stillOwnedDisplayID: orch.panels[key]
+        ) else {
+            return
+        }
+        captureBinds.append(key)
+        pipelines[key] = id
+        encodedFrames.append(key)
+        busyAttempts[key] = 0
+    }
+
+    /// Flush async busy-retries (as `DispatchQueue.main.async` would after
+    /// the outer create returns).
+    public func flushRetries() {
+        let batch = pendingRetries
+        pendingRetries.removeAll()
+        for work in batch {
+            work()
+        }
+        if !pendingRetries.isEmpty {
+            flushRetries()
+        }
     }
 }

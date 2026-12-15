@@ -2,6 +2,9 @@ import Foundation
 import CoreGraphics
 import DuetooCore
 
+// Mid-create abort + busy-retry paths push past the soft 500-line file cap.
+// swiftlint:disable file_length
+
 /// Owns per-source virtual display + capture/encode pipelines (Spec 014).
 /// Call from the main thread (AppDelegate / menu / capture callbacks hop to main).
 final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
@@ -189,7 +192,11 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         }
     }
 
-    private func acquire(sourceId: DisplaySourceID, plan: DisplayPlan) {
+    private func acquire(
+        sourceId: DisplaySourceID,
+        plan: DisplayPlan,
+        busyAttempts: Int = 0
+    ) {
         if pipelines[sourceId] != nil {
             upgrade(sourceId: sourceId, plan: plan)
             return
@@ -202,31 +209,72 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             height: plan.logicalHeight,
             scale: plan.scale
         )
+        if created.status.shouldRetryAcquire {
+            scheduleBusyAcquireRetry(
+                sourceId: sourceId,
+                plan: plan,
+                name: name,
+                busyAttempts: busyAttempts
+            )
+            return
+        }
         guard let displayID = created.displayID else {
             let detail = created.failureReason ?? "unknown error"
             DuetooLog.log("Failed virtual display for \(name): \(detail)")
             onAlert("Failed to create virtual display for \(name): \(detail)")
             return
         }
-        // Create settles on the main RunLoop — release can defer-remove the
-        // panel before we get here; never start a pipeline on a gone virtual.
-        let stillOwned = virtualDisplayManager.displayID(for: sourceId.raw)
-            .map { UInt32($0) }
-        guard DisplayPipelineAcquirePolicy.shouldStartPipeline(
-            createdDisplayID: UInt32(displayID),
-            stillOwnedDisplayID: stillOwned
-        ) else {
-            DuetooLog.log(
-                "Abort pipeline for \(name): virtual id=\(displayID) " +
-                "no longer owned after create (released mid-settle)"
+        startPipelineIfStillOwned(
+            sourceId: sourceId,
+            plan: plan,
+            name: name,
+            displayID: displayID
+        )
+    }
+
+    /// Busy create → one async retry after the exclusive gate clears (R7 B1).
+    private func scheduleBusyAcquireRetry(
+        sourceId: DisplaySourceID,
+        plan: DisplayPlan,
+        name: String,
+        busyAttempts: Int
+    ) {
+        let budget = DisplayPipelineAcquirePolicy.busyRetryBudget(
+            afterBusyAttempts: busyAttempts
+        )
+        guard budget > 0 else {
+            DuetooLog.log("Virtual display still busy for \(name) — giving up")
+            onAlert(
+                "Failed to create virtual display for \(name): still busy"
             )
             return
         }
-        // Mirror: capture the main workspace display (may be HDMI when it is
-        // main — Spec 013 interaction). Virtual panel stays for Displays list.
-        // Extend: capture the Duetoo virtual panel (vendor 0x544F).
+        DuetooLog.log(
+            "Virtual display create busy for \(name) — retrying acquire"
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.acquire(
+                sourceId: sourceId,
+                plan: plan,
+                busyAttempts: busyAttempts + 1
+            )
+        }
+    }
+
+    private func startPipelineIfStillOwned(
+        sourceId: DisplaySourceID,
+        plan: DisplayPlan,
+        name: String,
+        displayID: CGDirectDisplayID
+    ) {
+        guard isSourceReadyForCapture(
+            sourceId: sourceId,
+            displayID: displayID,
+            name: name
+        ) else {
+            return
+        }
         ActiveDisplayCatalog.logInventory("acquire-\(sourceId.raw)")
-        // Spec 016 Phase D: per-session Mirror also captures main workspace.
         let captureID = sourceId.isMirrorSource
             ? ActiveDisplayCatalog.mirrorCaptureID()
             : displayID
@@ -242,6 +290,35 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             plan: plan,
             bounceSiblings: true
         )
+    }
+
+    /// Device still bound + virtual still owned (Bean Round 7 mid-create disconnect).
+    private func isSourceReadyForCapture(
+        sourceId: DisplaySourceID,
+        displayID: CGDirectDisplayID,
+        name: String
+    ) -> Bool {
+        let stillBound = binder.allBindings().contains {
+            $0.sourceId == sourceId
+        }
+        let stillOwned = virtualDisplayManager.displayID(for: sourceId.raw)
+            .map { UInt32($0) }
+        guard DisplayPipelineAcquirePolicy.shouldBindCapture(
+            sourceStillBound: stillBound,
+            createdDisplayID: UInt32(displayID),
+            stillOwnedDisplayID: stillOwned
+        ) else {
+            DuetooLog.log(
+                "Abort capture for \(name): virtual id=\(displayID) " +
+                "bound=\(stillBound) owned=\(stillOwned as Any) " +
+                "(released mid-create)"
+            )
+            if stillOwned != nil {
+                virtualDisplayManager.removeDisplay(key: sourceId.raw)
+            }
+            return false
+        }
+        return true
     }
 
     private func displayName(for sourceId: DisplaySourceID) -> String {
@@ -288,35 +365,77 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                 }
             }
         }
+        // Re-check after gate/deferred release may have run (Mostafa 0.8s disconnect).
+        guard isSourceReadyForCapture(
+            sourceId: sourceId,
+            displayID: virtualDisplayID,
+            name: sourceId.raw
+        ) else {
+            return
+        }
+        bindCaptureOrAbort(
+            BindCaptureRequest(
+                sourceId: sourceId,
+                displayID: displayID,
+                virtualDisplayID: virtualDisplayID,
+                plan: plan,
+                generation: generation,
+                capture: capture,
+                needsRefresh: needsRefresh,
+                bounceSiblings: bounceSiblings
+            )
+        )
+    }
+
+    private struct BindCaptureRequest {
+        let sourceId: DisplaySourceID
+        let displayID: CGDirectDisplayID
+        let virtualDisplayID: CGDirectDisplayID
+        let plan: DisplayPlan
+        let generation: Int
+        let capture: ScreenCaptureManager
+        let needsRefresh: Bool
+        let bounceSiblings: Bool
+    }
+
+    private func bindCaptureOrAbort(_ request: BindCaptureRequest) {
         do {
-            try capture.startCapture()
+            try request.capture.startCapture()
+            // Back-key / force-stop can land between bind and first encode.
+            guard isSourceReadyForCapture(
+                sourceId: request.sourceId,
+                displayID: request.virtualDisplayID,
+                name: request.sourceId.raw
+            ) else {
+                Task { await request.capture.stopCapture() }
+                return
+            }
             var refresher: VirtualDisplayRefresher?
-            if needsRefresh {
+            if request.needsRefresh {
                 let panelRefresher = VirtualDisplayRefresher(
-                    displayID: virtualDisplayID
+                    displayID: request.virtualDisplayID
                 )
                 panelRefresher.start()
                 refresher = panelRefresher
             }
-            pipelines[sourceId] = Pipeline(
-                displayID: displayID,
-                virtualDisplayID: virtualDisplayID,
-                capture: capture,
-                plan: plan,
-                generation: generation,
+            pipelines[request.sourceId] = Pipeline(
+                displayID: request.displayID,
+                virtualDisplayID: request.virtualDisplayID,
+                capture: request.capture,
+                plan: request.plan,
+                generation: request.generation,
                 refresher: refresher
             )
             DuetooLog.log(
-                "Pipeline acquired \(sourceId.raw) " +
-                "\(plan.pixelWidth)x\(plan.pixelHeight) display=\(displayID)"
+                "Pipeline acquired \(request.sourceId.raw) " +
+                "\(request.plan.pixelWidth)x\(request.plan.pixelHeight) " +
+                "display=\(request.displayID)"
             )
-            if bounceSiblings {
-                // A new SCStream often starves existing virtual-display streams
-                // of Complete frames — bounce siblings so Mirror keeps encoding.
-                restartSiblingCaptures(except: sourceId)
+            if request.bounceSiblings {
+                restartSiblingCaptures(except: request.sourceId)
             }
         } catch {
-            virtualDisplayManager.removeDisplay(key: sourceId.raw)
+            virtualDisplayManager.removeDisplay(key: request.sourceId.raw)
             onAlert("Failed to start capture: \(error)")
         }
     }
@@ -413,17 +532,25 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     private func releaseSource(_ sourceId: DisplaySourceID) {
-        guard let pipeline = pipelines.removeValue(forKey: sourceId) else { return }
-        pipeline.refresher?.stop()
-        let capture = pipeline.capture
-        Task {
-            await capture.stopCapture()
+        if let pipeline = pipelines.removeValue(forKey: sourceId) {
+            pipeline.refresher?.stop()
+            let capture = pipeline.capture
+            Task {
+                await capture.stopCapture()
+            }
         }
+        // Always drop the virtual — mid-create release previously no-oped when
+        // pipelines[] was empty, then create still started capture (Bean R7).
         virtualDisplayManager.removeDisplay(key: sourceId.raw)
         DuetooLog.log("Pipeline released \(sourceId.raw)")
     }
 
     private func fanOut(data: Data, sourceId: DisplaySourceID) {
+        // Drop frames if the device unbound between bind and encode (Back-key).
+        guard binder.allBindings().contains(where: { $0.sourceId == sourceId })
+        else {
+            return
+        }
         let ids = VideoRoutePlan.sessionDeviceIds(
             for: sourceId,
             bindings: binder.allBindings()

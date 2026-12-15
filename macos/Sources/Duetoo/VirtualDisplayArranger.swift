@@ -136,8 +136,10 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 log: log
             )
             // Pump main run loop — do not Thread.sleep (Bean Round 5).
+            // Wait for HW mirror set to settle before evaluating a0 (Mostafa
+            // first Place often lands mirrors=0 until a1 — Bean Round 7 D1).
             DisplaySettle.wait(0.35)
-            _ = DisplaySettle.waitUntil(timeout: 0.8, poll: 0.05) {
+            _ = DisplaySettle.waitUntil(timeout: 1.2, poll: 0.05) {
                 ordered.allSatisfy {
                     attachmentSettled($0, mirrorTarget: mirrorTarget)
                 }
