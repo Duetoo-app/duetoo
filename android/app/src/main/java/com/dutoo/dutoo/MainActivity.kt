@@ -19,6 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dutoo.dutoo.protocol.DiscoveredHost
+import com.dutoo.dutoo.protocol.DiscoverySavedMatch
 import com.dutoo.dutoo.protocol.NetworkClients
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.QrPairingPayload
@@ -352,8 +353,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showDiscoveredHostChooser(hosts: List<DiscoveredHost>) {
+        val pinnedIds = DiscoverySavedMatch.pinnedIdSet(hostPinStore.list())
         val labels = hosts.map { host ->
-            getString(R.string.discovered_host_row, host.displayName, host.endpoint)
+            val base = getString(
+                R.string.discovered_host_row,
+                host.displayName,
+                host.endpoint
+            )
+            if (DiscoverySavedMatch.isSaved(host, pinnedIds)) {
+                getString(R.string.discovered_host_row_saved, host.displayName, host.endpoint)
+            } else {
+                base
+            }
         }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle(R.string.choose_host_title)
