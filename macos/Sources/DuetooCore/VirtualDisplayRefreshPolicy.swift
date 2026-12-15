@@ -14,6 +14,16 @@ public enum VirtualDisplayRefreshPolicy {
     /// Minimum gap between starve-driven capture restarts.
     public static let restartCooldownSeconds: TimeInterval = 5.0
 
+    /// Edge length of the dirty-refresh overlay in points. Must stay tiny so
+    /// Extend VIDF does not show a colored square on the tablet.
+    public static let refreshPixelSize = 2
+
+    /// Maximum window alpha for the dirty overlay (nearly invisible).
+    public static let refreshMaxAlpha: Double = 0.02
+
+    /// Colored pulsing overlays are forbidden in production capture.
+    public static let refreshUsesVisibleColors = false
+
     public static func isCaptureStarved(
         secondsSinceLastImage: TimeInterval,
         threshold: TimeInterval = starveThresholdSeconds

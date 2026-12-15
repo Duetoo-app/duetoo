@@ -60,4 +60,18 @@ final class VirtualDisplayRefreshPolicyTests: XCTestCase {
             )
         )
     }
+
+    func test_refreshOverlayMustStayInvisible() {
+        // Colored 320×180 @ α0.35 was visible on MatePad Extend ("4×4
+        // changing colors"). Dirty ticks must stay ≤2×2 and nearly clear.
+        XCTAssertLessThanOrEqual(
+            VirtualDisplayRefreshPolicy.refreshPixelSize,
+            2
+        )
+        XCTAssertLessThanOrEqual(
+            VirtualDisplayRefreshPolicy.refreshMaxAlpha,
+            0.05
+        )
+        XCTAssertFalse(VirtualDisplayRefreshPolicy.refreshUsesVisibleColors)
+    }
 }

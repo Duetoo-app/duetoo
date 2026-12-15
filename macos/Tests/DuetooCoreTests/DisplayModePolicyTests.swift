@@ -3,9 +3,13 @@ import XCTest
 
 final class DisplayModePolicyTests: XCTestCase {
     func test_defaultModeIsMirror() {
+        // Spec 014 Decision 1 (Mostafa-approved): new devices default Mirror.
+        // Conflict: Mostafa now expects Extend-first — keep Mirror per spec;
+        // stored Extend must still win on reconnect.
         XCTAssertEqual(DisplayModePolicy.defaultMode, .mirror)
         XCTAssertEqual(DisplayModePolicy.resolve(stored: nil), .mirror)
         XCTAssertEqual(DisplayModePolicy.resolve(stored: .extend), .extend)
+        XCTAssertEqual(DisplayModePolicy.resolve(stored: .mirror), .mirror)
     }
 
     func test_readyReceiverCapIsFour() {

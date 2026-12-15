@@ -74,4 +74,63 @@ final class DisplayIdentityPolicyTests: XCTestCase {
         ]
         XCTAssertEqual(DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps), 3)
     }
+
+    /// Online mirror members can report isMain; never capture a Duetoo virtual.
+    func test_mainDisplay_excludesDuetooVirtualEvenIfMarkedMain() {
+        let snaps = [
+            snap(
+                id: 41, main: true, builtin: false,
+                vendor: 0x544F, product: 0x4455, x: 0, w: 1920
+            ),
+            snap(
+                id: 3, main: true, builtin: false,
+                vendor: 0x410C, product: 0xC330, x: 0, w: 1920
+            ),
+            snap(
+                id: 1, main: false, builtin: true,
+                vendor: 0x0610, product: 0xA059, x: 1920, w: 1512
+            ),
+        ]
+        XCTAssertEqual(DisplayIdentityPolicy.mainDisplay(snaps)?.id, 3)
+        XCTAssertEqual(DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps), 3)
+        XCTAssertNotEqual(
+            DisplayIdentityPolicy.mirrorCaptureDisplayID(snaps),
+            41
+        )
+    }
+
+    func test_physicalPins_matchByVendorProductSerialNotIndex() {
+        let snaps = [
+            snap(
+                id: 3, main: true, builtin: false,
+                vendor: 0x410C, product: 0xC330, x: 0, w: 1920, serial: 3066
+            ),
+            snap(
+                id: 1, main: false, builtin: true,
+                vendor: 0x0610, product: 0xA059, x: 1920, w: 1512,
+                serial: 4_251_086_178
+            ),
+        ]
+        let pins = DisplayIdentityPolicy.physicalPins(from: snaps)
+        XCTAssertEqual(pins.count, 2)
+        // After scramble CG ids can reshuffle — match identity, not index.
+        let builtinPin = pins.first { $0.isBuiltin }!
+        let found = DisplayIdentityPolicy.match(
+            pin: builtinPin,
+            in: [
+                snap(
+                    id: 99, main: true, builtin: true,
+                    vendor: 0x0610, product: 0xA059, x: 0, w: 1512,
+                    serial: 4_251_086_178
+                ),
+                snap(
+                    id: 3, main: false, builtin: false,
+                    vendor: 0x410C, product: 0xC330, x: 1512, w: 1920,
+                    serial: 3066
+                ),
+            ]
+        )
+        XCTAssertEqual(found?.id, 99)
+        XCTAssertEqual(found?.originX, 0)
+    }
 }

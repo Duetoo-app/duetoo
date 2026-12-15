@@ -113,8 +113,54 @@ extension AppDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            guard let self, self.isStreaming else { return }
-            self.screenCaptureManager?.revalidateDisplayBind()
+            self?.handleDisplayConfigurationChange()
         }
+    }
+
+    func handleDisplayConfigurationChange() {
+        let now = Date()
+        switch displayReconcileDebouncer.onEvent(
+            now: now,
+            isStreaming: isStreaming
+        ) {
+        case .ignore:
+            return
+        case .runNow:
+            displayReconcileTrailingWork?.cancel()
+            displayReconcileTrailingWork = nil
+            runDisplayReconcile(at: now)
+        case .scheduleTrailing(let fireAt):
+            displayReconcileTrailingWork?.cancel()
+            let delay = max(0, fireAt.timeIntervalSince(now))
+            let work = DispatchWorkItem { [weak self] in
+                self?.fireTrailingDisplayReconcile()
+            }
+            displayReconcileTrailingWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func fireTrailingDisplayReconcile() {
+        let now = Date()
+        guard displayReconcileDebouncer.onTimer(
+            now: now,
+            isStreaming: isStreaming
+        ) else { return }
+        runDisplayReconcile(at: now)
+    }
+
+    private func runDisplayReconcile(at now: Date) {
+        displayReconcileDebouncer.markCompleted(at: now)
+        let issues = virtualDisplayManager?
+            .reconcileAfterReconfiguration() ?? []
+        if !issues.isEmpty {
+            DuetooLog.log(
+                "Display reconfiguration: issues=\(issues.count) " +
+                "streaming=\(isStreaming)"
+            )
+        }
+        screenCaptureManager?.revalidateDisplayBind()
+        pipelineHub?.revalidateRemainingCaptureTargets()
+        updateMenu()
     }
 }

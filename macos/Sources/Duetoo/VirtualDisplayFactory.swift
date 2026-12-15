@@ -7,6 +7,7 @@ enum VirtualDisplayFactory {
         guard let cls = NSClassFromString(className) as? NSObject.Type else {
             return nil
         }
+        // alloc returns +1; pair with takeRetainedValue on the matching init.
         return (cls as AnyObject)
             .perform(NSSelectorFromString("alloc"))?
             .takeUnretainedValue()
@@ -19,8 +20,9 @@ enum VirtualDisplayFactory {
         serial: UInt32
     ) -> NSObject? {
         guard let alloc = allocObject("CGVirtualDisplayDescriptor"),
+              // Claim the alloc +1 (was takeUnretained → leak; Bean Round 5).
               let descriptor = (alloc.perform(NSSelectorFromString("init")))?
-                .takeUnretainedValue() as? NSObject else {
+                .takeRetainedValue() as? NSObject else {
             return nil
         }
         descriptor.setValue(name, forKey: "name")
@@ -54,7 +56,7 @@ enum VirtualDisplayFactory {
         guard let modeAlloc = allocObject("CGVirtualDisplayMode"),
               let settingsAlloc = allocObject("CGVirtualDisplaySettings"),
               let settings = settingsAlloc.perform(NSSelectorFromString("init"))?
-                .takeUnretainedValue() as? NSObject else {
+                .takeRetainedValue() as? NSObject else {
             return nil
         }
         typealias ModeInit = @convention(c) (
