@@ -30,6 +30,7 @@
     <string name="use_usb">Connect with cable</string>
     <string name="cable_debugging">USB debugging is off. Turn it on, allow this host, then try the cable again.</string>
     <string name="cable_tunnel">The cable is connected, but Duetoo on the host has not opened the tunnel. Open Duetoo on the host and try again.</string>
+    <string name="cable_probing">Checking the USB tunnel…</string>
     <string name="settings">Settings</string>
     <string name="view_only">View only</string>
     <string name="view_only_hint">View only — allow control from the host</string>
