@@ -162,4 +162,28 @@ final class CodecNegotiationTests: XCTestCase {
             .avc
         )
     }
+
+    func test_unknownBindingFallsBackToAvcNotLastGlobalHevc() {
+        let device = Data([0xCC])
+        let source = DisplaySourceID.extend(deviceId: device)
+        let bindings = [
+            SessionDisplayBinding(
+                deviceId: device,
+                mode: .extend,
+                sourceId: source,
+                plan: .fallback,
+                canReceiveVideo: true
+            )
+        ]
+        // Hub must not inherit a prior HEVC global when this device never negotiated.
+        XCTAssertEqual(
+            SessionCodecPolicy.codec(
+                for: source,
+                bindings: bindings,
+                codecsByDevice: [:],
+                fallback: .avc
+            ),
+            .avc
+        )
+    }
 }

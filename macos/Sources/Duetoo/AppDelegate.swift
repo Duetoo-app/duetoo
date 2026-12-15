@@ -344,7 +344,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     for: sourceId,
                     bindings: bindings,
                     codecsByDevice: self.codecsByDevice,
-                    fallback: self.streamCodec
+                    fallback: .avc
                 )
             },
             sendVideo: { [weak self] data, deviceIds in
