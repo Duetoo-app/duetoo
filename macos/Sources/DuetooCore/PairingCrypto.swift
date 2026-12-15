@@ -211,8 +211,8 @@ public enum PairingCrypto {
         keyOfferLabel + nonceC + nonceH + deviceId + hostId + ephH
     }
 
-    /// Device ECDSA message for KEY_CONFIRM (binds ephH and ephC).
     // swiftlint:disable:next function_parameter_count
+    /// Device ECDSA message for KEY_CONFIRM (binds ephH and ephC).
     public static func keyConfirmMessage(
         nonceC: Data,
         nonceH: Data,
