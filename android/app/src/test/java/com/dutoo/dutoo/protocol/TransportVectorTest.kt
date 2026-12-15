@@ -35,7 +35,10 @@ class TransportVectorTest {
         val v = load()
         val ids = v.getJSONObject("ids")
         val derived = v.getJSONObject("derived")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
+        val kRoot = TransportCrypto.rootFromSessionKey(
+            hex(ids.getString("sessionKeyK")),
+            hex(ids.getString("transcript"))
+        )
         assertArrayEquals(hex(derived.getString("kRootFirstPair")), kRoot)
         val schedule = TransportCrypto.schedule(kRoot)
         assertArrayEquals(
@@ -85,7 +88,10 @@ class TransportVectorTest {
         val plain = v.getJSONObject("plaintexts")
         val aead = v.getJSONObject("aead")
         val frames = v.getJSONObject("frames")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
+        val kRoot = TransportCrypto.rootFromSessionKey(
+            hex(ids.getString("sessionKeyK")),
+            hex(ids.getString("transcript"))
+        )
         val schedule = TransportCrypto.schedule(kRoot)
         val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true, kRoot = kRoot)
         val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false, kRoot = kRoot)
@@ -143,7 +149,10 @@ class TransportVectorTest {
         val v = load()
         val ids = v.getJSONObject("ids")
         val plain = v.getJSONObject("plaintexts")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
+        val kRoot = TransportCrypto.rootFromSessionKey(
+            hex(ids.getString("sessionKeyK")),
+            hex(ids.getString("transcript"))
+        )
         val schedule = TransportCrypto.schedule(kRoot)
         val host = TransportCrypto.SessionCryptoState(schedule, roleIsHost = true, kRoot = kRoot)
         val device = TransportCrypto.SessionCryptoState(schedule, roleIsHost = false, kRoot = kRoot)

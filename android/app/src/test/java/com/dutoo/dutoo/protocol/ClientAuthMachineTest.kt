@@ -272,10 +272,9 @@ class ClientAuthMachineTest {
         )
         // MITM: swap ephH but keep the legitimate signature over the real ephH.
         val t = loadTransport()
-        val real = TransportFrames.KeyOffer.decode(
-            (AuthFrames.decode(hex(t.getJSONObject("frames").getString("KEY_OFFER")))
-                as AuthFrames.Decode.Ok).frame.payload
-        )!!
+        val offerBytes = hex(t.getJSONObject("frames").getString("KEY_OFFER"))
+        val offerDecoded = AuthFrames.decode(offerBytes) as AuthFrames.Decode.Ok
+        val real = TransportFrames.KeyOffer.decode(offerDecoded.frame.payload)!!
         val attackerEph = ByteArray(65) { 0x42 }
         attackerEph[0] = 0x04
         val swapped = TransportFrames.KeyOffer(attackerEph, real.hostSig).encode()
@@ -296,8 +295,15 @@ class ClientAuthMachineTest {
         completeCrypto(machine)
         val v = loadTransport()
         val ids = v.getJSONObject("ids")
-        val kRoot = TransportCrypto.rootFromSessionKey(hex(ids.getString("sessionKeyK")), hex(ids.getString("transcript")))
-        val host = TransportCrypto.SessionCryptoState(TransportCrypto.schedule(kRoot), roleIsHost = true, kRoot = kRoot)
+        val kRoot = TransportCrypto.rootFromSessionKey(
+            hex(ids.getString("sessionKeyK")),
+            hex(ids.getString("transcript"))
+        )
+        val host = TransportCrypto.SessionCryptoState(
+            TransportCrypto.schedule(kRoot),
+            roleIsHost = true,
+            kRoot = kRoot
+        )
         val (nonce, ct) = host.seal(
             EncryptedRecordKind.CONTROL,
             byteArrayOf(DevicePermission.CONTROL.toByte()),

@@ -175,6 +175,7 @@ object PairingCrypto {
         ephH: ByteArray
     ): ByteArray = KEY_OFFER + nonceC + nonceH + deviceId + hostId + ephH
 
+    @Suppress("LongParameterList")
     fun keyConfirmMessage(
         nonceC: ByteArray,
         nonceH: ByteArray,

@@ -108,6 +108,7 @@ class ClientAuthMachine(
     private var awaitingKeyOffer = false
     private var awaitingCryptoOn = false
     private var transportReady = false
+
     @Volatile
     private var sessionCrypto: TransportCrypto.SessionCryptoState? = null
     private var reconnectNonceH: ByteArray? = null
