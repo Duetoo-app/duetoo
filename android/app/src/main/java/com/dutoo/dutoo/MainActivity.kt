@@ -353,14 +353,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showDiscoveredHostChooser(hosts: List<DiscoveredHost>) {
-        val pinnedIds = DiscoverySavedMatch.pinnedIdSet(hostPinStore.list())
+        val pinnedFps = DiscoverySavedMatch.pinnedFingerprintSet(hostPinStore.list())
         val labels = hosts.map { host ->
             val base = getString(
                 R.string.discovered_host_row,
                 host.displayName,
                 host.endpoint
             )
-            if (DiscoverySavedMatch.isSaved(host, pinnedIds)) {
+            if (DiscoverySavedMatch.isSaved(host, pinnedFps)) {
                 getString(R.string.discovered_host_row_saved, host.displayName, host.endpoint)
             } else {
                 base
