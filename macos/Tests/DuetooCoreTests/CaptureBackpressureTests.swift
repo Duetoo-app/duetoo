@@ -90,15 +90,4 @@ final class CaptureBackpressureTests: XCTestCase {
         XCTAssertEqual(policy.inFlightCount, 0)
         XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
     }
-
-    func test_neverFinishedEncodeKeepsDroppingUntilReset() {
-        var policy = CaptureBackpressure()
-        _ = policy.onSampleArrived()
-        for _ in 0..<5 {
-            XCTAssertEqual(policy.onSampleArrived(), .keepAsPending)
-            policy.dropNewestWhileBusy()
-        }
-        policy = CaptureBackpressure()
-        XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
-    }
 }

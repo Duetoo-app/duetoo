@@ -11,7 +11,8 @@ public enum PipelineUpgradeGuard {
     public static func shouldReacquire(
         epochAtStart: Int,
         currentEpoch: Int,
-        sourceStillBound: Bool
+        sourceStillBound: Bool,
+        sourceAlreadyRunning: Bool = false
     ) -> Bool {
         epochAtStart == currentEpoch && sourceStillBound
     }
@@ -20,7 +21,8 @@ public enum PipelineUpgradeGuard {
     /// After a teardown (epoch changed) the key may belong to a new session.
     public static func shouldRemoveOldDisplay(
         epochAtStart: Int,
-        currentEpoch: Int
+        currentEpoch: Int,
+        oldDisplayStillCurrent: Bool = true
     ) -> Bool {
         epochAtStart == currentEpoch
     }

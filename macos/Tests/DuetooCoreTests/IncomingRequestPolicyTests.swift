@@ -317,4 +317,13 @@ final class IncomingRequestPolicyTests: XCTestCase {
             .rejectRateLimited
         )
     }
+
+    /// Android waits 125 s (ClientAuthTimeoutPolicy.WAITING_FOR_HOST_MS); the
+    /// Mac may queue a device 90 s and then prompt for 30 s.
+    func test_macQueueWaitPlusPromptFitsAndroidWaitBudget() {
+        let limits = PairingLimits.default
+        let macWorstCase = limits.incomingQueueWaitSeconds
+            + limits.incomingPromptTimeoutSeconds
+        XCTAssertLessThanOrEqual(macWorstCase + 5, 125)
+    }
 }
