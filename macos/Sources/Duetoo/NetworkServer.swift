@@ -940,7 +940,9 @@ class NetworkServer {
             case .sealed(let data):
                 packet = data
             case .dropAndRequestKeyframe:
-                onRequestKeyframe?(session.deviceId)
+                let requestKeyframe = onRequestKeyframe
+                let deviceId = session.deviceId
+                DispatchQueue.main.async { requestKeyframe?(deviceId) }
                 continue
             case .unavailable:
                 continue
