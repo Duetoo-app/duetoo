@@ -12,7 +12,11 @@ public enum EncodeOutputPolicy {
         hasSampleBuffer: Bool,
         extracted: Data
     ) -> Data {
-        extracted
+        skipReason(
+            status: status,
+            hasSampleBuffer: hasSampleBuffer,
+            extracted: extracted
+        ) == nil ? extracted : Data()
     }
 
     /// Human-readable reason when the output carries no frame, else nil.
@@ -21,7 +25,10 @@ public enum EncodeOutputPolicy {
         hasSampleBuffer: Bool,
         extracted: Data
     ) -> String? {
-        nil
+        if status != 0 { return "encoder error status=\(status)" }
+        if !hasSampleBuffer { return "frame dropped by encoder" }
+        if extracted.isEmpty { return "encoder output had no data" }
+        return nil
     }
 }
 
@@ -44,13 +51,32 @@ public final class EncodeCompletionSlot {
         return completion != nil
     }
 
+    /// Arms the slot for the next frame. A previously armed completion that
+    /// never fired is abandoned (its token becomes stale).
     public func arm(_ completion: @escaping (Data) -> Void) -> UInt64 {
-        0
+        lock.lock()
+        defer { lock.unlock() }
+        nextToken &+= 1
+        if nextToken == 0 { nextToken = 1 }
+        armedToken = nextToken
+        self.completion = completion
+        return nextToken
     }
 
+    /// Runs the armed completion once. Returns false for stale or repeated
+    /// tokens. The completion runs outside the lock.
     @discardableResult
     public func complete(token: UInt64, with data: Data) -> Bool {
-        false
+        lock.lock()
+        guard let pending = completion, armedToken == token else {
+            lock.unlock()
+            return false
+        }
+        completion = nil
+        armedToken = 0
+        lock.unlock()
+        pending(data)
+        return true
     }
 }
 
@@ -62,24 +88,39 @@ public final class EncodeCompletionSlot {
 public struct InFlightEncodeTracker: Equatable {
     public static let defaultTimeoutNanos: UInt64 = 2_000_000_000
 
+    private var generation: UInt64 = 0
+    private var startedAt: UInt64?
+
     public init() {}
 
-    public var isActive: Bool { false }
+    public var isActive: Bool { startedAt != nil }
 
+    /// Marks a new encode in flight and returns its generation.
     public mutating func begin(nowNanos: UInt64) -> UInt64 {
-        0
+        generation &+= 1
+        startedAt = nowNanos
+        return generation
     }
 
-    public mutating func finish(generation: UInt64) -> Bool {
-        false
+    /// True when `generation` is the frame currently in flight.
+    public mutating func finish(generation finished: UInt64) -> Bool {
+        guard startedAt != nil, finished == generation else { return false }
+        startedAt = nil
+        return true
     }
 
     public func isStalled(
         nowNanos: UInt64,
         timeoutNanos: UInt64 = InFlightEncodeTracker.defaultTimeoutNanos
     ) -> Bool {
-        false
+        guard let startedAt else { return false }
+        return nowNanos &- startedAt >= timeoutNanos
     }
 
-    public mutating func abandon() {}
+    /// Gives up on the in-flight frame; its late completion becomes stale.
+    public mutating func abandon() {
+        guard startedAt != nil else { return }
+        generation &+= 1
+        startedAt = nil
+    }
 }
