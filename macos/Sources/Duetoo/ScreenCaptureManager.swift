@@ -23,9 +23,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     /// Dedicated capture→encode owner queue (Decision 2). Never main.
     let sampleHandlerQueue: DispatchQueue
 
-    private var backpressure = CaptureBackpressure()
-    private var inFlightEncode = InFlightEncodeTracker()
-    private var pendingSample: CMSampleBuffer?
+    private var gate = EncodeFrameGate()
     private var captureInterval: LatencyIntervalToken?
     private var probe: LatencyProbe
     private var framesEncoded: Int = 0
@@ -285,9 +283,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         state.unlock()
         disarmStarveWatchdog()
         sampleHandlerQueue.async { [weak self] in
-            self?.pendingSample = nil
-            self?.backpressure = CaptureBackpressure()
-            self?.inFlightEncode.abandon()
+            self?.gate.reset()
             self?.captureInterval = nil
         }
     }
@@ -425,22 +421,18 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         // slot for those permanently stalls backpressure (inFlight never
         // clears) after the first real frame — phone freezes on one frame.
         guard hasImage else { return }
-        recoverFromStalledEncodeIfNeeded()
-        let decision = backpressure.onSampleArrived()
-        switch decision {
-        case .encodeNow:
-            startEncode(sampleBuffer)
-        case .keepAsPending:
+        let now = DispatchTime.now().uptimeNanoseconds
+        switch gate.onSample(nowNanos: now) {
+        case .encode(let generation, let recoveredStall):
+            if recoveredStall { recoverFromStalledEncode() }
+            startEncode(sampleBuffer, generation: generation)
+        case .drop:
             // Prefer dropping over retaining SC samples. Holding even a
             // CMSampleBufferCreateCopy has stalled VT on some virtual panels
             // (inFlight stuck at 1 after frame #1). Fresh frames resume when
             // the in-flight encode completes.
-            pendingSample = nil
-            backpressure.dropNewestWhileBusy()
             // Spec 016 Phase B — drop pressure → ABR step down.
             applyAbrStress()
-        case .encodePending, .idle:
-            break
         }
     }
 
@@ -464,29 +456,22 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     }
 
     /// Last-resort recovery when an encode never reports back (Spec 019
-    /// FR-019-12). The abandoned frame's late completion is ignored by
-    /// generation, so it cannot release a newer frame's slot.
-    private func recoverFromStalledEncodeIfNeeded() {
-        let now = DispatchTime.now().uptimeNanoseconds
-        guard backpressure.inFlightCount > 0,
-              inFlightEncode.isStalled(nowNanos: now) else { return }
+    /// FR-019-12). It only runs when a new sample arrives, so a static screen
+    /// stays frozen on its last (already correct) frame. The abandoned
+    /// frame's late completion is ignored by generation; VT may briefly still
+    /// hold the abandoned frame, which is accepted for the recovery path.
+    private func recoverFromStalledEncode() {
         DuetooLog.log(
-            "Encode stalled — abandoning in-flight frame " +
+            "Encode stalled — abandoned in-flight frame " +
             "started=\(encodesStarted) finished=\(encodesFinished) " +
             "display=\(displayID)"
         )
-        inFlightEncode.abandon()
-        backpressure = CaptureBackpressure()
-        pendingSample = nil
         videoEncoder?.requestKeyFrame()
     }
 
-    private func startEncode(_ sampleBuffer: CMSampleBuffer) {
+    private func startEncode(_ sampleBuffer: CMSampleBuffer, generation: UInt64) {
         encodesStarted += 1
         let started = encodesStarted
-        let generation = inFlightEncode.begin(
-            nowNanos: DispatchTime.now().uptimeNanoseconds
-        )
         captureInterval = probe.beginInterval(stage: .captureToEncode)
         // Deep-copy before hopping off the SC callback so VT always sees a
         // live pixel buffer even if encode is async on encoderQueue.
@@ -533,7 +518,9 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     }
 
     private func handleEncoded(_ data: Data, started: Int, generation: UInt64) {
-        guard inFlightEncode.finish(generation: generation) else {
+        guard case .finished(let next) = gate.onEncodeFinished(
+            generation: generation
+        ) else {
             DuetooLog.log(
                 "Ignoring stale encode completion started=\(started) " +
                 "display=\(displayID)"
@@ -544,10 +531,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         state.lock()
         let accept = decision.shouldAcceptFrames()
         state.unlock()
-        guard accept else {
-            _ = backpressure.onEncodeFinished()
-            return
-        }
+        guard accept else { return }
         if let token = captureInterval {
             probe.endInterval(token)
             captureInterval = nil
@@ -561,20 +545,13 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             )
         }
 
-        switch backpressure.onEncodeFinished() {
-        case .encodePending:
-            if let pending = pendingSample {
-                pendingSample = nil
-                startEncode(pending)
-            } else {
-                DuetooLog.log(
-                    "Pending sample missing after encode — clearing slot " +
-                    "display=\(displayID)"
-                )
-                backpressure.abandonPendingEncode()
-            }
-        case .idle, .encodeNow, .keepAsPending:
-            break
+        if next == .encodePending {
+            // Samples are dropped (never retained) while busy, so nothing can
+            // be pending; free the slot defensively.
+            DuetooLog.log(
+                "Unexpected pending encode — clearing slot display=\(displayID)"
+            )
+            gate.abandonPendingEncode()
         }
     }
 }
