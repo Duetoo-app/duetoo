@@ -825,6 +825,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         generation: Int
     ) async {
         for effect in effects {
+            DuetooLog.log("Stop streaming: effect \(effect)")
             switch effect {
             case .stopCapture:
                 await applyStopCapture(expectedGeneration: generation)
@@ -838,6 +839,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 break
             }
         }
+        DuetooLog.log("Stop streaming: effects applied")
     }
 
     @MainActor
@@ -851,8 +853,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isStreaming = false
         streamingPlan = nil
         updateMenu()
+        DuetooLog.log("Stop streaming: begin")
         await pipelineHub?.stopAll()
         pipelineHub = nil
+        DuetooLog.log("Stop streaming: pipelines stopped")
         await capture?.stopCapture()
         DuetooLog.log("Streaming stopped")
     }

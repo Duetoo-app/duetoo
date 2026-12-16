@@ -199,8 +199,8 @@ final class PipelineStopCoordinatorTests: XCTestCase {
             "captureStopped(index: 0, timedOut: false)",
             "captureStopped(index: 1, timedOut: false)",
             "midStopsResolved(timedOut: 0)",
-            "finalized",
-            "finalize"
+            "finalize",
+            "finalized"
         ])
     }
 }

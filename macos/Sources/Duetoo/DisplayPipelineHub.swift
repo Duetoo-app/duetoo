@@ -174,10 +174,13 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         let captures = pipelines.values.map(\.capture)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
+        DuetooLog.log("stopAll: begin pipelines=\(captures.count)")
         await stopCoordinator.stopAll(
             stopping: captures.map { capture in { await capture.stopCapture() } },
+            onStage: { DuetooLog.log("stopAll: \($0)") },
             finalize: { virtualDisplayManager.removeAllDisplays() }
         )
+        DuetooLog.log("stopAll: displays removed")
     }
 
     /// Stops `capture` on a task `stopAll()` can wait for, so no capture

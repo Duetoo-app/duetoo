@@ -55,6 +55,10 @@ public final class PipelineStopCoordinator<ID: Hashable> {
 
     /// Stops every capture, waits for stops already in flight, then runs
     /// `finalize` (e.g. removing the virtual displays).
+    ///
+    /// ScreenCaptureKit can leave `stopCapture` pending for tens of seconds,
+    /// so each wait is bounded by `stopTimeout`: teardown always reaches
+    /// `finalize`, and a stop that later completes is simply ignored.
     public func stopAll(
         stopping captureStops: [() async -> Void],
         stopTimeout: TimeInterval = 3,
@@ -62,12 +66,55 @@ public final class PipelineStopCoordinator<ID: Hashable> {
         finalize: () -> Void
     ) async {
         let midStop = ledger.invalidateAll().compactMap { stopTasks[$0] }
-        for captureStop in captureStops {
-            await captureStop()
+        onStage(.began(captures: captureStops.count, midStops: midStop.count))
+        for (index, captureStop) in captureStops.enumerated() {
+            let finished = await Self.awaitBounded(stopTimeout, captureStop)
+            onStage(.captureStopped(index: index, timedOut: !finished))
         }
+        var timedOut = 0
         for task in midStop {
-            await task.value
+            let finished = await Self.awaitBounded(stopTimeout) {
+                await task.value
+            }
+            if !finished { timedOut += 1 }
         }
+        onStage(.midStopsResolved(timedOut: timedOut))
         finalize()
+        onStage(.finalized)
+    }
+
+    /// Runs `operation`; returns `false` if it has not finished after
+    /// `timeout` seconds (the operation is left running).
+    private static func awaitBounded(
+        _ timeout: TimeInterval,
+        _ operation: @escaping () async -> Void
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            let once = ResumeOnce(continuation)
+            Task {
+                await operation()
+                once.resume(returning: true)
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                once.resume(returning: false)
+            }
+        }
+    }
+}
+
+private final class ResumeOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+
+    init(_ continuation: CheckedContinuation<Bool, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(returning value: Bool) {
+        lock.lock()
+        let pending = continuation
+        continuation = nil
+        lock.unlock()
+        pending?.resume(returning: value)
     }
 }
