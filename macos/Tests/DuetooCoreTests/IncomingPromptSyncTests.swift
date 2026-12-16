@@ -2,8 +2,10 @@ import XCTest
 @testable import DuetooCore
 
 final class IncomingPromptSyncTests: XCTestCase {
-    private let first = ObjectIdentifier(NSObject())
-    private let second = ObjectIdentifier(NSObject())
+    private let firstOwner = NSObject()
+    private let secondOwner = NSObject()
+    private var first: ObjectIdentifier { ObjectIdentifier(firstOwner) }
+    private var second: ObjectIdentifier { ObjectIdentifier(secondOwner) }
 
     func test_newVisibleEntryIsShown() {
         XCTAssertEqual(

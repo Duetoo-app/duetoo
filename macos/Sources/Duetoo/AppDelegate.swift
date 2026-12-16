@@ -240,6 +240,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onIncomingPrompt = { [weak self] request in
             self?.presentIncomingPrompt(request)
         }
+        server.onIncomingPromptDismissed = { [weak self] in
+            self?.dismissIncomingPrompt()
+        }
         server.onAutoStart = { [weak self] trigger, startStreaming in
             self?.pendingStartStreamingImmediately = startStreaming
             self?.maybeAutoStart(trigger: trigger)
@@ -600,6 +603,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             pairingPanel?.close()
             pairingPanel = nil
         }
+        updateMenu()
+    }
+
+    private func dismissIncomingPrompt() {
+        incomingPrompt?.markResolved()
+        incomingPrompt?.close()
+        incomingPrompt = nil
         updateMenu()
     }
 

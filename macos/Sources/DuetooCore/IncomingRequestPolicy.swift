@@ -157,8 +157,13 @@ public final class IncomingRequestPolicy {
         liveTokens: Set<ObjectIdentifier>,
         now: UInt64
     ) -> [IncomingPromptSnapshot] {
-        _ = (liveTokens, now)
-        return []
+        var removed = queue.filter { !liveTokens.contains($0.sessionToken) }
+        queue.removeAll { !liveTokens.contains($0.sessionToken) }
+        if let current = visible, !liveTokens.contains(current.sessionToken) {
+            removed.insert(current, at: 0)
+            visible = dequeueNext(now: now)
+        }
+        return removed
     }
 
     public func tick(now: UInt64) -> [IncomingPromptSnapshot] {

@@ -391,7 +391,8 @@ public final class HostSession {
     ///
     /// Frees the incoming-prompt slot and any pairing claim. Not a Decline.
     public func connectionDropped(now: UInt64) {
-        _ = now
+        incoming.remove(sessionToken: sessionToken, now: now)
+        policy.clearPending(session: sessionToken)
     }
 
     public func setDisplayMode(_ mode: DisplayMode) -> HostSessionOutput {

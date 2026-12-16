@@ -5,8 +5,11 @@ package com.dutoo.dutoo.protocol
  * never hang forever when the host never answers (multi-device busy, etc.).
  */
 object ClientAuthTimeoutPolicy {
-    /** Align with host pending-request TTL (60s). */
-    const val WAITING_FOR_HOST_MS: Long = 60_000L
+    /**
+     * The Mac may hold a queued device up to 90 s and then show its prompt for
+     * 30 s (`PairingLimits`), so the client waits 120 s plus a 5 s margin.
+     */
+    const val WAITING_FOR_HOST_MS: Long = 125_000L
 
     const val TIMEOUT_MESSAGE: String =
         "Timed out waiting for the host. Try again."

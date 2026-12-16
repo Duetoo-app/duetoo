@@ -9,7 +9,13 @@ final class IncomingRequestPolicyTests: XCTestCase {
         policy = IncomingRequestPolicy()
     }
 
-    private func token() -> ObjectIdentifier { ObjectIdentifier(NSObject()) }
+    private var retainedTokens: [NSObject] = []
+
+    private func token() -> ObjectIdentifier {
+        let owner = NSObject()
+        retainedTokens.append(owner)
+        return ObjectIdentifier(owner)
+    }
 
     func test_pausedRejectsWithAdmission() {
         policy.setPaused(true)

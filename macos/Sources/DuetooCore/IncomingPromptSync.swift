@@ -12,7 +12,9 @@ public enum IncomingPromptSync {
         visibleToken: ObjectIdentifier?,
         lastEmittedToken: ObjectIdentifier?
     ) -> Action {
-        _ = (visibleToken, lastEmittedToken)
-        return .none
+        guard let visibleToken else {
+            return lastEmittedToken == nil ? .none : .dismiss
+        }
+        return visibleToken == lastEmittedToken ? .none : .show
     }
 }
