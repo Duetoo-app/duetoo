@@ -24,16 +24,12 @@ public struct EncodeFrameGate: Equatable {
     /// first, so the stream recovers on the next sample (no Stop/Start).
     public mutating func onSample(nowNanos: UInt64) -> SampleDecision {
         let recovered = recoverIfStalled(nowNanos: nowNanos)
-        switch backpressure.onSampleArrived() {
-        case .encodeNow:
-            let generation = tracker.begin(nowNanos: nowNanos)
-            return .encode(generation: generation, recoveredStall: recovered)
-        case .keepAsPending:
+        guard backpressure.onSampleArrived() == .encodeNow else {
             backpressure.dropNewestWhileBusy()
             return .drop
-        case .encodePending, .idle:
-            return .drop
         }
+        let generation = tracker.begin(nowNanos: nowNanos)
+        return .encode(generation: generation, recoveredStall: recovered)
     }
 
     public mutating func onEncodeFinished(generation: UInt64) -> FinishDecision {
