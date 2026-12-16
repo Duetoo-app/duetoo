@@ -230,4 +230,85 @@ final class IncomingRequestPolicyTests: XCTestCase {
         XCTAssertNil(policy.visiblePrompt)
         XCTAssertEqual(policy.queuedCount, 0)
     }
+
+    // MARK: - Spec 019 BUG-1 (prune dead sessions)
+
+    private func admit(
+        _ id: UInt8,
+        token: ObjectIdentifier,
+        at time: UInt64? = nil
+    ) -> IncomingAdmission {
+        policy.admitUnknown(
+            deviceId: Data([id]),
+            name: "D\(id)",
+            address: "10.0.0.\(id)",
+            transport: .wifi,
+            sessionToken: token,
+            now: time ?? now
+        )
+    }
+
+    func test_pruneDeadVisiblePromotesNextLive() {
+        let dead = token()
+        let live = token()
+        XCTAssertEqual(admit(1, token: dead), .showPrompt)
+        XCTAssertEqual(admit(2, token: live), .enqueue)
+
+        let removed = policy.pruneDead(liveTokens: [live], now: now + 1)
+
+        XCTAssertEqual(removed.map(\.sessionToken), [dead])
+        XCTAssertEqual(policy.visiblePrompt?.sessionToken, live)
+        XCTAssertEqual(policy.queuedCount, 0)
+    }
+
+    func test_pruneSkipsDeadQueuedEntries() {
+        let deadVisible = token()
+        let deadQueued = token()
+        let liveQueued = token()
+        _ = admit(1, token: deadVisible)
+        _ = admit(2, token: deadQueued)
+        _ = admit(3, token: liveQueued)
+
+        policy.pruneDead(liveTokens: [liveQueued], now: now + 1)
+
+        XCTAssertEqual(policy.visiblePrompt?.sessionToken, liveQueued)
+        XCTAssertEqual(policy.queuedCount, 0)
+    }
+
+    func test_pruneWithNothingLiveClearsVisibleSlot() {
+        _ = admit(1, token: token())
+        policy.pruneDead(liveTokens: [], now: now + 1)
+        XCTAssertNil(policy.visiblePrompt)
+        XCTAssertEqual(admit(2, token: token(), at: now + 2), .showPrompt)
+    }
+
+    func test_pruneKeepsLiveEntriesUntouched() {
+        let first = token()
+        let second = token()
+        _ = admit(1, token: first)
+        _ = admit(2, token: second)
+
+        let removed = policy.pruneDead(liveTokens: [first, second], now: now + 1)
+
+        XCTAssertTrue(removed.isEmpty)
+        XCTAssertEqual(policy.visiblePrompt?.sessionToken, first)
+        XCTAssertEqual(policy.queuedCount, 1)
+    }
+
+    func test_disconnectDoesNotRecordDeclineCooldown() {
+        _ = admit(9, token: token())
+        policy.pruneDead(liveTokens: [], now: now + 1)
+
+        XCTAssertEqual(admit(9, token: token(), at: now + 2), .showPrompt)
+    }
+
+    func test_declineStillRecordsCooldownForContrast() {
+        _ = admit(9, token: token())
+        _ = policy.declineVisible(now: now + 1)
+
+        XCTAssertEqual(
+            admit(9, token: token(), at: now + 2),
+            .rejectRateLimited
+        )
+    }
 }

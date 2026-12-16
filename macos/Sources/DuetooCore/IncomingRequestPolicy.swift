@@ -148,6 +148,19 @@ public final class IncomingRequestPolicy {
         queue.removeAll { $0.sessionToken == sessionToken }
     }
 
+    /// Drops visible/queued entries whose session is no longer live.
+    ///
+    /// A closed socket is not a Decline: no cooldown is recorded. When the
+    /// visible entry is dead the next live queued entry is promoted.
+    @discardableResult
+    public func pruneDead(
+        liveTokens: Set<ObjectIdentifier>,
+        now: UInt64
+    ) -> [IncomingPromptSnapshot] {
+        _ = (liveTokens, now)
+        return []
+    }
+
     public func tick(now: UInt64) -> [IncomingPromptSnapshot] {
         var expired: [IncomingPromptSnapshot] = []
         if let timed = timeoutVisible(now: now) {
