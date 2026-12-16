@@ -25,14 +25,18 @@ public struct PipelineTeardownLedger<ID: Hashable> {
     /// Registers a capture being stopped; returns the epoch it started in.
     @discardableResult
     public mutating func beginStop(_ id: ID) -> Int {
-        0
+        pendingStops.insert(id)
+        return epoch
     }
 
-    public mutating func finishStop(_ id: ID) {}
+    public mutating func finishStop(_ id: ID) {
+        pendingStops.remove(id)
+    }
 
     /// Called by `stopAll()`. Returns the stops it must still wait for.
     public mutating func invalidateAll() -> Set<ID> {
-        []
+        epoch += 1
+        return pendingStops
     }
 
     public func resumeDecision(
@@ -41,6 +45,18 @@ public struct PipelineTeardownLedger<ID: Hashable> {
         sourceAlreadyRunning: Bool,
         oldDisplayStillCurrent: Bool
     ) -> PipelineResumeDecision {
-        PipelineResumeDecision(mayAcquire: true, mayRemoveDisplay: true)
+        PipelineResumeDecision(
+            mayAcquire: PipelineUpgradeGuard.shouldReacquire(
+                epochAtStart: epochAtStart,
+                currentEpoch: epoch,
+                sourceStillBound: sourceStillBound,
+                sourceAlreadyRunning: sourceAlreadyRunning
+            ),
+            mayRemoveDisplay: PipelineUpgradeGuard.shouldRemoveOldDisplay(
+                epochAtStart: epochAtStart,
+                currentEpoch: epoch,
+                oldDisplayStillCurrent: oldDisplayStillCurrent
+            )
+        )
     }
 }

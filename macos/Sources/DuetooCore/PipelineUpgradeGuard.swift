@@ -8,6 +8,8 @@ import Foundation
 /// virtual displays, and a new session may have re-bound the same source id.
 public enum PipelineUpgradeGuard {
     /// True when the resumed work may acquire/start the source again.
+    /// `sourceAlreadyRunning` covers a release + re-bind of the same source
+    /// inside one epoch, where a new pipeline already owns it.
     public static func shouldReacquire(
         epochAtStart: Int,
         currentEpoch: Int,
@@ -15,6 +17,7 @@ public enum PipelineUpgradeGuard {
         sourceAlreadyRunning: Bool = false
     ) -> Bool {
         epochAtStart == currentEpoch && sourceStillBound
+            && !sourceAlreadyRunning
     }
 
     /// True when the resumed work may remove the source's old virtual display.
@@ -24,6 +27,6 @@ public enum PipelineUpgradeGuard {
         currentEpoch: Int,
         oldDisplayStillCurrent: Bool = true
     ) -> Bool {
-        epochAtStart == currentEpoch
+        epochAtStart == currentEpoch && oldDisplayStillCurrent
     }
 }
