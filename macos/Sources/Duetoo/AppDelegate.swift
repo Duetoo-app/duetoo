@@ -4,6 +4,7 @@ import VideoToolbox
 import DuetooCore
 
 // Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     var virtualDisplayManager: VirtualDisplayManager?
@@ -128,14 +129,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.startStreamingHiDPI()
+            MainActor.assumeIsolated { self?.startStreamingHiDPI() }
         }
         center.addObserver(
             forName: Notification.Name("com.dutoo.stopStreaming"),
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.stopStreaming()
+            MainActor.assumeIsolated { self?.stopStreaming() }
         }
     }
 

@@ -51,14 +51,13 @@ public final class PipelineStopCoordinator<ID: Hashable> {
         stopping captureStops: [() async -> Void],
         finalize: () -> Void
     ) async {
+        let midStop = ledger.invalidateAll().compactMap { stopTasks[$0] }
         for captureStop in captureStops {
             await captureStop()
         }
-        let midStop = stopTasks.values
         for task in midStop {
             await task.value
         }
-        _ = ledger.invalidateAll()
         finalize()
     }
 }

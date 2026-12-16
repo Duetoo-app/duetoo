@@ -6,7 +6,9 @@ import DuetooCore
 // swiftlint:disable file_length
 
 /// Owns per-source virtual display + capture/encode pipelines (Spec 014).
-/// Call from the main thread (AppDelegate / menu / capture callbacks hop to main).
+/// Main-actor isolated: the teardown epoch and stop tracking are mutated only
+/// on main (Spec 019 BUG-4, review B1).
+@MainActor
 final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private struct Pipeline {
         var displayID: CGDirectDisplayID
@@ -43,8 +45,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
     /// Epoch + mid-stop captures: async upgrade/restart work from before a
     /// `stopAll()` must not touch displays or captures (Spec 019 BUG-4).
-    private var teardown = PipelineTeardownLedger<ObjectIdentifier>()
-    private var stopTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
+    private let stopCoordinator = PipelineStopCoordinator<ObjectIdentifier>()
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
@@ -167,20 +168,16 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     func stopAll() async {
-        let midStop = teardown.invalidateAll().compactMap { stopTasks[$0] }
         for pipeline in pipelines.values {
             pipeline.refresher?.stop()
         }
         let captures = pipelines.values.map(\.capture)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
-        for capture in captures {
-            await capture.stopCapture()
-        }
-        for stop in midStop {
-            await stop.value
-        }
-        virtualDisplayManager.removeAllDisplays()
+        await stopCoordinator.stopAll(
+            stopping: captures.map { capture in { await capture.stopCapture() } },
+            finalize: { virtualDisplayManager.removeAllDisplays() }
+        )
     }
 
     /// Stops `capture` on a task `stopAll()` can wait for, so no capture
@@ -189,17 +186,9 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private func trackedStop(
         _ capture: ScreenCaptureManager
     ) -> (task: Task<Void, Never>, epochAtStart: Int) {
-        let identity = ObjectIdentifier(capture)
-        let epochAtStart = teardown.beginStop(identity)
-        let task = Task { [weak self] in
+        stopCoordinator.track(ObjectIdentifier(capture)) {
             await capture.stopCapture()
-            await MainActor.run {
-                self?.teardown.finishStop(identity)
-                self?.stopTasks.removeValue(forKey: identity)
-            }
         }
-        stopTasks[identity] = task
-        return (task, epochAtStart)
     }
 
     /// Stops `capture`, then calls `resume` on main with what the resumed
@@ -214,7 +203,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         Task {
             await stop.value
             await MainActor.run {
-                resume(self.teardown.resumeDecision(
+                resume(self.stopCoordinator.resumeDecision(
                     epochAtStart: epochAtStart,
                     sourceStillBound: self.isSourceBound(sourceId),
                     sourceAlreadyRunning: self.pipelines[sourceId] != nil,

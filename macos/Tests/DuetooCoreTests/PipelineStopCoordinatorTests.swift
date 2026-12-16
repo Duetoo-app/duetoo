@@ -8,21 +8,50 @@ import XCTest
 final class PipelineStopCoordinatorTests: XCTestCase {
     private typealias Coordinator = PipelineStopCoordinator<String>
 
-    /// Suspends until `open()` is called.
-    private final class Gate {
+    /// Suspends until `open()` is called. Locked because async closures may
+    /// run off the main actor.
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
         private var waiters: [CheckedContinuation<Void, Never>] = []
         private var isOpen = false
 
         func wait() async {
-            if isOpen { return }
-            await withCheckedContinuation { waiters.append($0) }
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                if isOpen {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    waiters.append(continuation)
+                    lock.unlock()
+                }
+            }
         }
 
         func open() {
+            lock.lock()
             isOpen = true
             let pending = waiters
             waiters = []
+            lock.unlock()
             pending.forEach { $0.resume() }
+        }
+    }
+
+    private final class EventLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [String] = []
+
+        var events: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+
+        func record(_ event: String) {
+            lock.lock()
+            storage.append(event)
+            lock.unlock()
         }
     }
 
@@ -72,25 +101,25 @@ final class PipelineStopCoordinatorTests: XCTestCase {
     func test_stopAllWaitsForMidStopCaptureBeforeFinalize() async {
         let coordinator = Coordinator()
         let gate = Gate()
-        var events: [String] = []
+        let log = EventLog()
         coordinator.track("a") {
             await gate.wait()
-            events.append("midStopDone")
+            log.record("midStopDone")
         }
 
         let teardown = Task {
             await coordinator.stopAll(
-                stopping: [{ events.append("captureStopped") }]
-            ) { events.append("finalize") }
+                stopping: [{ log.record("captureStopped") }]
+            ) { log.record("finalize") }
         }
         await Task.yield()
-        XCTAssertFalse(events.contains("finalize"))
+        XCTAssertFalse(log.events.contains("finalize"))
         gate.open()
         await teardown.value
 
-        XCTAssertEqual(events.last, "finalize")
-        XCTAssertTrue(events.contains("midStopDone"))
-        XCTAssertTrue(events.contains("captureStopped"))
+        XCTAssertEqual(log.events.last, "finalize")
+        XCTAssertTrue(log.events.contains("midStopDone"))
+        XCTAssertTrue(log.events.contains("captureStopped"))
     }
 
     func test_finishedStopLeavesNothingPending() async {

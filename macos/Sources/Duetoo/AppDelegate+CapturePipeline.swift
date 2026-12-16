@@ -113,7 +113,7 @@ extension AppDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.handleDisplayConfigurationChange()
+            MainActor.assumeIsolated { self?.handleDisplayConfigurationChange() }
         }
     }
 
