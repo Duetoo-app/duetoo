@@ -38,7 +38,7 @@ class NetworkServer {
     private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private var timedOutKeys: Set<ObjectIdentifier> = []
-    private let moves = TouchCoalescer()
+    private let moves = KeyedTouchCoalescer<ObjectIdentifier>()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -766,6 +766,9 @@ class NetworkServer {
         receiverIDs.removeValue(forKey: key)
         pendingSendStarted.removeValue(forKey: key)
         timedOutKeys.remove(key)
+        // After any drain already queued for this session, so its last
+        // events (e.g. the final up) still run and state does not leak.
+        injectQueue.async { [moves] in moves.remove(key) }
         if wasReady, let receiverID {
             let callback = onReceiverDisconnected
             DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
@@ -898,12 +901,12 @@ class NetworkServer {
             }
         }
         if !result.touches.isEmpty {
-            moves.add(result.touches)
+            moves.add(result.touches, for: key)
             let touch = onTouchEvent
             let deviceId = session?.deviceId
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
-                let events = self.moves.drain()
+                let events = self.moves.drain(for: key)
                 DispatchQueue.main.async {
                     for event in events { touch?(event, deviceId) }
                 }

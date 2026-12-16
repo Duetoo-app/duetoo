@@ -361,16 +361,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         networkServer?.onTouchEvent = { [weak self] event, deviceId in
             guard let self else { return }
-            let displayID: CGDirectDisplayID
-            if let deviceId,
-               let id = self.pipelineHub?.displayID(for: deviceId) {
-                displayID = id
-            } else if let id = self.virtualDisplayManager?.displayID {
-                displayID = id
-            } else {
-                return
+            let bound = deviceId.flatMap { self.pipelineHub?.displayID(for: $0) }
+            switch TouchTargetPolicy.decide(
+                deviceId: deviceId,
+                boundDisplayID: bound.map { UInt32($0) }
+            ) {
+            case .inject(let displayID):
+                self.touchInjector?.injectTouch(
+                    event,
+                    displayID: CGDirectDisplayID(displayID)
+                )
+            case .drop:
+                break
             }
-            self.touchInjector?.injectTouch(event, displayID: displayID)
         }
     }
 

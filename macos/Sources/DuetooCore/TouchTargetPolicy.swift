@@ -12,6 +12,7 @@ public enum TouchTargetPolicy {
         deviceId: Data?,
         boundDisplayID: UInt32?
     ) -> TouchTargetDecision {
-        .inject(displayID: boundDisplayID ?? 0)
+        guard deviceId != nil, let boundDisplayID else { return .drop }
+        return .inject(displayID: boundDisplayID)
     }
 }

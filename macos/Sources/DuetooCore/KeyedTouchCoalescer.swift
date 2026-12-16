@@ -6,19 +6,37 @@ import Foundation
 /// replace or merge with another device's pending move, and a drain only
 /// returns the events that key sent.
 public final class KeyedTouchCoalescer<Key: Hashable> {
-    private let shared = TouchCoalescer()
+    private var perKey: [Key: TouchCoalescer] = [:]
+    private let lock = NSLock()
 
     public init() {}
 
-    public var trackedKeyCount: Int { 0 }
+    public var trackedKeyCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return perKey.count
+    }
 
     public func add(_ events: [TouchEvent], for key: Key) {
-        shared.add(events)
+        guard !events.isEmpty else { return }
+        lock.lock()
+        let coalescer = perKey[key] ?? TouchCoalescer()
+        perKey[key] = coalescer
+        lock.unlock()
+        coalescer.add(events)
     }
 
     public func drain(for key: Key) -> [TouchEvent] {
-        shared.drain()
+        lock.lock()
+        let coalescer = perKey[key]
+        lock.unlock()
+        return coalescer?.drain() ?? []
     }
 
-    public func remove(_ key: Key) {}
+    /// Releases the key's state. Drain first if queued events must still run.
+    public func remove(_ key: Key) {
+        lock.lock()
+        perKey.removeValue(forKey: key)
+        lock.unlock()
+    }
 }
