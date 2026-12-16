@@ -41,11 +41,10 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private var deviceNames: [Data: String] = [:]
     private var sessionGeneration = 0
     private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
-    /// Bumped by `stopAll()`; async upgrade/restart work from an older epoch
-    /// must not touch displays or captures (Spec 019 BUG-4).
-    private var epoch = 0
-    /// Captures being stopped for an upgrade/restart, so `stopAll()` can wait.
-    private var stoppingCaptures: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// Epoch + mid-stop captures: async upgrade/restart work from before a
+    /// `stopAll()` must not touch displays or captures (Spec 019 BUG-4).
+    private var teardown = PipelineTeardownLedger<ObjectIdentifier>()
+    private var stopTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
@@ -168,49 +167,61 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     func stopAll() async {
-        epoch += 1
+        let midStop = teardown.invalidateAll().compactMap { stopTasks[$0] }
         for pipeline in pipelines.values {
             pipeline.refresher?.stop()
         }
         let captures = pipelines.values.map(\.capture)
-        let midTeardown = Array(stoppingCaptures.values)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
         for capture in captures {
             await capture.stopCapture()
         }
-        for stop in midTeardown {
+        for stop in midStop {
             await stop.value
         }
         virtualDisplayManager.removeAllDisplays()
     }
 
-    /// Stops `capture`, then calls `resume` on main with whether the source
-    /// may be re-acquired and whether its old virtual display may be removed.
+    /// Stops `capture` on a task `stopAll()` can wait for, so no capture
+    /// outlives the virtual displays removed at teardown.
+    @discardableResult
+    private func trackedStop(
+        _ capture: ScreenCaptureManager
+    ) -> (task: Task<Void, Never>, epochAtStart: Int) {
+        let identity = ObjectIdentifier(capture)
+        let epochAtStart = teardown.beginStop(identity)
+        let task = Task { [weak self] in
+            await capture.stopCapture()
+            await MainActor.run {
+                self?.teardown.finishStop(identity)
+                self?.stopTasks.removeValue(forKey: identity)
+            }
+        }
+        stopTasks[identity] = task
+        return (task, epochAtStart)
+    }
+
+    /// Stops `capture`, then calls `resume` on main with what the resumed
+    /// work may still do (re-acquire, remove the old virtual display).
     private func stopCaptureThenResume(
         _ capture: ScreenCaptureManager,
         sourceId: DisplaySourceID,
-        resume: @escaping (_ mayAcquire: Bool, _ mayRemoveDisplay: Bool) -> Void
+        oldVirtualDisplayID: CGDirectDisplayID,
+        resume: @escaping (PipelineResumeDecision) -> Void
     ) {
-        let epochAtStart = epoch
-        let identity = ObjectIdentifier(capture)
-        let stop = Task { await capture.stopCapture() }
-        stoppingCaptures[identity] = stop
+        let (stop, epochAtStart) = trackedStop(capture)
         Task {
             await stop.value
             await MainActor.run {
-                self.stoppingCaptures.removeValue(forKey: identity)
-                resume(
-                    PipelineUpgradeGuard.shouldReacquire(
-                        epochAtStart: epochAtStart,
-                        currentEpoch: self.epoch,
-                        sourceStillBound: self.isSourceBound(sourceId)
-                    ),
-                    PipelineUpgradeGuard.shouldRemoveOldDisplay(
-                        epochAtStart: epochAtStart,
-                        currentEpoch: self.epoch
-                    )
-                )
+                resume(self.teardown.resumeDecision(
+                    epochAtStart: epochAtStart,
+                    sourceStillBound: self.isSourceBound(sourceId),
+                    sourceAlreadyRunning: self.pipelines[sourceId] != nil,
+                    oldDisplayStillCurrent:
+                        self.virtualDisplayManager.displayID(for: sourceId.raw)
+                            == oldVirtualDisplayID
+                ))
             }
         }
     }
@@ -483,7 +494,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                     pendingStarts.removeValue(forKey: request.sourceId)
                 }
                 request.capture.invalidatePendingStart()
-                Task { await request.capture.stopCapture() }
+                trackedStop(request.capture)
                 return
             }
             var refresher: VirtualDisplayRefresher?
@@ -542,8 +553,12 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             "Restarting capture \(sourceId.raw) reason=\(reason) " +
             "display=\(displayID)"
         )
-        stopCaptureThenResume(old, sourceId: sourceId) { mayAcquire, _ in
-            guard mayAcquire, self.pipelines[sourceId] == nil else { return }
+        stopCaptureThenResume(
+            old,
+            sourceId: sourceId,
+            oldVirtualDisplayID: virtualID
+        ) { decision in
+            guard decision.mayAcquire else { return }
             self.startPipeline(
                 sourceId: sourceId,
                 displayID: displayID,
@@ -567,8 +582,12 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             DuetooLog.log(
                 "Restarting sibling capture \(id.raw) display=\(displayID)"
             )
-            stopCaptureThenResume(old, sourceId: id) { mayAcquire, _ in
-                guard mayAcquire, self.pipelines[id] == nil else { return }
+            stopCaptureThenResume(
+                old,
+                sourceId: id,
+                oldVirtualDisplayID: virtualID
+            ) { decision in
+                guard decision.mayAcquire else { return }
                 self.startPipeline(
                     sourceId: id,
                     displayID: displayID,
@@ -592,11 +611,15 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         let capture = existing.capture
         existing.refresher?.stop()
         pipelines.removeValue(forKey: sourceId)
-        stopCaptureThenResume(capture, sourceId: sourceId) { mayAcquire, mayRemove in
-            if mayRemove {
+        stopCaptureThenResume(
+            capture,
+            sourceId: sourceId,
+            oldVirtualDisplayID: existing.virtualDisplayID
+        ) { decision in
+            if decision.mayRemoveDisplay {
                 self.virtualDisplayManager.removeDisplay(key: sourceId.raw)
             }
-            guard mayAcquire else {
+            guard decision.mayAcquire else {
                 DuetooLog.log(
                     "Skip upgrade re-acquire \(sourceId.raw) — " +
                     "teardown or release happened mid-upgrade"
@@ -611,7 +634,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         // Pending start first — may not be in pipelines yet (MatePad race).
         if let pending = pendingStarts.removeValue(forKey: sourceId) {
             pending.invalidatePendingStart()
-            Task { await pending.stopCapture() }
+            trackedStop(pending)
         }
         if let pipeline = pipelines.removeValue(forKey: sourceId) {
             pipeline.refresher?.stop()
@@ -619,9 +642,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             // Invalidate generation synchronously so in-flight setupAndStart
             // cannot bind/encode after release (MatePad Round 8).
             capture.invalidatePendingStart()
-            Task {
-                await capture.stopCapture()
-            }
+            trackedStop(capture)
         }
         // Always drop the virtual — mid-create release previously no-oped when
         // pipelines[] was empty, then create still started capture (Bean R7).
