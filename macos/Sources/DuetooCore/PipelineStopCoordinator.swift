@@ -7,6 +7,14 @@ import Foundation
 /// ledger / task-table mutation happen on the main actor, with no suspension
 /// before the bump, so a resume that runs next on main already sees the new
 /// epoch.
+/// Progress markers of `PipelineStopCoordinator.stopAll`, for device logs.
+public enum PipelineStopStage: Equatable, Sendable {
+    case began(captures: Int, midStops: Int)
+    case captureStopped(index: Int, timedOut: Bool)
+    case midStopsResolved(timedOut: Int)
+    case finalized
+}
+
 @MainActor
 public final class PipelineStopCoordinator<ID: Hashable> {
     public private(set) var ledger = PipelineTeardownLedger<ID>()
@@ -49,6 +57,8 @@ public final class PipelineStopCoordinator<ID: Hashable> {
     /// `finalize` (e.g. removing the virtual displays).
     public func stopAll(
         stopping captureStops: [() async -> Void],
+        stopTimeout: TimeInterval = 3,
+        onStage: (PipelineStopStage) -> Void = { _ in },
         finalize: () -> Void
     ) async {
         let midStop = ledger.invalidateAll().compactMap { stopTasks[$0] }

@@ -140,4 +140,67 @@ final class PipelineStopCoordinatorTests: XCTestCase {
 
         XCTAssertTrue(decision(coordinator, epochAtStart: fresh.epochAtStart).mayAcquire)
     }
+
+    // MARK: - Bounded teardown (device failure H-019-08)
+
+    func test_captureStopThatNeverCompletesDoesNotBlockFinalize() async {
+        let coordinator = Coordinator()
+        let gate = Gate()
+        let log = EventLog()
+        let teardown = Task {
+            await coordinator.stopAll(
+                stopping: [{ await gate.wait() }],
+                stopTimeout: 0.05,
+                onStage: { log.record("\($0)") }
+            ) { log.record("finalize") }
+        }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        XCTAssertTrue(log.events.contains("finalize"))
+        XCTAssertTrue(
+            log.events.contains("captureStopped(index: 0, timedOut: true)")
+        )
+        gate.open()
+        await teardown.value
+    }
+
+    func test_midStopThatNeverCompletesDoesNotBlockFinalize() async {
+        let coordinator = Coordinator()
+        let gate = Gate()
+        let log = EventLog()
+        coordinator.track("stuck") { await gate.wait() }
+        let teardown = Task {
+            await coordinator.stopAll(
+                stopping: [],
+                stopTimeout: 0.05,
+                onStage: { log.record("\($0)") }
+            ) { log.record("finalize") }
+        }
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        XCTAssertTrue(log.events.contains("finalize"))
+        XCTAssertTrue(log.events.contains("midStopsResolved(timedOut: 1)"))
+        gate.open()
+        await teardown.value
+    }
+
+    func test_stagesAreReportedInOrderOnTheHappyPath() async {
+        let coordinator = Coordinator()
+        let log = EventLog()
+        coordinator.track("a") {}
+
+        await coordinator.stopAll(
+            stopping: [{}, {}],
+            onStage: { log.record("\($0)") }
+        ) { log.record("finalize") }
+
+        XCTAssertEqual(log.events, [
+            "began(captures: 2, midStops: 1)",
+            "captureStopped(index: 0, timedOut: false)",
+            "captureStopped(index: 1, timedOut: false)",
+            "midStopsResolved(timedOut: 0)",
+            "finalized",
+            "finalize"
+        ])
+    }
 }
