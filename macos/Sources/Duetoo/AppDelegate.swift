@@ -360,20 +360,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         networkServer?.onTouchEvent = { [weak self] event, deviceId in
-            guard let self else { return }
-            let bound = deviceId.flatMap { self.pipelineHub?.displayID(for: $0) }
-            switch TouchTargetPolicy.decide(
-                deviceId: deviceId,
-                boundDisplayID: bound.map { UInt32($0) }
-            ) {
-            case .inject(let displayID):
-                self.touchInjector?.injectTouch(
-                    event,
-                    displayID: CGDirectDisplayID(displayID)
-                )
-            case .drop:
-                break
-            }
+            self?.injectTouch(event, from: deviceId)
+        }
+    }
+
+    /// Spec 019 — input only lands on the display bound to its own device.
+    private func injectTouch(_ event: TouchEvent, from deviceId: Data?) {
+        let bound = deviceId.flatMap { pipelineHub?.displayID(for: $0) }
+        switch TouchTargetPolicy.decide(
+            deviceId: deviceId,
+            boundDisplayID: bound.map { UInt32($0) }
+        ) {
+        case .inject(let displayID):
+            touchInjector?.injectTouch(event, displayID: CGDirectDisplayID(displayID))
+        case .drop:
+            break
         }
     }
 
