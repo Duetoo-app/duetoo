@@ -31,6 +31,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     var sessionGeneration = 0
+    private var startGate = DeferredStartGate<StreamStartRequest>()
+
+    private struct StreamStartRequest: Equatable {
+        let width: Int
+        let height: Int
+        let scale: Int
+    }
     /// Spec 013 Decision 5 — off unless UserDefaults `duetoo.latencyProbe` is set.
     var latencyProbeEnabled: Bool = UserDefaults.standard.bool(
         forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
@@ -769,6 +776,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startStreaming(width: Int, height: Int, scale: Int) {
         guard !isStreaming else { return }
+        let request = StreamStartRequest(width: width, height: height, scale: scale)
+        if startGate.requestStart(request) == .deferred {
+            DuetooLog.log("Start streaming deferred until teardown finishes")
+            return
+        }
         guard HostSupport.checkPermissions() else {
             HostSupport.showPermissionAlert()
             return
@@ -797,6 +809,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func routeLifecycle(_ event: StreamLifecycle.Event) {
+        if event == .stopRequested { startGate.cancelPendingStart() }
         let effects = lifecycle.handle(event)
         if effects.contains(.requestKeyframe) {
             // Per-source IDR is requested by DisplayPipelineHub on bind/join.
@@ -809,12 +822,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             && teardown.contains(.closeReceiverSockets)
         let allowExit = teardown.contains(.allowExit)
         let generation = sessionGeneration
+        startGate.beginTeardown()
         teardownTask = Task { @MainActor in
             await self.applyEffects(
                 teardown,
                 restartListener: restart && !allowExit,
                 generation: generation
             )
+            if let next = self.startGate.endTeardown(), !self.isTerminating {
+                self.startStreaming(
+                    width: next.width,
+                    height: next.height,
+                    scale: next.scale
+                )
+            }
         }
     }
 
@@ -857,7 +878,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         await pipelineHub?.stopAll()
         pipelineHub = nil
         DuetooLog.log("Stop streaming: pipelines stopped")
-        await capture?.stopCapture()
+        if let capture {
+            let stopped = await BoundedWait.run(timeout: 3) {
+                await capture.stopCapture()
+            }
+            if !stopped { DuetooLog.log("Stop streaming: capture stop timed out") }
+        }
         DuetooLog.log("Streaming stopped")
     }
 

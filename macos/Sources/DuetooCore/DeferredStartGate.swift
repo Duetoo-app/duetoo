@@ -22,8 +22,11 @@ public struct DeferredStartGate<Request: Equatable> {
         teardownsInFlight += 1
     }
 
+    /// The latest parked request wins.
     public mutating func requestStart(_ request: Request) -> Decision {
-        .startNow
+        guard isTearingDown else { return .startNow }
+        pendingStart = request
+        return .deferred
     }
 
     /// A newer Stop supersedes a Start that was waiting for teardown.
@@ -34,6 +37,8 @@ public struct DeferredStartGate<Request: Equatable> {
     /// Returns the parked Start once no teardown remains.
     public mutating func endTeardown() -> Request? {
         teardownsInFlight = max(0, teardownsInFlight - 1)
-        return nil
+        guard !isTearingDown else { return nil }
+        defer { pendingStart = nil }
+        return pendingStart
     }
 }
