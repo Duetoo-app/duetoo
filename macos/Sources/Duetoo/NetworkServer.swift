@@ -38,7 +38,7 @@ class NetworkServer {
     private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private var timedOutKeys: Set<ObjectIdentifier> = []
-    private let moves = KeyedTouchCoalescer<ObjectIdentifier>()
+    private let moves = KeyedTouchCoalescer<ReceiverID>()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -326,6 +326,7 @@ class NetworkServer {
         onQueue {
             guard let session = self.sessions[sessionKey],
                   let connection = self.connections[sessionKey] else { return }
+            self.pruneDeadIncomingEntries()
             let out = session.acceptIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
             self.emitPromotedIncomingPromptIfNeeded()
@@ -337,6 +338,7 @@ class NetworkServer {
         onQueue {
             guard let session = self.sessions[sessionKey],
                   let connection = self.connections[sessionKey] else { return }
+            self.pruneDeadIncomingEntries()
             let out = session.declineIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
             self.emitPromotedIncomingPromptIfNeeded()
@@ -768,7 +770,9 @@ class NetworkServer {
         timedOutKeys.remove(key)
         // After any drain already queued for this session, so its last
         // events (e.g. the final up) still run and state does not leak.
-        injectQueue.async { [moves] in moves.remove(key) }
+        if let receiverID {
+            injectQueue.async { [moves] in moves.remove(receiverID) }
+        }
         if wasReady, let receiverID {
             let callback = onReceiverDisconnected
             DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
@@ -900,13 +904,13 @@ class NetworkServer {
                 notifyDeviceList()
             }
         }
-        if !result.touches.isEmpty {
-            moves.add(result.touches, for: key)
+        if !result.touches.isEmpty, let receiverID = receiverIDs[key] {
+            moves.add(result.touches, for: receiverID)
             let touch = onTouchEvent
             let deviceId = session?.deviceId
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
-                let events = self.moves.drain(for: key)
+                let events = self.moves.drain(for: receiverID)
                 DispatchQueue.main.async {
                     for event in events { touch?(event, deviceId) }
                 }

@@ -536,9 +536,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentPairingPanel(_ request: PairingPanelRequest) {
         pairingPanel?.markResolved()
         pairingPanel?.close()
-        incomingPrompt?.markResolved()
-        incomingPrompt?.close()
-        incomingPrompt = nil
+        closeIncomingPrompt()
         let panel = PairingPanelController(
             request: request,
             openReason: .incomingAccept,
@@ -610,16 +608,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateMenu()
     }
 
-    private func dismissIncomingPrompt() {
+    private func closeIncomingPrompt() {
         incomingPrompt?.markResolved()
         incomingPrompt?.close()
         incomingPrompt = nil
+    }
+
+    private func dismissIncomingPrompt() {
+        closeIncomingPrompt()
         updateMenu()
     }
 
     private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
-        incomingPrompt?.markResolved()
-        incomingPrompt?.close()
+        closeIncomingPrompt()
         // Debug-only opt-in (never on by default). Enables agent / lab automation
         // without weakening release pairing: requires explicit defaults or env.
         if Self.debugAutoAcceptIncomingEnabled {
