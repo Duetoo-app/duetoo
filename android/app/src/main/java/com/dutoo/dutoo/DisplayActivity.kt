@@ -53,11 +53,18 @@ class DisplayActivity : AppCompatActivity() {
     private var networkClient: NetworkClient? = null
     private var videoDecoder: VideoDecoder? = null
     private var touchHandler: TouchHandler? = null
+    private val touchGesturePolicy = TouchGesturePolicy()
+    private var lastInVideoX = 0.5f
+    private var lastInVideoY = 0.5f
+    private var hadFingerDown = false
 
     private var host: String = ""
     private var scannedQr: QrPairingPayload? = null
     private var videoWidth = 0
     private var videoHeight = 0
+
+    /** Spec 016 Phase C — true when HACK profile is HEVC sentinel. */
+    private var negotiatedHevc = false
     private var fitted = FittedVideo(0, 0, 0, 0)
     private var appliedFit: FittedVideo? = null
     private val decoderAttach = DecoderAttach()
@@ -173,6 +180,8 @@ class DisplayActivity : AppCompatActivity() {
                         runOnUiThread {
                             videoWidth = config.widthPx
                             videoHeight = config.heightPx
+                            negotiatedHevc =
+                                config.profile == StreamCodecIds.HEVC_PROFILE_IDC
                             streamConfigured = true
                             statusText.text = getString(R.string.connected)
                             applyFit()
@@ -346,12 +355,15 @@ class DisplayActivity : AppCompatActivity() {
 
     private fun helloForThisDisplay(): HelloMessage {
         val metrics: DisplayMetrics = resources.displayMetrics
+        val profiles = AvcCapabilities.decoderProfiles().toMutableList()
+        HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
+            ?.let { profiles.add(it) }
         return HelloMessage(
             version = 3,
             widthPx = metrics.widthPixels,
             heightPx = metrics.heightPixels,
             densityDpi = metrics.densityDpi,
-            profiles = AvcCapabilities.decoderProfiles()
+            profiles = profiles
         )
     }
 
@@ -380,7 +392,12 @@ class DisplayActivity : AppCompatActivity() {
         if (!holder.surface.isValid) return
         if (!decoderAttach.onSurface(surfaceGeneration, surfaceWidth, surfaceHeight)) return
         videoDecoder?.release()
-        val decoder = VideoDecoder(holder.surface)
+        val mime = if (negotiatedHevc) {
+            android.media.MediaFormat.MIMETYPE_VIDEO_HEVC
+        } else {
+            android.media.MediaFormat.MIMETYPE_VIDEO_AVC
+        }
+        val decoder = VideoDecoder(holder.surface, mime)
         decoder.prepare(videoWidth, videoHeight)
         videoDecoder = decoder
     }
@@ -396,28 +413,73 @@ class DisplayActivity : AppCompatActivity() {
             }
             return
         }
-        val point = VideoLayout.normalized(event.x, event.y, fitted) ?: return
-        val x = point.first
-        val y = point.second
+        val action = gestureAction(event.actionMasked) ?: return
+        dispatchGesture(event, action)
+    }
 
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                touchHandler?.handleDown(x, y)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (event.pointerCount == 1) {
-                    touchHandler?.handleMove(x, y)
-                } else if (event.pointerCount == 2) {
-                    val other = VideoLayout.normalized(event.getX(1), event.getY(1), fitted)
-                    touchHandler?.handleScroll(((y + (other?.second ?: y)) / 2))
-                }
-            }
-            MotionEvent.ACTION_UP -> {
-                touchHandler?.handleUp(x, y)
-            }
+    private fun gestureAction(masked: Int): GestureAction? = when (masked) {
+        MotionEvent.ACTION_DOWN -> GestureAction.DOWN
+        MotionEvent.ACTION_MOVE -> GestureAction.MOVE
+        MotionEvent.ACTION_UP -> GestureAction.UP
+        MotionEvent.ACTION_POINTER_DOWN -> GestureAction.POINTER_DOWN
+        MotionEvent.ACTION_POINTER_UP -> GestureAction.POINTER_UP
+        MotionEvent.ACTION_CANCEL -> GestureAction.CANCEL
+        else -> null
+    }
+
+    private fun dispatchGesture(event: MotionEvent, action: GestureAction) {
+        val p0 = VideoLayout.normalized(event.x, event.y, fitted)
+        if (p0 == null) {
+            releaseIfOutsideVideo(action)
+            return
         }
+        val second = secondNormalizedPoint(event) ?: return
+        lastInVideoX = p0.first
+        lastInVideoY = p0.second
+        val sample = GestureSample(
+            pointerCount = event.pointerCount,
+            action = action,
+            x0 = p0.first,
+            y0 = p0.second,
+            x1 = second.first,
+            y1 = second.second,
+            eventTimeMs = event.eventTime
+        )
+        for (output in touchGesturePolicy.onSample(sample)) {
+            trackFinger(output.kind)
+            emitGesture(output)
+        }
+    }
 
-        touchHandler?.currentEvent?.let { enqueueTouch(it) }
+    private fun secondNormalizedPoint(event: MotionEvent): Pair<Float, Float>? {
+        if (event.pointerCount < 2) {
+            val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return null
+            return p0
+        }
+        return VideoLayout.normalized(event.getX(1), event.getY(1), fitted)
+    }
+
+    private fun releaseIfOutsideVideo(action: GestureAction) {
+        val releasing = action == GestureAction.UP || action == GestureAction.CANCEL
+        if (!hadFingerDown || !releasing) return
+        emitGesture(GestureOutput(GestureKind.FORCE_UP, lastInVideoX, lastInVideoY))
+        hadFingerDown = false
+        touchGesturePolicy.reset()
+    }
+
+    private fun trackFinger(kind: GestureKind) {
+        when (kind) {
+            GestureKind.LEFT_DOWN -> hadFingerDown = true
+            GestureKind.LEFT_UP, GestureKind.FORCE_UP -> hadFingerDown = false
+            else -> Unit
+        }
+    }
+
+    private fun emitGesture(output: GestureOutput) {
+        val handler = touchHandler ?: return
+        for (touch in handler.eventsFor(output)) {
+            enqueueTouch(touch)
+        }
     }
 
     private fun enqueueTouch(event: TouchEvent) {

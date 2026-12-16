@@ -159,21 +159,54 @@ public enum Handshake {
     }
 
     public static func negotiate(_ hello: HelloMessage) -> HandshakeReply {
+        negotiate(
+            hello,
+            preset: .balanced,
+            hostSupportsHevc: false
+        )
+    }
+
+    /// Spec 016 — negotiate with quality preset and optional HEVC (Phase C).
+    public static func negotiate(
+        _ hello: HelloMessage,
+        preset: QualityPreset,
+        hostSupportsHevc: Bool
+    ) -> HandshakeReply {
         if hello.version == 1 {
             return .error(code: authRequired)
         }
         guard hello.version == version else {
             return .error(code: unsupportedVersion)
         }
-        let plan = DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
-        let chosen = choose(hello.profiles)
+        let plan = DisplayPlan.matching(
+            widthPx: hello.widthPx,
+            heightPx: hello.heightPx,
+            preset: preset,
+            densityDpi: hello.densityDpi
+        )
+        let codec = CodecNegotiation.choose(
+            hello: hello,
+            hostSupportsHevc: hostSupportsHevc
+        )
+        let fps = UInt8(clamping: preset.fps)
+        if codec == .hevc {
+            return .ack(HelloAck(
+                version: version,
+                widthPx: UInt16(plan.pixelWidth),
+                heightPx: UInt16(plan.pixelHeight),
+                profile: StreamCodec.hevcProfileIdc,
+                level: 0,
+                fps: fps
+            ))
+        }
+        let chosen = choose(CodecNegotiation.avcProfiles(from: hello))
         return .ack(HelloAck(
             version: version,
             widthPx: UInt16(plan.pixelWidth),
             heightPx: UInt16(plan.pixelHeight),
             profile: chosen.profile,
             level: chosen.level,
-            fps: 60
+            fps: fps
         ))
     }
 

@@ -114,9 +114,7 @@ public struct SessionDisplayBinder: Equatable, Sendable {
             effects.append(contentsOf: releaseEffects(for: existing))
         }
 
-        let sourceId: DisplaySourceID = mode == .mirror
-            ? .primaryMirror
-            : .extend(deviceId: deviceId)
+        let sourceId = MirrorEncodePolicy.sourceId(for: deviceId, mode: mode)
         let binding = SessionDisplayBinding(
             deviceId: deviceId,
             mode: mode,
@@ -146,7 +144,7 @@ public struct SessionDisplayBinder: Equatable, Sendable {
         var effects: [Effect] = []
         if canReceiveVideo {
             let sourceId = existing.sourceId
-            if mode == .mirror {
+            if mode == .mirror, !MirrorEncodePolicy.perSessionEncode {
                 let covering = mirrorCoveringPlan()
                 if let current = sourcePlans[sourceId],
                    MultiClientDisplayPolicy.shouldUpgrade(from: current, to: covering) {
@@ -196,9 +194,7 @@ public struct SessionDisplayBinder: Equatable, Sendable {
         }
 
         var effects = releaseEffects(for: existing)
-        let sourceId: DisplaySourceID = mode == .mirror
-            ? .primaryMirror
-            : .extend(deviceId: deviceId)
+        let sourceId = MirrorEncodePolicy.sourceId(for: deviceId, mode: mode)
         existing.mode = mode
         existing.sourceId = sourceId
         existing.plan = plan
@@ -231,10 +227,16 @@ public struct SessionDisplayBinder: Equatable, Sendable {
         sourceRefs[sourceId] = previous + 1
         var effects: [Effect] = []
         if previous == 0 {
-            sourcePlans[sourceId] = plan
-            effects.append(.acquireSource(sourceId, plan: plan))
+            let acquirePlan: DisplayPlan
+            if sourceId == .primaryMirror, !MirrorEncodePolicy.perSessionEncode {
+                acquirePlan = mirrorCoveringPlan()
+            } else {
+                acquirePlan = plan
+            }
+            sourcePlans[sourceId] = acquirePlan
+            effects.append(.acquireSource(sourceId, plan: acquirePlan))
             effects.append(.requestKeyframe(sourceId))
-        } else if sourceId == .primaryMirror {
+        } else if sourceId == .primaryMirror, !MirrorEncodePolicy.perSessionEncode {
             let covering = mirrorCoveringPlan()
             if let current = sourcePlans[sourceId],
                MultiClientDisplayPolicy.shouldUpgrade(from: current, to: covering) {

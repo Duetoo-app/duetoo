@@ -30,6 +30,23 @@ public enum AdbReversePlanner {
         ["reverse", "tcp:\(port)", "tcp:\(port)"]
     }
 
+    public static func listReverseArguments(serial: String) -> [String] {
+        ["-s", serial, "reverse", "--list"]
+    }
+
+    /// True when `adb reverse --list` shows a tcp forward for `port`.
+    public static func reverseListContains(
+        port: UInt16,
+        listOutput: String
+    ) -> Bool {
+        let needle = "tcp:\(port)"
+        return listOutput
+            .split(whereSeparator: \.isNewline)
+            .contains { line in
+                line.contains(needle)
+            }
+    }
+
     /// One argv list per device. Falls back to unscoped when none listed
     /// (cable not enumerated yet / single-device race).
     public static func reverseCommands(port: UInt16, serials: [String]) -> [[String]] {
@@ -37,5 +54,18 @@ public enum AdbReversePlanner {
             return [unscopedReverseArguments(port: port)]
         }
         return serials.map { reverseArguments(port: port, serial: $0) }
+    }
+
+    /// Summarize a refresh after devices + reverse exit codes are known.
+    public static func healthAfterRefresh(
+        adbFound: Bool,
+        serials: [String],
+        reverseExitCodes: [Int32]
+    ) -> UsbTunnelHealth {
+        UsbTunnelHealthPolicy.classify(
+            adbFound: adbFound,
+            serialCount: serials.count,
+            reverseExitCodes: reverseExitCodes
+        )
     }
 }

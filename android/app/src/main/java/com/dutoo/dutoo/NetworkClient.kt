@@ -215,6 +215,9 @@ class NetworkClient(
                     TouchEventType.MOVE -> 1
                     TouchEventType.UP -> 2
                     TouchEventType.SCROLL -> 3
+                    TouchEventType.RIGHT_DOWN -> 4
+                    TouchEventType.RIGHT_UP -> 5
+                    TouchEventType.PINCH -> 6
                 }
             )
 

@@ -28,7 +28,18 @@ public struct DisplaySourceID: Hashable, Sendable, Equatable {
         return DisplaySourceID(raw: "extend-\(hex)")
     }
 
+    /// Spec 016 Phase D — per-session Mirror encode source.
+    public static func mirror(deviceId: Data) -> DisplaySourceID {
+        let hex = deviceId.map { String(format: "%02x", $0) }.joined()
+        return DisplaySourceID(raw: "mirror-\(hex)")
+    }
+
     public var isPrimaryMirror: Bool { self == .primaryMirror }
+
+    /// True for shared primary Mirror or per-session Mirror sources.
+    public var isMirrorSource: Bool {
+        isPrimaryMirror || raw.hasPrefix("mirror-")
+    }
 }
 
 public struct SessionDisplayBinding: Equatable, Sendable {

@@ -9,11 +9,11 @@ final class PairingMenuTitlesTests: XCTestCase {
         )
         XCTAssertEqual(
             PairingMenuTitles.pairNewDevice(remainingSeconds: 41),
-            "Pair New Device… (0:41)"
+            "Waiting for new device… (0:41)"
         )
         XCTAssertEqual(
             PairingMenuTitles.pairNewDevice(remainingSeconds: 125),
-            "Pair New Device… (2:05)"
+            "Waiting for new device… (2:05)"
         )
     }
 

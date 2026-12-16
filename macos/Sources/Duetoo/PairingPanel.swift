@@ -97,7 +97,11 @@ struct PairingPanelView: View {
                     .accessibilityHidden(true)
             }
             Spacer()
-            Text("Pair a device")
+            Text(
+                viewModel.openReason == .pairNewDevice
+                    ? "Waiting for new device"
+                    : "Pair a device"
+            )
                 .font(BrandTheme.titleFont())
                 .foregroundStyle(BrandTheme.cream)
         }
@@ -485,7 +489,11 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
             ?? DispatchTime.now().uptimeNanoseconds &+ 120 * 1_000_000_000
         self.qrDeadlineNanos = qrDeadlineNanos
 
-        let panel = Self.makeChromePanel()
+        let panel = Self.makeChromePanel(
+            title: openReason == .pairNewDevice
+                ? "Waiting for new device"
+                : "Pair a device"
+        )
         super.init(window: panel)
         panel.delegate = self
         installRootView(viewModel: vm)
@@ -498,14 +506,14 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
         )
     }
 
-    private static func makeChromePanel() -> NSPanel {
+    private static func makeChromePanel(title: String) -> NSPanel {
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        panel.title = "Pair a device"
+        panel.title = title
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isFloatingPanel = true

@@ -4,13 +4,19 @@ import Foundation
 
 /// Live CG display inventory classified by `DisplayIdentityPolicy`.
 enum ActiveDisplayCatalog {
-    static func snapshots() -> [DisplayIdentityPolicy.Snapshot] {
+    /// Prefer **online** over active — HW mirror members are inactive and
+    /// missing from `CGGetActiveDisplayList` (Bean Round 5).
+    static func onlineDisplayIDs() -> [CGDirectDisplayID] {
         var count: UInt32 = 0
-        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
-        CGGetActiveDisplayList(16, &ids, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+        let result = CGGetOnlineDisplayList(32, &ids, &count)
+        guard result == .success else { return [] }
+        return Array(ids.prefix(Int(count)))
+    }
+
+    static func snapshots() -> [DisplayIdentityPolicy.Snapshot] {
         var out: [DisplayIdentityPolicy.Snapshot] = []
-        for index in 0..<Int(count) {
-            let id = ids[index]
+        for id in onlineDisplayIDs() {
             let bounds = CGDisplayBounds(id)
             out.append(
                 DisplayIdentityPolicy.Snapshot(

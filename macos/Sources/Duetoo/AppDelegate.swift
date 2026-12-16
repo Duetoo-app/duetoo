@@ -6,10 +6,10 @@ import DuetooCore
 // Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
-    private var virtualDisplayManager: VirtualDisplayManager?
+    var virtualDisplayManager: VirtualDisplayManager?
     var screenCaptureManager: ScreenCaptureManager?
-    private var pipelineHub: DisplayPipelineHub?
-    private var networkServer: NetworkServer?
+    var pipelineHub: DisplayPipelineHub?
+    var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
 
     var isStreaming = false
@@ -17,6 +17,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// Capture size currently driving the primary Mirror pipeline (menu label).
     private var streamingPlan: DisplayPlan?
     var chosenProfile: ChosenProfile = .baseline(level: 31)
+    /// Spec 016 Phase C — AVC or HEVC for the next capture/encode.
+    /// Last-seen codec (menu/logging only). Capture uses `codecsByDevice`.
+    var streamCodec: StreamCodec = .avc
+    /// Spec 016 — per-device negotiated codec (not a global last-writer).
+    var codecsByDevice: [Data: StreamCodec] = [:]
+    /// Spec 016 Decision 6 — Energy / Balanced / Sharp (next stream start).
+    var qualityPreset: QualityPreset = QualityPreset.load()
     private var lifecycle = StreamLifecycle()
     private var signalSources: [DispatchSourceSignal] = []
     private var teardownTask: Task<Void, Never>?
@@ -28,6 +35,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
     )
     var screenParamsObserver: NSObjectProtocol?
+    var displayReconcileDebouncer = DisplayReconcileDebouncer()
+    var displayReconcileTrailingWork: DispatchWorkItem?
     private var pairingPanel: PairingPanelController?
     private var incomingPrompt: IncomingRequestPromptController?
     private var keychainNotice: String?
@@ -154,7 +163,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 pairingWindowSeconds: remaining,
                 keychainNotice: keychainNotice,
                 incomingRequestsPaused: incomingRequestsPaused,
-                latencyProbeEnabled: latencyProbeEnabled
+                latencyProbeEnabled: latencyProbeEnabled,
+                qualityPreset: qualityPreset
             ),
             actions: StatusMenuActions(
                 stopStreaming: #selector(stopStreaming),
@@ -166,7 +176,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 pairNewDevice: #selector(pairNewDevice),
                 pauseIncomingRequests: #selector(togglePauseIncomingRequests),
                 deviceAction: #selector(deviceMenuAction(_:)),
-                toggleLatencyProbe: #selector(toggleLatencyProbe)
+                toggleLatencyProbe: #selector(toggleLatencyProbe),
+                setQualityPreset: #selector(setQualityPreset(_:))
             )
         )
     }
@@ -198,15 +209,24 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         if !server.keychainAvailable {
             keychainNotice = "Can't save trusted devices (Keychain unavailable)"
         }
-        server.onNegotiated = { [weak self] hello, reply in
+        server.onNegotiated = { [weak self] hello, reply, deviceId in
             guard let self else { return }
-            if case .ack = reply {
+            if case .ack(let ack) = reply {
                 self.lastHello = hello
-                self.chosenProfile = Handshake.choose(hello.profiles)
+                let codec = CodecNegotiation.streamCodec(ackProfile: ack.profile)
+                self.streamCodec = codec
+                if let deviceId {
+                    self.codecsByDevice[deviceId] = codec
+                }
+                self.chosenProfile = Handshake.choose(
+                    CodecNegotiation.avcProfiles(from: hello)
+                )
                 self.updateMenu()
                 DuetooLog.log(
                     "Handshake \(hello.widthPx)x\(hello.heightPx) " +
-                    "profile \(self.chosenProfile.profile)"
+                    "codec \(codec) " +
+                    "profile \(self.chosenProfile.profile) " +
+                    "preset \(self.qualityPreset.rawValue)"
                 )
             } else {
                 DuetooLog.log("Handshake rejected")
@@ -241,6 +261,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         server.onReceiverDisconnected = { [weak self] id, deviceId, reason in
             guard let self else { return }
             if let deviceId {
+                self.codecsByDevice.removeValue(forKey: deviceId)
                 Task { @MainActor in
                     self.pipelineHub?.release(deviceId: deviceId)
                 }
@@ -302,17 +323,30 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard pipelineHub == nil, let vdm = virtualDisplayManager else { return }
         pipelineHub = DisplayPipelineHub(
             virtualDisplayManager: vdm,
-            makeCapture: { [weak self] displayID, generation in
+            makeCapture: { [weak self] displayID, generation, plan, codec in
                 guard let self else {
                     return ScreenCaptureManager(
                         displayID: displayID,
                         profileLevel: kVTProfileLevel_H264_Baseline_AutoLevel,
-                        frameRate: 60
+                        frameRate: 60,
+                        capturePixelWidth: plan.pixelWidth,
+                        capturePixelHeight: plan.pixelHeight
                     )
                 }
                 return self.makeScreenCapture(
                     displayID: displayID,
-                    generation: generation
+                    generation: generation,
+                    plan: plan,
+                    codec: codec
+                )
+            },
+            codecForSource: { [weak self] sourceId, bindings in
+                guard let self else { return .avc }
+                return SessionCodecPolicy.codec(
+                    for: sourceId,
+                    bindings: bindings,
+                    codecsByDevice: self.codecsByDevice,
+                    fallback: .avc
                 )
             },
             sendVideo: { [weak self] data, deviceIds in
@@ -341,7 +375,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         guard isStreaming else { return }
         ensurePipelineHub()
         let mode = networkServer?.displayMode(for: deviceId) ?? .mirror
-        let plan = DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
+        let plan = planForHello(hello)
         let name = networkServer?.deviceRows()
             .first { $0.deviceId == deviceId }?.name ?? "Device"
         let result = pipelineHub?.bindReady(
@@ -366,7 +400,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ensurePipelineHub()
         let plan: DisplayPlan
         if let hello = networkServer?.hello(for: deviceId) {
-            plan = DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
+            plan = planForHello(hello)
         } else {
             plan = streamingPlan ?? .fallback
         }
@@ -404,7 +438,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         incomingRequestsPaused = false
         presentProactivePairingPanel()
         updateMenu()
-        DuetooLog.log("Pairing window open — connect tablet within 2 minutes")
+        DuetooLog.log("Waiting for new device — connect within 2 minutes")
     }
 
     @objc private func togglePauseIncomingRequests() {
@@ -686,10 +720,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func currentPlan() -> DisplayPlan {
         let hellos = networkServer?.readyClientHellos() ?? []
         if !hellos.isEmpty {
-            return MultiClientDisplayPolicy.plan(coveringHellos: hellos)
+            let plans = hellos.map { planForHello($0) }
+            return MultiClientDisplayPolicy.covering(plans)
         }
         guard let hello = lastHello else { return .fallback }
-        return DisplayPlan.matching(widthPx: hello.widthPx, heightPx: hello.heightPx)
+        return planForHello(hello)
+    }
+
+    func planForHello(_ hello: HelloMessage) -> DisplayPlan {
+        DisplayPlan.matching(
+            widthPx: hello.widthPx,
+            heightPx: hello.heightPx,
+            preset: qualityPreset,
+            densityDpi: hello.densityDpi
+        )
+    }
+
+    @objc func setQualityPreset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = QualityPreset(rawValue: raw) else { return }
+        qualityPreset = preset
+        preset.persist()
+        updateMenu()
+        DuetooLog.log(
+            "Quality preset → \(preset.rawValue) (applies on next stream start)"
+        )
     }
 
     @objc private func startStreamingHiDPI() {

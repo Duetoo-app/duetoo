@@ -22,6 +22,10 @@ class VideoEncoder {
     fileprivate var callback: ((Data) -> Void)?
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
+    /// Spec 016 — bits/sec from BitratePlan (replaces fixed 10 Mbps).
+    var averageBitRate: Int = 10_000_000
+    /// Spec 016 Phase C — AVC or HEVC session.
+    var streamCodec: StreamCodec = .avc
 
     private let forceKeyFrameLock = NSLock()
     private var forceNextKeyFrame = false
@@ -35,6 +39,29 @@ class VideoEncoder {
             qos: .userInitiated
         )
         setupEncoder()
+    }
+
+    /// Live ABR retune (Spec 016 Phase B). Safe to call off the owner queue.
+    func updateAverageBitRate(_ bps: Int) {
+        encoderQueue.async { [weak self] in
+            guard let self else { return }
+            self.averageBitRate = bps
+            guard let session = self.compressionSession else { return }
+            VTSessionSetProperty(
+                session,
+                key: kVTCompressionPropertyKey_AverageBitRate,
+                value: bps as CFNumber
+            )
+            let bytesPerSec = BitratePlan.dataRateLimitBytesPerSecond(
+                averageBps: bps
+            )
+            let limits: [Any] = [bytesPerSec as CFNumber, 1 as CFNumber]
+            VTSessionSetProperty(
+                session,
+                key: kVTCompressionPropertyKey_DataRateLimits,
+                value: limits as CFArray
+            )
+        }
     }
 
     /// Ask the next encode for an IDR (mid-stream joiner / second device).
@@ -116,14 +143,18 @@ class VideoEncoder {
         let encoderSpecification: CFDictionary = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true
         ] as CFDictionary
-        
+
+        let codecType: CMVideoCodecType = streamCodec == .hevc
+            ? kCMVideoCodecType_HEVC
+            : kCMVideoCodecType_H264
+
         var session: VTCompressionSession?
-        
+
         let status = VTCompressionSessionCreate(
             allocator: kCFAllocatorDefault,
             width: Int32(width),
             height: Int32(height),
-            codecType: kCMVideoCodecType_H264,
+            codecType: codecType,
             encoderSpecification: encoderSpecification,
             imageBufferAttributes: nil,
             compressedDataAllocator: nil,
@@ -131,30 +162,127 @@ class VideoEncoder {
             refcon: Unmanaged.passUnretained(self).toOpaque(),
             compressionSessionOut: &session
         )
-        
+
         guard status == noErr, let session = session else {
             print("Failed to create compression session: \(status)")
             return
         }
-        
-        // Configure session properties
+
+        let bytesPerSec = BitratePlan.dataRateLimitBytesPerSecond(
+            averageBps: averageBitRate
+        )
+        let dataRateLimits: [Any] = [bytesPerSec as CFNumber, 1 as CFNumber]
+
+        // Spec 016 Decision 1 — AverageBitRate + DataRateLimits; RealTime; no B-frames.
         let properties: [(CFString, Any)] = [
             (kVTCompressionPropertyKey_RealTime, true),
-            (kVTCompressionPropertyKey_ProfileLevel, profileLevel),
+            (kVTCompressionPropertyKey_ProfileLevel, hevcOrAvcProfileLevel()),
             (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate),
-            (kVTCompressionPropertyKey_AverageBitRate, 10_000_000), // 10 Mbps
+            (kVTCompressionPropertyKey_AverageBitRate, averageBitRate),
+            (kVTCompressionPropertyKey_DataRateLimits, dataRateLimits),
             (kVTCompressionPropertyKey_ExpectedFrameRate, expectedFrameRate),
             (kVTCompressionPropertyKey_AllowFrameReordering, false),
         ]
-        
+
         for (key, value) in properties {
             VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
         }
-        
+
         VTCompressionSessionPrepareToEncodeFrames(session)
-        
+
         self.compressionSession = session
-        print("Compression session created: \(width)x\(height)")
+        print(
+            "Compression session created: \(width)x\(height) " +
+            "codec=\(streamCodec) bps=\(averageBitRate)"
+        )
+    }
+
+    private func hevcOrAvcProfileLevel() -> CFString {
+        if streamCodec == .hevc {
+            return kVTProfileLevel_HEVC_Main_AutoLevel
+        }
+        return profileLevel
+    }
+}
+
+// MARK: - Parameter sets (Annex-B)
+
+private func appendParameterSets(
+    to data: inout Data,
+    formatDescription: CMFormatDescription,
+    codec: StreamCodec
+) {
+    if codec == .hevc {
+        appendHevcParameterSets(to: &data, formatDescription: formatDescription)
+    } else {
+        appendAvcParameterSets(to: &data, formatDescription: formatDescription)
+    }
+}
+
+private func appendHevcParameterSets(
+    to data: inout Data,
+    formatDescription: CMFormatDescription
+) {
+    let start: [UInt8] = [0, 0, 0, 1]
+    var count = 0
+    var headerLength: Int32 = 0
+    CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+        formatDescription,
+        parameterSetIndex: 0,
+        parameterSetPointerOut: nil,
+        parameterSetSizeOut: nil,
+        parameterSetCountOut: &count,
+        nalUnitHeaderLengthOut: &headerLength
+    )
+    for index in 0..<count {
+        var pointer: UnsafePointer<UInt8>?
+        var size = 0
+        let status = CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(
+            formatDescription,
+            parameterSetIndex: index,
+            parameterSetPointerOut: &pointer,
+            parameterSetSizeOut: &size,
+            parameterSetCountOut: nil,
+            nalUnitHeaderLengthOut: nil
+        )
+        guard status == noErr, let pointer else { continue }
+        data.append(contentsOf: start)
+        data.append(pointer, count: size)
+    }
+}
+
+private func appendAvcParameterSets(
+    to data: inout Data,
+    formatDescription: CMFormatDescription
+) {
+    let start: [UInt8] = [0, 0, 0, 1]
+    var spsPointer: UnsafePointer<UInt8>?
+    var spsSize = 0
+    var ppsPointer: UnsafePointer<UInt8>?
+    var ppsSize = 0
+    var spsCount = 0
+    var headerLength: Int32 = 0
+    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+        formatDescription,
+        parameterSetIndex: 0,
+        parameterSetPointerOut: &spsPointer,
+        parameterSetSizeOut: &spsSize,
+        parameterSetCountOut: &spsCount,
+        nalUnitHeaderLengthOut: &headerLength
+    )
+    CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
+        formatDescription,
+        parameterSetIndex: 1,
+        parameterSetPointerOut: &ppsPointer,
+        parameterSetSizeOut: &ppsSize,
+        parameterSetCountOut: nil,
+        nalUnitHeaderLengthOut: nil
+    )
+    if let sps = spsPointer, let pps = ppsPointer {
+        data.append(contentsOf: start)
+        data.append(sps, count: spsSize)
+        data.append(contentsOf: start)
+        data.append(pps, count: ppsSize)
     }
 }
 
@@ -178,49 +306,16 @@ private let encodeOutputCallback: VTCompressionOutputCallback = {
         isKeyframe = !(first[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
     }
     
-    // Extract SPS/PPS for keyframes
+    // Extract parameter sets for keyframes (AVC SPS/PPS or HEVC VPS/SPS/PPS).
     var data = Data()
-    
-    if isKeyframe {
-        if let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) {
-            var spsCount = 0
-            var ppsCount = 0
-            var nalUnitHeaderLength: Int32 = 0
-            var spsPointer: UnsafePointer<UInt8>?
-            var spsSize = 0
-            var ppsPointer: UnsafePointer<UInt8>?
-            var ppsSize = 0
-            
-            // Get SPS
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                formatDescription,
-                parameterSetIndex: 0,
-                parameterSetPointerOut: &spsPointer,
-                parameterSetSizeOut: &spsSize,
-                parameterSetCountOut: &spsCount,
-                nalUnitHeaderLengthOut: &nalUnitHeaderLength
-            )
-            
-            // Get PPS
-            CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-                formatDescription,
-                parameterSetIndex: 1,
-                parameterSetPointerOut: &ppsPointer,
-                parameterSetSizeOut: &ppsSize,
-                parameterSetCountOut: &ppsCount,
-                nalUnitHeaderLengthOut: nil
-            )
-            
-            if let sps = spsPointer, let pps = ppsPointer {
-                // Add SPS with start code
-                data.append(contentsOf: [0, 0, 0, 1])
-                data.append(sps, count: spsSize)
-                
-                // Add PPS with start code
-                data.append(contentsOf: [0, 0, 0, 1])
-                data.append(pps, count: ppsSize)
-            }
-        }
+
+    if isKeyframe,
+       let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) {
+        appendParameterSets(
+            to: &data,
+            formatDescription: formatDescription,
+            codec: encoder.streamCodec
+        )
     }
     
     // Extract encoded data

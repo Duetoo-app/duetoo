@@ -4,6 +4,9 @@ import CoreMedia
 import CoreVideo
 import DuetooCore
 
+// Generation abort checkpoints + encode path exceed the soft 500-line cap.
+// swiftlint:disable file_length
+
 /// Screen capture with a serialized start/stop generation so a stop that
 /// arrives while start is in flight always wins and clears `stream`.
 ///
@@ -25,6 +28,11 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     private var captureInterval: LatencyIntervalToken?
     private var probe: LatencyProbe
     private var framesEncoded: Int = 0
+    /// Spec 016 — capture output size (plan pixels). Nil = display native.
+    private let capturePixelWidth: Int?
+    private let capturePixelHeight: Int?
+    private var abr: AbrController?
+    private var lastAbrTickNs: UInt64 = 0
 
     var onVideoFrame: ((Data) -> Void)?
     var onCaptureFailed: ((Error) -> Void)?
@@ -44,9 +52,17 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         displayID: CGDirectDisplayID,
         profileLevel: CFString,
         frameRate: Int,
-        latencyProbeEnabled: Bool = false
+        latencyProbeEnabled: Bool = false,
+        capturePixelWidth: Int? = nil,
+        capturePixelHeight: Int? = nil,
+        averageBitRate: Int = 10_000_000,
+        streamCodec: StreamCodec = .avc,
+        abr: AbrController? = nil
     ) {
         self.displayID = displayID
+        self.capturePixelWidth = capturePixelWidth
+        self.capturePixelHeight = capturePixelHeight
+        self.abr = abr
         self.sampleHandlerQueue = DispatchQueue(
             label: CaptureQueueConfig.sampleHandlerQueueLabel,
             qos: .userInteractive
@@ -56,7 +72,21 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         let encoder = VideoEncoder(ownerQueue: sampleHandlerQueue)
         encoder.profileLevel = profileLevel
         encoder.expectedFrameRate = frameRate
+        encoder.averageBitRate = averageBitRate
+        encoder.streamCodec = streamCodec
         self.videoEncoder = encoder
+    }
+
+    /// Spec 016 Phase B — notify ABR of send/backpressure stress.
+    func noteEncodeBackpressure() {
+        sampleHandlerQueue.async { [weak self] in
+            guard let self else { return }
+            let now = DispatchTime.now().uptimeNanoseconds
+            self.abr?.stepDown(nowNs: now)
+            if let bps = self.abr?.currentBps {
+                self.videoEncoder?.updateAverageBitRate(bps)
+            }
+        }
     }
 
     /// Current ScreenCaptureKit queue depth (Decision 3).
@@ -76,11 +106,57 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         }
     }
 
+    /// Synchronously invalidate any in-flight start so setup cannot bind or
+    /// encode after release (MatePad Round 8 — do not wait for async stop).
+    func invalidatePendingStart() {
+        state.lock()
+        decision.requestStop()
+        state.unlock()
+    }
+
     private func setupAndStartCapture(generation: Int) async throws {
+        // Abort before SC work if release already invalidated this start
+        // (MatePad: Capture bind / samples landed after Screen capture stopped).
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-SCShareableContent"
+        ) {
+            return
+        }
         let content = try await SCShareableContent.excludingDesktopWindows(
             false,
             onScreenWindowsOnly: true
         )
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "after-SCShareableContent"
+        ) {
+            return
+        }
+        let display = try resolveShareableDisplay(in: content)
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-SCStream-config"
+        ) {
+            return
+        }
+        let stream = try makeConfiguredStream(for: display)
+        // MatePad: release → "Screen capture stopped" then bind ~0.4–1.3s later.
+        // Check generation immediately before bind log + startCapture.
+        if abortSetupIfInvalidated(
+            generation: generation,
+            stage: "before-startCapture"
+        ) {
+            return
+        }
+        logCaptureBind(display: display)
+        try await stream.startCapture()
+        try await publishOrAbandonStartedStream(stream, generation: generation)
+    }
+
+    private func resolveShareableDisplay(
+        in content: SCShareableContent
+    ) throws -> SCDisplay {
         let availableIDs = content.displays.map(\.displayID)
         let bind = DisplayBindPolicy.bind(
             expectedVirtualID: displayID,
@@ -92,6 +168,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
               }) else {
             throw CaptureError.displayNotFound
         }
+        return display
+    }
+
+    private func makeConfiguredStream(for display: SCDisplay) throws -> SCStream {
         let config = makeStreamConfig(for: display)
         let filter = SCContentFilter(display: display, excludingWindows: [])
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
@@ -100,12 +180,18 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             type: .screen,
             sampleHandlerQueue: sampleHandlerQueue
         )
-        try await stream.startCapture()
+        return stream
+    }
 
+    private func publishOrAbandonStartedStream(
+        _ stream: SCStream,
+        generation: Int
+    ) async throws {
         // Check-and-assign must be one locked section (Bean Round 2 AC-5).
         state.lock()
         let abandon = !decision.shouldPublish(generation: generation)
         if !abandon {
+            decision.markPublished(generation: generation)
             self.stream = stream
         }
         state.unlock()
@@ -235,21 +321,48 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         }
     }
 
-    private func makeStreamConfig(for display: SCDisplay) -> SCStreamConfiguration {
+    private func abortSetupIfInvalidated(generation: Int, stage: String) -> Bool {
+        state.lock()
+        let abort = !decision.shouldContinueSetup(generation: generation)
+        state.unlock()
+        if abort {
+            DuetooLog.log(
+                "Capture start aborted (\(stage)) display=\(displayID) " +
+                "generation=\(generation)"
+            )
+        }
+        return abort
+    }
+
+    private func logCaptureBind(display: SCDisplay) {
         let pixelW = CGDisplayPixelsWide(displayID)
         let pixelH = CGDisplayPixelsHigh(displayID)
         DuetooLog.log(
             "Capture bind id=\(displayID) sc=\(display.width)x\(display.height) " +
             "cgPixels=\(pixelW)x\(pixelH)"
         )
+    }
+
+    private func makeStreamConfig(for display: SCDisplay) -> SCStreamConfiguration {
+        let pixelW = CGDisplayPixelsWide(displayID)
+        let pixelH = CGDisplayPixelsHigh(displayID)
         let config = SCStreamConfiguration()
-        // Prefer CG pixels; SC can report stale sizes right after un-mirror.
-        config.width = pixelW > 0 ? pixelW : display.width
-        config.height = pixelH > 0 ? pixelH : display.height
+        // Spec 016: prefer negotiated plan size when set (Mirror per-session /
+        // Sharp native). Else CG pixels; SC can report stale sizes after un-mirror.
+        if let planW = capturePixelWidth, let planH = capturePixelHeight,
+           planW > 0, planH > 0 {
+            config.width = planW
+            config.height = planH
+        } else {
+            config.width = pixelW > 0 ? pixelW : display.width
+            config.height = pixelH > 0 ? pixelH : display.height
+        }
         DuetooLog.log("Capture config \(config.width)x\(config.height)")
+        let fps = videoEncoder?.expectedFrameRate
+            ?? CaptureQueueConfig.targetFrameRate
         config.minimumFrameInterval = CMTime(
             value: 1,
-            timescale: CMTimeScale(CaptureQueueConfig.targetFrameRate)
+            timescale: CMTimeScale(fps)
         )
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         config.showsCursor = true
@@ -277,6 +390,11 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     private var samplesWithImage: Int = 0
 
     private func handleSample(_ sampleBuffer: CMSampleBuffer) {
+        state.lock()
+        let accept = decision.shouldAcceptFrames()
+        state.unlock()
+        guard accept else { return }
+
         samplesSeen += 1
         let status: Int
         if let attachments = CMSampleBufferGetSampleAttachmentsArray(
@@ -316,8 +434,29 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             // the in-flight encode completes.
             pendingSample = nil
             backpressure.dropNewestWhileBusy()
+            // Spec 016 Phase B — drop pressure → ABR step down.
+            applyAbrStress()
         case .encodePending, .idle:
             break
+        }
+    }
+
+    private func applyAbrStress() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard var controller = abr else { return }
+        controller.stepDown(nowNs: now)
+        abr = controller
+        videoEncoder?.updateAverageBitRate(controller.currentBps)
+    }
+
+    private func applyAbrHealthy() {
+        let now = DispatchTime.now().uptimeNanoseconds
+        guard var controller = abr else { return }
+        let before = controller.currentBps
+        controller.onHealthy(nowNs: now)
+        abr = controller
+        if controller.currentBps != before {
+            videoEncoder?.updateAverageBitRate(controller.currentBps)
         }
     }
 
@@ -351,6 +490,13 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
 
     private func handleEncoded(_ data: Data, started: Int) {
         encodesFinished += 1
+        state.lock()
+        let accept = decision.shouldAcceptFrames()
+        state.unlock()
+        guard accept else {
+            _ = backpressure.onEncodeFinished()
+            return
+        }
         if let token = captureInterval {
             probe.endInterval(token)
             captureInterval = nil
@@ -371,6 +517,8 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             let sendToken = probe.beginInterval(stage: .encodeToSend)
             onVideoFrame?(data)
             probe.endInterval(sendToken)
+            // Spec 016 Phase B — successful encode ticks ABR recovery.
+            applyAbrHealthy()
         } else if encodesFinished <= 5 || encodesFinished % 120 == 0 {
             DuetooLog.log(
                 "Encode empty started=\(started) finished=\(encodesFinished) " +

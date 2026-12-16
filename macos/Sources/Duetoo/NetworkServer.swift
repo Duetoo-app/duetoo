@@ -63,7 +63,8 @@ class NetworkServer {
 
     /// Touch events include the authenticated deviceId when known.
     var onTouchEvent: ((TouchEvent, Data?) -> Void)?
-    var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
+    /// Includes authenticated deviceId when known (Spec 016 per-session codec).
+    var onNegotiated: ((HelloMessage, HandshakeReply, Data?) -> Void)?
     var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
     /// Ready receiver with deviceId + HELLO for Spec 014 per-source binding.
     var onReceiverReady: ((ReceiverID, Data, HelloMessage) -> Void)?
@@ -585,7 +586,11 @@ class NetworkServer {
             params.includePeerToPeer = true
 
             listener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
-            listener?.service = NWListener.Service(name: "Duetoo", type: "_duetoo._tcp")
+            listener?.service = Self.makeBonjourService(
+                computerName: HostSupport.computerName(),
+                hostPub: self.identity.publicKey,
+                crypto: self.crypto
+            )
             listener?.newConnectionHandler = { [weak self] connection in
                 self?.handleNewConnection(connection)
             }
@@ -765,14 +770,17 @@ class NetworkServer {
         }
         for event in result.events {
             switch event {
-            case .authenticated(let hello, let reply, _, _, _, _, let trigger):
+            case .authenticated(
+                let hello, let reply, _, let deviceId, _, _, let trigger
+            ):
                 refreshTrustedCache()
                 let negotiatedCallback = onNegotiated
                 let autoStart = onAutoStart
                 let startStreaming = session?.startStreamingImmediately
                     ?? qrPanelOptions.startStreamingImmediately
+                let negotiatedDeviceId = deviceId.isEmpty ? nil : deviceId
                 DispatchQueue.main.async {
-                    negotiatedCallback?(hello, reply)
+                    negotiatedCallback?(hello, reply, negotiatedDeviceId)
                     autoStart?(trigger, startStreaming)
                 }
                 if case .ack = reply,
@@ -985,6 +993,31 @@ class NetworkServer {
 extension HostSupport {
     static func computerName() -> String {
         Host.current().localizedName ?? "Mac"
+    }
+}
+
+extension NetworkServer {
+    /// Spec 017 — `_duetoo._tcp` instance name + TXT (`dn`, `id`, `v`).
+    static func makeBonjourService(
+        computerName: String,
+        hostPub: Data,
+        crypto: PairingCryptoProvider
+    ) -> NWListener.Service {
+        let instance = DiscoveryTxt.sanitizeInstanceName(computerName)
+        let fp = PairingCrypto.hostFingerprint(crypto: crypto, hostPub: hostPub)
+        let txtMap = DiscoveryTxt.encode(
+            displayName: computerName,
+            hostIdHex: DiscoveryTxt.hostIdHex(fingerprint: fp)
+        )
+        var txt = NWTXTRecord()
+        for (key, value) in txtMap {
+            txt[key] = value
+        }
+        return NWListener.Service(
+            name: instance,
+            type: "_duetoo._tcp",
+            txtRecord: txt
+        )
     }
 }
 // swiftlint:enable file_length type_body_length function_body_length cyclomatic_complexity

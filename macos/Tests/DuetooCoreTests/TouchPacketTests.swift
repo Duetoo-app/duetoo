@@ -63,6 +63,41 @@ final class TouchPacketTests: XCTestCase {
         XCTAssertEqual(first.touches[0].x, 0.5, accuracy: 0.0001)
     }
 
+    func testNegativeScrollDeltaIsKept() {
+        let parsed = TouchPackets.parse(touch(type: 3, x: 0, y: -0.05, pressure: 1))
+        XCTAssertEqual(parsed.events.count, 1)
+        XCTAssertEqual(parsed.events[0].type, .scroll)
+        XCTAssertEqual(parsed.events[0].y, -0.05, accuracy: 0.0001)
+    }
+
+    func testPositiveScrollDeltaIsKept() {
+        let parsed = TouchPackets.parse(touch(type: 3, x: 0.2, y: 0.08, pressure: 1))
+        XCTAssertEqual(parsed.events.count, 1)
+        XCTAssertEqual(parsed.events[0].type, .scroll)
+        XCTAssertEqual(parsed.events[0].y, 0.08, accuracy: 0.0001)
+    }
+
+    func testRightClickAndPinchTypesParse() {
+        var data = touch(type: 4, x: 0.4, y: 0.6, pressure: 1)
+        data.append(touch(type: 5, x: 0.4, y: 0.6, pressure: 1))
+        data.append(touch(type: 6, x: 0.5, y: 0.5, pressure: -0.05))
+        let parsed = TouchPackets.parse(data)
+        XCTAssertEqual(parsed.events.map(\.type), [.rightDown, .rightUp, .pinch])
+        XCTAssertEqual(parsed.events[2].pressure, -0.05, accuracy: 0.0001)
+    }
+
+    func testPinchWithOutOfRangeCentroidIsDropped() {
+        let parsed = TouchPackets.parse(
+            touch(type: 6, x: 1.5, y: 0.5, pressure: 0.1)
+        )
+        XCTAssertTrue(parsed.events.isEmpty)
+    }
+
+    func testUnknownTypeIsDropped() {
+        let parsed = TouchPackets.parse(touch(type: 9, x: 0.1, y: 0.1, pressure: 1))
+        XCTAssertTrue(parsed.events.isEmpty)
+    }
+
     private func touch(type: UInt8, x: Float, y: Float, pressure: Float) -> Data {
         var data = Data([type])
         data.append(bigEndian(x))
