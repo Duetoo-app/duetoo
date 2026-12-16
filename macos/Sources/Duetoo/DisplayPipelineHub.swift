@@ -41,6 +41,11 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private var deviceNames: [Data: String] = [:]
     private var sessionGeneration = 0
     private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
+    /// Bumped by `stopAll()`; async upgrade/restart work from an older epoch
+    /// must not touch displays or captures (Spec 019 BUG-4).
+    private var epoch = 0
+    /// Captures being stopped for an upgrade/restart, so `stopAll()` can wait.
+    private var stoppingCaptures: [ObjectIdentifier: Task<Void, Never>] = [:]
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
@@ -163,16 +168,51 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     }
 
     func stopAll() async {
+        epoch += 1
         for pipeline in pipelines.values {
             pipeline.refresher?.stop()
         }
         let captures = pipelines.values.map(\.capture)
+        let midTeardown = Array(stoppingCaptures.values)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
         for capture in captures {
             await capture.stopCapture()
         }
+        for stop in midTeardown {
+            await stop.value
+        }
         virtualDisplayManager.removeAllDisplays()
+    }
+
+    /// Stops `capture`, then calls `resume` on main with whether the source
+    /// may be re-acquired and whether its old virtual display may be removed.
+    private func stopCaptureThenResume(
+        _ capture: ScreenCaptureManager,
+        sourceId: DisplaySourceID,
+        resume: @escaping (_ mayAcquire: Bool, _ mayRemoveDisplay: Bool) -> Void
+    ) {
+        let epochAtStart = epoch
+        let identity = ObjectIdentifier(capture)
+        let stop = Task { await capture.stopCapture() }
+        stoppingCaptures[identity] = stop
+        Task {
+            await stop.value
+            await MainActor.run {
+                self.stoppingCaptures.removeValue(forKey: identity)
+                resume(
+                    PipelineUpgradeGuard.shouldReacquire(
+                        epochAtStart: epochAtStart,
+                        currentEpoch: self.epoch,
+                        sourceStillBound: self.isSourceBound(sourceId)
+                    ),
+                    PipelineUpgradeGuard.shouldRemoveOldDisplay(
+                        epochAtStart: epochAtStart,
+                        currentEpoch: self.epoch
+                    )
+                )
+            }
+        }
     }
 
     func requestKeyframe(for sourceId: DisplaySourceID) {
@@ -502,21 +542,15 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             "Restarting capture \(sourceId.raw) reason=\(reason) " +
             "display=\(displayID)"
         )
-        Task {
-            await old.stopCapture()
-            await MainActor.run {
-                guard self.binder.allBindings().contains(where: {
-                    $0.sourceId == sourceId
-                }) else { return }
-                guard self.pipelines[sourceId] == nil else { return }
-                self.startPipeline(
-                    sourceId: sourceId,
-                    displayID: displayID,
-                    virtualDisplayID: virtualID,
-                    plan: plan,
-                    bounceSiblings: false
-                )
-            }
+        stopCaptureThenResume(old, sourceId: sourceId) { mayAcquire, _ in
+            guard mayAcquire, self.pipelines[sourceId] == nil else { return }
+            self.startPipeline(
+                sourceId: sourceId,
+                displayID: displayID,
+                virtualDisplayID: virtualID,
+                plan: plan,
+                bounceSiblings: false
+            )
         }
     }
 
@@ -533,21 +567,15 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             DuetooLog.log(
                 "Restarting sibling capture \(id.raw) display=\(displayID)"
             )
-            Task {
-                await old.stopCapture()
-                await MainActor.run {
-                    guard self.binder.allBindings().contains(where: {
-                        $0.sourceId == id
-                    }) else { return }
-                    guard self.pipelines[id] == nil else { return }
-                    self.startPipeline(
-                        sourceId: id,
-                        displayID: displayID,
-                        virtualDisplayID: virtualID,
-                        plan: plan,
-                        bounceSiblings: false
-                    )
-                }
+            stopCaptureThenResume(old, sourceId: id) { mayAcquire, _ in
+                guard mayAcquire, self.pipelines[id] == nil else { return }
+                self.startPipeline(
+                    sourceId: id,
+                    displayID: displayID,
+                    virtualDisplayID: virtualID,
+                    plan: plan,
+                    bounceSiblings: false
+                )
             }
         }
     }
@@ -564,12 +592,18 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         let capture = existing.capture
         existing.refresher?.stop()
         pipelines.removeValue(forKey: sourceId)
-        Task {
-            await capture.stopCapture()
-            await MainActor.run {
+        stopCaptureThenResume(capture, sourceId: sourceId) { mayAcquire, mayRemove in
+            if mayRemove {
                 self.virtualDisplayManager.removeDisplay(key: sourceId.raw)
-                self.acquire(sourceId: sourceId, plan: plan)
             }
+            guard mayAcquire else {
+                DuetooLog.log(
+                    "Skip upgrade re-acquire \(sourceId.raw) — " +
+                    "teardown or release happened mid-upgrade"
+                )
+                return
+            }
+            self.acquire(sourceId: sourceId, plan: plan)
         }
     }
 

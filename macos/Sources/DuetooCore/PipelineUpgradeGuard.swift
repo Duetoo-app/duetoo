@@ -13,7 +13,7 @@ public enum PipelineUpgradeGuard {
         currentEpoch: Int,
         sourceStillBound: Bool
     ) -> Bool {
-        true
+        epochAtStart == currentEpoch && sourceStillBound
     }
 
     /// True when the resumed work may remove the source's old virtual display.
@@ -22,6 +22,6 @@ public enum PipelineUpgradeGuard {
         epochAtStart: Int,
         currentEpoch: Int
     ) -> Bool {
-        true
+        epochAtStart == currentEpoch
     }
 }
