@@ -10,11 +10,22 @@ import com.dutoo.dutoo.HandshakeReply
 class HostStreamParser {
     private var data = ByteArray(0)
 
-    data class Result(
-        val videoFrames: List<ByteArray> = emptyList(),
-        val controlFrames: List<AuthFrames.Frame> = emptyList(),
-        val handshake: HandshakeReply? = null
-    )
+    /** One demuxed item from the TCP stream. */
+    sealed interface Event {
+        class Video(val payload: ByteArray) : Event
+        class Control(val frame: AuthFrames.Frame) : Event
+        class Handshake(val reply: HandshakeReply) : Event
+    }
+
+    /** Events from one [append] call, in the order they were produced. */
+    class Result(val events: List<Event> = emptyList()) {
+        val videoFrames: List<ByteArray>
+            get() = events.filterIsInstance<Event.Video>().map { it.payload }
+        val controlFrames: List<AuthFrames.Frame>
+            get() = events.filterIsInstance<Event.Control>().map { it.frame }
+        val handshake: HandshakeReply?
+            get() = events.filterIsInstance<Event.Handshake>().lastOrNull()?.reply
+    }
 
     fun append(chunk: ByteArray): Result {
         if (chunk.isEmpty()) return Result()
@@ -63,7 +74,11 @@ class HostStreamParser {
                 else -> data = data.copyOfRange(1, data.size)
             }
         }
-        return Result(video, control, handshake)
+        val ordered = ArrayList<Event>(control.size + video.size + 1)
+        control.forEach { ordered.add(Event.Control(it)) }
+        handshake?.let { ordered.add(Event.Handshake(it)) }
+        video.forEach { ordered.add(Event.Video(it)) }
+        return Result(ordered)
     }
 
     private fun readU32(offset: Int): Int {

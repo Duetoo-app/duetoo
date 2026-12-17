@@ -1,11 +1,12 @@
 package com.dutoo.dutoo
 
-import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
+import com.dutoo.dutoo.protocol.HostEventDispatcher
+import com.dutoo.dutoo.protocol.HostEventSink
 import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
 import com.dutoo.dutoo.protocol.PairingUiState
@@ -108,63 +109,41 @@ class NetworkClient(
 
         val parser = HostStreamParser()
         val chunk = ByteArray(64 * 1024)
-        var configured = false
+        val emitUi = onPairingUi
+        val emitConfigured = onConfigured
+        val emitVideo = onVideoFrame
+        val dispatcher = HostEventDispatcher(
+            machine,
+            object : HostEventSink {
+                override fun send(frames: List<ByteArray>) = writeAll(frames)
+
+                override fun onUi(ui: PairingUiState) {
+                    pairingUi = ui
+                    emitUi(ui)
+                }
+
+                override fun onConfigured(config: HandshakeReply.Config) {
+                    isConnected = true
+                    // Streaming reads can block longer once approved.
+                    opened.soTimeout = 0
+                    emitConfigured(config)
+                }
+
+                override fun onVideoFrame(plain: ByteArray) = emitVideo(plain)
+            }
+        )
         while (!closed) {
             try {
                 val count = inputStream!!.read(chunk)
                 if (count < 0) break
                 val demux = parser.append(chunk.copyOf(count))
-                for (frame in demux.controlFrames) {
-                    val out = machine.onControlFrame(frame)
-                    writeAll(out.framesToSend)
-                    out.ui?.let {
-                        pairingUi = it
-                        onPairingUi(it)
-                    }
-                    if (out.abort) {
-                        disconnect()
-                        return@withContext
-                    }
-                }
-                when (val hs = demux.handshake) {
-                    is HandshakeReply.Config -> {
-                        val out = machine.onHack(hs)
-                        out.ui?.let {
-                            pairingUi = it
-                            onPairingUi(it)
-                        }
-                        if (out.abort) {
-                            disconnect()
-                            return@withContext
-                        }
-                        if (!configured) {
-                            configured = true
-                            isConnected = true
-                            // Streaming reads can block longer once approved.
-                            opened.soTimeout = 0
-                            onConfigured(hs)
-                        }
-                    }
-                    is HandshakeReply.Error -> {
-                        val out = machine.onHerr(hs.code)
-                        out.ui?.let {
-                            pairingUi = it
-                            onPairingUi(it)
-                        }
-                        throw java.io.IOException(AuthFrames.herrMessage(hs.code))
-                    }
-                    null -> Unit
-                }
-                if (configured) {
-                    for (video in demux.videoFrames) {
-                        val plain = machine.openVideoFrame(video)
-                            ?: throw java.io.IOException("video decrypt failed")
-                        onVideoFrame(plain)
-                    }
+                if (dispatcher.dispatch(demux.events) == HostEventDispatcher.Outcome.ABORT) {
+                    disconnect()
+                    return@withContext
                 }
             } catch (e: SocketTimeoutException) {
                 // Short soTimeout polls while Connecting / WaitingForMac.
-                if (configured) throw e
+                if (dispatcher.configured) throw e
                 if (ClientAuthTimeoutPolicy.shouldFail(
                         state = machine.currentState,
                         elapsedMs = System.currentTimeMillis() - waitStartedAt
