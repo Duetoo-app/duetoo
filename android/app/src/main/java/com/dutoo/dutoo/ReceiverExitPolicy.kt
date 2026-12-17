@@ -17,4 +17,6 @@ object ReceiverExitPolicy {
         if (isDestroyed) return true
         return isFinishing || isTaskRemoved
     }
+
+    fun uiDismissed(isFinishing: Boolean, isTaskRemoved: Boolean): Boolean = false
 }
