@@ -1355,10 +1355,10 @@
       "type": 1,
       "stream": 1,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "expect": [
-      "deliver cap=16 type=1 s=1 f=2 len=100000"
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
      ]
     },
     {
@@ -1369,13 +1369,27 @@
       "type": 1,
       "stream": 1,
       "flags": 2,
-      "len": 40000
+      "len": 60000
+     },
+     "expect": [
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 22,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 1,
+      "flags": 2,
+      "len": 60000
      },
      "violations": 1,
      "expect": [
       "send error 0x0005 s=1 ref=16/1",
       "reset s=1 0x0005 local",
-      "send credit s=0 100000"
+      "send credit s=0 120000"
      ]
     }
    ]
@@ -1414,10 +1428,10 @@
       "type": 1,
       "stream": 1,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "expect": [
-      "deliver cap=16 type=1 s=1 f=2 len=100000"
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
      ]
     },
     {
@@ -1426,12 +1440,12 @@
      "msg": {
       "cap": 16,
       "type": 1,
-      "stream": 3,
+      "stream": 1,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "expect": [
-      "deliver cap=16 type=1 s=3 f=2 len=100000"
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
      ]
     },
     {
@@ -1440,9 +1454,37 @@
      "msg": {
       "cap": 16,
       "type": 1,
+      "stream": 3,
+      "flags": 2,
+      "len": 60000
+     },
+     "expect": [
+      "deliver cap=16 type=1 s=3 f=2 len=60000"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 23,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 3,
+      "flags": 2,
+      "len": 60000
+     },
+     "expect": [
+      "deliver cap=16 type=1 s=3 f=2 len=60000"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 24,
+     "msg": {
+      "cap": 16,
+      "type": 1,
       "stream": 5,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "violations": 1,
      "expect": [
@@ -1485,20 +1527,20 @@
       "type": 1,
       "stream": 1,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "expect": [
-      "deliver cap=16 type=1 s=1 f=2 len=100000"
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
      ]
     },
     {
      "op": "consumed",
      "at": 21,
      "stream": 1,
-     "bytes": 60000,
+     "bytes": 40000,
      "expect": [
-      "send credit s=1 60000",
-      "send credit s=0 60000"
+      "send credit s=1 40000",
+      "send credit s=0 40000"
      ]
     },
     {
@@ -1509,10 +1551,10 @@
       "type": 1,
       "stream": 1,
       "flags": 2,
-      "len": 90000
+      "len": 60000
      },
      "expect": [
-      "deliver cap=16 type=1 s=1 f=2 len=90000"
+      "deliver cap=16 type=1 s=1 f=2 len=60000"
      ]
     },
     {
@@ -1521,8 +1563,8 @@
      "stream": 1,
      "bytes": 130000,
      "expect": [
-      "send credit s=1 130000",
-      "send credit s=0 130000"
+      "send credit s=1 80000",
+      "send credit s=0 80000"
      ]
     },
     {
@@ -1762,16 +1804,31 @@
       "type": 1,
       "stream": 2,
       "flags": 2,
-      "len": 100000
+      "len": 60000
      },
      "expect": [
       "queued",
-      "send msg cap=16 type=1 s=2 f=2 len=100000"
+      "send msg cap=16 type=1 s=2 f=2 len=60000"
      ]
     },
     {
      "op": "send",
      "at": 22,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 2,
+      "flags": 2,
+      "len": 60000
+     },
+     "expect": [
+      "queued",
+      "send msg cap=16 type=1 s=2 f=2 len=60000"
+     ]
+    },
+    {
+     "op": "send",
+     "at": 23,
      "msg": {
       "cap": 16,
       "type": 1,
@@ -1785,7 +1842,7 @@
     },
     {
      "op": "recv",
-     "at": 23,
+     "at": 24,
      "msg": {
       "cap": 1,
       "type": 5,
@@ -1797,22 +1854,22 @@
     },
     {
      "op": "send",
-     "at": 24,
+     "at": 25,
      "msg": {
       "cap": 16,
       "type": 1,
       "stream": 2,
       "flags": 2,
-      "len": 40000
+      "len": 30000
      },
      "expect": [
       "queued",
-      "send msg cap=16 type=1 s=2 f=2 len=40000"
+      "send msg cap=16 type=1 s=2 f=2 len=30000"
      ]
     },
     {
      "op": "send",
-     "at": 25,
+     "at": 26,
      "msg": {
       "cap": 16,
       "type": 1,
@@ -1826,7 +1883,7 @@
     },
     {
      "op": "recv",
-     "at": 26,
+     "at": 27,
      "msg": {
       "cap": 1,
       "type": 5,
@@ -1838,7 +1895,7 @@
     },
     {
      "op": "send",
-     "at": 27,
+     "at": 28,
      "msg": {
       "cap": 16,
       "type": 1,
@@ -1848,6 +1905,284 @@
      },
      "expect": [
       "unavailable:noCredit"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "malformed-core-bodies",
+   "side": "host",
+   "steps": [
+    {
+     "op": "start",
+     "at": 0,
+     "expect": [
+      "send caps"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 10,
+     "msg": {
+      "cap": 1,
+      "type": 1,
+      "stream": 0,
+      "flags": 4,
+      "hex": "040001010309000400000002000008001001030000110103000030010100"
+     },
+     "expect": [
+      "negotiated 16,17,48",
+      "state ready"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 20,
+     "msg": {
+      "cap": 1,
+      "type": 2,
+      "stream": 0,
+      "flags": 4,
+      "hex": "00"
+     },
+     "violations": 1,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/2"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 21,
+     "msg": {
+      "cap": 1,
+      "type": 3,
+      "stream": 0,
+      "flags": 4,
+      "hex": "00"
+     },
+     "violations": 2,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/3"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 22,
+     "msg": {
+      "cap": 1,
+      "type": 4,
+      "stream": 0,
+      "flags": 4,
+      "hex": "00"
+     },
+     "violations": 3,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/4"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 23,
+     "msg": {
+      "cap": 1,
+      "type": 6,
+      "stream": 1,
+      "flags": 4,
+      "hex": "00"
+     },
+     "violations": 4,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/6"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "unknown-stream-core-messages",
+   "side": "host",
+   "steps": [
+    {
+     "op": "start",
+     "at": 0,
+     "expect": [
+      "send caps"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 10,
+     "msg": {
+      "cap": 1,
+      "type": 1,
+      "stream": 0,
+      "flags": 4,
+      "hex": "040001010309000400000002000008001001030000110103000030010100"
+     },
+     "expect": [
+      "negotiated 16,17,48",
+      "state ready"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 20,
+     "msg": {
+      "cap": 1,
+      "type": 6,
+      "stream": 1,
+      "flags": 4,
+      "hex": "000a"
+     },
+     "violations": 1,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/6"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 21,
+     "msg": {
+      "cap": 1,
+      "type": 7,
+      "stream": 3,
+      "flags": 4,
+      "hex": ""
+     },
+     "violations": 2,
+     "expect": [
+      "send error 0x0003 s=0 ref=1/7"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "stream-credit-overflow",
+   "side": "host",
+   "steps": [
+    {
+     "op": "start",
+     "at": 0,
+     "expect": [
+      "send caps"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 10,
+     "msg": {
+      "cap": 1,
+      "type": 1,
+      "stream": 0,
+      "flags": 4,
+      "hex": "040001010309000400000002000008001001030000110103000030010100"
+     },
+     "expect": [
+      "negotiated 16,17,48",
+      "state ready"
+     ]
+    },
+    {
+     "op": "alloc",
+     "at": 20,
+     "expect": [
+      "id 2"
+     ]
+    },
+    {
+     "op": "send",
+     "at": 21,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 2,
+      "flags": 0,
+      "hex": "00"
+     },
+     "expect": [
+      "queued",
+      "send msg cap=16 type=1 s=2 f=0 len=1"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 22,
+     "msg": {
+      "cap": 1,
+      "type": 5,
+      "stream": 2,
+      "flags": 4,
+      "hex": "7fffffff"
+     },
+     "violations": 1,
+     "expect": [
+      "send error 0x0005 s=2 ref=1/5",
+      "reset s=2 0x0005 local"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "policy-denied-on-open-stream",
+   "side": "host",
+   "steps": [
+    {
+     "op": "start",
+     "at": 0,
+     "expect": [
+      "send caps"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 10,
+     "msg": {
+      "cap": 1,
+      "type": 1,
+      "stream": 0,
+      "flags": 4,
+      "hex": "040001010309000400000002000008001001030000110103000030010100"
+     },
+     "expect": [
+      "negotiated 16,17,48",
+      "state ready"
+     ]
+    },
+    {
+     "op": "recv",
+     "at": 20,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 1,
+      "flags": 0,
+      "hex": "00"
+     },
+     "expect": [
+      "deliver cap=16 type=1 s=1 f=0 len=1"
+     ]
+    },
+    {
+     "op": "policy",
+     "at": 21,
+     "deny": [
+      16
+     ],
+     "expect": []
+    },
+    {
+     "op": "recv",
+     "at": 22,
+     "msg": {
+      "cap": 16,
+      "type": 1,
+      "stream": 1,
+      "flags": 0,
+      "hex": "00"
+     },
+     "violations": 0,
+     "expect": [
+      "send error 0x0004 s=1 ref=16/1",
+      "reset s=1 0x0004 local"
      ]
     }
    ]

@@ -138,10 +138,22 @@ final class ControlDispatcherTests: XCTestCase {
 
     func test_inboundMessagesRouteToTheirHandlerOnly() {
         let other = RecordingHandler(id: 0x11)
+        registry.register(capabilityId: 0x11, policy: TogglePolicy())
         let dispatcher = readyHost(extra: [other], peer: [CapabilityEntry(id: 0x11, maxRevision: 1, roles: [.send, .receive])])
         dispatcher.receive(inbound(ControlMessage(capabilityId: 0x11, messageType: 3, body: Data([1]))))
         XCTAssertEqual(other.handled.count, 1)
         XCTAssertTrue(handler.handled.isEmpty)
+    }
+
+    func test_peerPongAndErrorAreAbsorbedWithoutReachingHandlers() {
+        let dispatcher = readyHost()
+        dispatcher.receive(ControlMessage.pong(token: 1).encode())
+        dispatcher.receive(ControlMessage.error(
+            code: ControlErrorCode.cancelledByUser, refCapability: 0x10, refType: 1, streamId: 0, detail: ""
+        ).encode())
+        XCTAssertTrue(handler.handled.isEmpty)
+        XCTAssertTrue(dispatcher.drainOutbound().isEmpty)
+        XCTAssertEqual(dispatcher.channelState, .ready)
     }
 
     func test_unsupportedTypeIsRejectedOnlyWhenMustUnderstandOrOpeningAStream() {

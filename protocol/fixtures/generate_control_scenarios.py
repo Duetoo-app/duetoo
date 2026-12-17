@@ -223,21 +223,24 @@ add("stream-id-rules", "host", HOST_READY + [
     recv(22, msg(FILE, 1, 4, 0, "00"), ["send error 0x0003 s=0 ref=16/1"], violations=1),
 ])
 add("flow-control-stream-window", "host", HOST_READY + [
-    recv(20, msg(FILE, 1, 1, FLOW, length=100000), ["deliver cap=16 type=1 s=1 f=2 len=100000"]),
-    recv(21, msg(FILE, 1, 1, FLOW, length=40000),
-         ["send error 0x0005 s=1 ref=16/1", "reset s=1 0x0005 local", "send credit s=0 100000"], violations=1),
+    recv(20, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    recv(21, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    recv(22, msg(FILE, 1, 1, FLOW, length=60000),
+         ["send error 0x0005 s=1 ref=16/1", "reset s=1 0x0005 local", "send credit s=0 120000"], violations=1),
 ])
 add("flow-control-connection-window", "host", HOST_READY + [
-    recv(20, msg(FILE, 1, 1, FLOW, length=100000), ["deliver cap=16 type=1 s=1 f=2 len=100000"]),
-    recv(21, msg(FILE, 1, 3, FLOW, length=100000), ["deliver cap=16 type=1 s=3 f=2 len=100000"]),
-    recv(22, msg(FILE, 1, 5, FLOW, length=100000),
+    recv(20, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    recv(21, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    recv(22, msg(FILE, 1, 3, FLOW, length=60000), ["deliver cap=16 type=1 s=3 f=2 len=60000"]),
+    recv(23, msg(FILE, 1, 3, FLOW, length=60000), ["deliver cap=16 type=1 s=3 f=2 len=60000"]),
+    recv(24, msg(FILE, 1, 5, FLOW, length=60000),
          ["send error 0x0005 s=5 ref=16/1"], violations=1),
 ])
 add("consumed-returns-credit", "host", HOST_READY + [
-    recv(20, msg(FILE, 1, 1, FLOW, length=100000), ["deliver cap=16 type=1 s=1 f=2 len=100000"]),
-    step("consumed", 21, ["send credit s=1 60000", "send credit s=0 60000"], stream=1, bytes=60000),
-    recv(22, msg(FILE, 1, 1, FLOW, length=90000), ["deliver cap=16 type=1 s=1 f=2 len=90000"]),
-    step("consumed", 23, ["send credit s=1 130000", "send credit s=0 130000"], stream=1, bytes=130000),
+    recv(20, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    step("consumed", 21, ["send credit s=1 40000", "send credit s=0 40000"], stream=1, bytes=40000),
+    recv(22, msg(FILE, 1, 1, FLOW, length=60000), ["deliver cap=16 type=1 s=1 f=2 len=60000"]),
+    step("consumed", 23, ["send credit s=1 80000", "send credit s=0 80000"], stream=1, bytes=130000),
     step("consumed", 24, [], stream=1, bytes=10),
     step("consumed", 25, [], stream=77, bytes=10),
 ])
@@ -258,13 +261,34 @@ add("grow-window", "host", HOST_READY + [
 ])
 add("send-credit-accounting", "host", HOST_READY + [
     step("alloc", 20, ["id 2"]),
-    step("send", 21, ["queued", "send msg cap=16 type=1 s=2 f=2 len=100000"], msg=msg(FILE, 1, 2, FLOW, length=100000)),
-    step("send", 22, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=40000)),
-    recv(23, credit(2, 20000), []),
-    step("send", 24, ["queued", "send msg cap=16 type=1 s=2 f=2 len=40000"], msg=msg(FILE, 1, 2, FLOW, length=40000)),
-    step("send", 25, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
-    recv(26, credit(0, 100000), []),
-    step("send", 27, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
+    step("send", 21, ["queued", "send msg cap=16 type=1 s=2 f=2 len=60000"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
+    step("send", 22, ["queued", "send msg cap=16 type=1 s=2 f=2 len=60000"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
+    step("send", 23, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=40000)),
+    recv(24, credit(2, 20000), []),
+    step("send", 25, ["queued", "send msg cap=16 type=1 s=2 f=2 len=30000"], msg=msg(FILE, 1, 2, FLOW, length=30000)),
+    step("send", 26, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
+    recv(27, credit(0, 100000), []),
+    step("send", 28, ["unavailable:noCredit"], msg=msg(FILE, 1, 2, FLOW, length=60000)),
+])
+add("malformed-core-bodies", "host", HOST_READY + [
+    recv(20, msg(CORE, 2, 0, MUST, "00"), ["send error 0x0003 s=0 ref=1/2"], violations=1),
+    recv(21, msg(CORE, 3, 0, MUST, "00"), ["send error 0x0003 s=0 ref=1/3"], violations=2),
+    recv(22, msg(CORE, 4, 0, MUST, "00"), ["send error 0x0003 s=0 ref=1/4"], violations=3),
+    recv(23, msg(CORE, 6, 1, MUST, "00"), ["send error 0x0003 s=0 ref=1/6"], violations=4),
+])
+add("unknown-stream-core-messages", "host", HOST_READY + [
+    recv(20, reset(1, 0x000A), ["send error 0x0003 s=0 ref=1/6"], violations=1),
+    recv(21, close(3), ["send error 0x0003 s=0 ref=1/7"], violations=2),
+])
+add("stream-credit-overflow", "host", HOST_READY + [
+    step("alloc", 20, ["id 2"]),
+    step("send", 21, ["queued", "send msg cap=16 type=1 s=2 f=0 len=1"], msg=msg(FILE, 1, 2, 0, "00")),
+    recv(22, credit(2, 0x7FFFFFFF), ["send error 0x0005 s=2 ref=1/5", "reset s=2 0x0005 local"], violations=1),
+])
+add("policy-denied-on-open-stream", "host", HOST_READY + [
+    recv(20, msg(FILE, 1, 1, 0, "00"), ["deliver cap=16 type=1 s=1 f=0 len=1"]),
+    step("policy", 21, [], deny=[16]),
+    recv(22, msg(FILE, 1, 1, 0, "00"), ["send error 0x0004 s=1 ref=16/1", "reset s=1 0x0004 local"], violations=0),
 ])
 add("credit-violations", "host", HOST_READY + [
     recv(20, credit(0, 0x7FFFFFFF), ["send error 0x0005 s=0 ref=1/5"], violations=1),
