@@ -109,6 +109,7 @@ public final class HostSession {
     private let incoming: IncomingRequestPolicy
     private let qrSessions: QrPairingSessionStore?
     private let denylist: DeviceDenylist
+    private let trustChanges: TrustChangeBroadcaster
     private let identity: HostIdentity
     private var buffer = Data()
     private var preAuthBytes = 0
@@ -181,6 +182,7 @@ public final class HostSession {
         incoming: IncomingRequestPolicy = IncomingRequestPolicy(),
         qrSessions: QrPairingSessionStore? = nil,
         denylist: DeviceDenylist = DeviceDenylist(),
+        trustChanges: TrustChangeBroadcaster = TrustChangeBroadcaster(),
         limits: PairingLimits = .default,
         now: UInt64,
         releaseUnauth: @escaping (String) -> Void = { _ in }
@@ -196,6 +198,7 @@ public final class HostSession {
         self.incoming = incoming
         self.qrSessions = qrSessions
         self.denylist = denylist
+        self.trustChanges = trustChanges
         self.limits = limits
         self.startedAt = now
         self.attemptsLeft = limits.maxCodeAttempts
@@ -491,19 +494,13 @@ public final class HostSession {
 
     public func forgetAndDisconnect(now: UInt64) -> ForgetOutcome {
         _ = now
-        var deleted = false
+        var deleted = true
         if let deviceId {
-            denylist.deny(deviceId)
-            do {
-                try store.delete(deviceId: deviceId)
-                if try store.get(deviceId: deviceId) == nil {
-                    deleted = true
-                }
-            } catch {
-                deleted = false
-            }
-        } else {
-            deleted = true
+            deleted = TrustLifecycle(
+                store: store,
+                denylist: denylist,
+                broadcaster: trustChanges
+            ).forget(deviceId: deviceId)
         }
         var output = disconnect(reason: .trustRevoked)
         output.events.insert(
@@ -943,8 +940,8 @@ public final class HostSession {
         var effectiveTrusted = trusted
         if trusted {
             do {
-                let priorMode = (try? store.get(deviceId: deviceId))?.displayMode
-                    ?? DisplayModePolicy.defaultMode
+                let prior = try? store.get(deviceId: deviceId)
+                let priorMode = prior?.displayMode ?? DisplayModePolicy.defaultMode
                 try store.upsert(TrustRecord(
                     deviceId: deviceId,
                     devicePub: devicePub,
@@ -954,6 +951,13 @@ public final class HostSession {
                     displayMode: priorMode
                 ))
                 displayMode = priorMode
+                if let prior, prior.permission != permission {
+                    trustChanges.notify(.permissionChanged(
+                        deviceId: deviceId,
+                        from: prior.permission,
+                        to: permission
+                    ))
+                }
             } catch TrustedStoreError.capacityReached {
                 effectiveTrusted = false
             } catch {
