@@ -245,6 +245,67 @@ final class HostSessionControlTests: XCTestCase {
         XCTAssertEqual(handler.resets.map(\.1), [ControlErrorCode.permissionRevoked])
     }
 
+    // MARK: scheduling and accounting (T-29-11, T-29-22)
+
+    private func bulkMessage(_ session: HostSession, bytes: Int = 1_000) -> ControlMessage {
+        let stream = session.controlDispatcher!.requestStream()
+        return ControlMessage(
+            flags: [.flowControlled], capabilityId: 0x10, messageType: 2,
+            streamId: stream, body: Data(count: bytes)
+        )
+    }
+
+    func test_bulkIsHeldAboveTheHighWaterMarkAndReleasedWhenTheSendCompletes() {
+        let ready = makeReadyChannel()
+        let token = ready.session.trackVideoSend(bytes: 200_000)
+        let sent = ready.session.sendControl(bulkMessage(ready.session))
+        XCTAssertEqual(sent.result, .queued)
+        XCTAssertTrue(sent.output.framesToSend.isEmpty)
+        let released = ready.session.sendDidComplete(token: token)
+        XCTAssertEqual(released.framesToSend.count, 1)
+        XCTAssertEqual(openCtrl(released.framesToSend[0])?.messageType, 2)
+        XCTAssertEqual(released.completions.count, 1)
+    }
+
+    func test_interactiveControlIsNotGatedByTheHighWaterMark() {
+        let ready = makeReadyChannel()
+        _ = ready.session.trackVideoSend(bytes: 200_000)
+        let sent = ready.session.sendControl(ControlMessage(capabilityId: 0x10, messageType: 1, body: Data([1])))
+        XCTAssertEqual(sent.output.framesToSend.count, 1)
+    }
+
+    func test_bulkWaitsForTheVideoHealthGateOnTick() {
+        let ready = makeReadyChannel()
+        let token = ready.session.trackVideoSend(bytes: 100)
+        _ = ready.session.sendControl(bulkMessage(ready.session))
+        clockMs = 600
+        XCTAssertTrue(ready.session.tick(now: now).framesToSend.isEmpty)
+        XCTAssertEqual(ready.session.sendDidComplete(token: token).framesToSend.count, 1)
+    }
+
+    func test_completedBulkSendReleasesTheArbiterTurn() {
+        let arbiter = BulkArbiter()
+        let other = arbiter.register()
+        let ready = makeReadyChannel(arbiter: arbiter)
+        XCTAssertTrue(arbiter.acquire(session: other, now: 0))
+        let held = ready.session.sendControl(bulkMessage(ready.session))
+        XCTAssertTrue(held.output.framesToSend.isEmpty)
+        arbiter.release(session: other)
+        clockMs = 10
+        let out = ready.session.tick(now: now)
+        XCTAssertEqual(out.framesToSend.count, 1)
+        XCTAssertNotNil(arbiter.holder)
+        let token = out.completions[0]!
+        _ = ready.session.sendDidComplete(token: token)
+        XCTAssertNil(arbiter.holder)
+    }
+
+    func test_linkHealthReachesHandlersThroughTheDispatcher() {
+        let ready = makeReadyChannel()
+        _ = ready.session.trackVideoSend(bytes: 4_000)
+        XCTAssertEqual(ready.session.controlDispatcher?.linkHealth.bytesInFlight, 4_000)
+    }
+
     // MARK: helpers
 
     private var gatedProfiles: [AvcProfile] {
@@ -269,15 +330,15 @@ final class HostSessionControlTests: XCTestCase {
         )
     }
 
-    private func makeReadyChannel() -> Ready {
-        let ready = makeReady(profiles: gatedProfiles)
+    private func makeReadyChannel(arbiter: BulkArbiter? = nil) -> Ready {
+        let ready = makeReady(profiles: gatedProfiles, arbiter: arbiter)
         _ = openCtrl(ready.output.framesToSend[1])
         _ = ready.session.receive(sealCtrl(deviceCaps()), now: now)
         return ready
     }
 
-    private func makeReady(profiles: [AvcProfile]) -> Ready {
-        let session = pairedPending(profiles: profiles)
+    private func makeReady(profiles: [AvcProfile], arbiter: BulkArbiter? = nil) -> Ready {
+        let session = pairedPending(profiles: profiles, arbiter: arbiter)
         _ = session.submitCode(
             PairingCrypto.formatSAS(vectors.derived.sas),
             permission: .control,
@@ -295,7 +356,7 @@ final class HostSessionControlTests: XCTestCase {
         return Ready(session: session, output: output)
     }
 
-    private func pairedPending(profiles: [AvcProfile]) -> HostSession {
+    private func pairedPending(profiles: [AvcProfile], arbiter: BulkArbiter? = nil) -> HostSession {
         policy.openWindow(now: now)
         addressCounter += 1
         let session = HostSession(
@@ -310,7 +371,8 @@ final class HostSessionControlTests: XCTestCase {
             now: now,
             controlHandlers: [handler],
             controlRegistry: registry,
-            controlClock: { [unowned self] in self.clockMs }
+            controlClock: { [unowned self] in self.clockMs },
+            bulkArbiter: arbiter
         )
         crypto.enqueuePrivateKey(vectors.keys.ephHPriv.hexData)
         crypto.enqueueRandom(vectors.ids.nonceH.hexData)

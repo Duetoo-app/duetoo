@@ -5,13 +5,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-private class RecordingHandler(id: Int) : ControlCapabilityHandler {
+private class RecordingHandler(id: Int, priority: ControlPriority = ControlPriority.INTERACTIVE) :
+    ControlCapabilityHandler {
     override val descriptor = CapabilityDescriptor(
         id,
         1,
         CapabilityRoles.ALL,
         byteArrayOf(7),
-        ControlPriority.INTERACTIVE
+        priority
     )
     val negotiated = ArrayList<NegotiatedCapability>()
     val handled = ArrayList<ControlMessage>()
@@ -373,5 +374,42 @@ class ControlDispatcherTest {
         dispatcher.receive(ControlMessage.streamReset(1, ControlErrorCode.CANCELLED_BY_USER).encode())
         assertEquals(1, handler.resets.size)
         assertEquals(Triple(1L, ControlErrorCode.CANCELLED_BY_USER, ControlStreamOrigin.REMOTE), handler.resets[0])
+    }
+
+    @Test
+    fun sendClassUsesTheDescriptorAndTheNamedStreamsCapability() {
+        val realtime = RecordingHandler(0x11, ControlPriority.REALTIME)
+        val bulk = RecordingHandler(0x12, ControlPriority.BULK)
+        registry.register(0x11, policy)
+        registry.register(0x12, policy)
+        val entries = listOf(
+            CapabilityEntry(0x11, 1, CapabilityRoles.ALL),
+            CapabilityEntry(0x12, 1, CapabilityRoles.ALL)
+        )
+        val dispatcher = readyHost(listOf(realtime, bulk), entries)
+        val flags = ControlFlags.REALTIME or ControlFlags.FLOW_CONTROLLED
+        val realtimeStream = dispatcher.requestStream()
+        val bulkStream = dispatcher.requestStream()
+        val first = ControlMessage(flags, 0x11, 1, realtimeStream, byteArrayOf(1))
+        val second = ControlMessage(ControlFlags.FLOW_CONTROLLED, 0x12, 1, bulkStream, byteArrayOf(1))
+        assertEquals(ControlSendResult.Queued, dispatcher.send(first))
+        assertEquals(ControlSendResult.Queued, dispatcher.send(second))
+        assertEquals(SendClass.REALTIME, dispatcher.sendClass(first))
+        assertEquals(SendClass.BULK, dispatcher.sendClass(second))
+        assertEquals(SendClass.BULK, dispatcher.sendClass(ControlMessage.credit(bulkStream, 1)))
+        assertEquals(SendClass.REALTIME, dispatcher.sendClass(ControlMessage.credit(realtimeStream, 1)))
+        assertEquals(SendClass.REALTIME, dispatcher.sendClass(ControlMessage.credit(0, 1)))
+        assertEquals(SendClass.INTERACTIVE, dispatcher.sendClass(ControlMessage.credit(99, 1)))
+        assertEquals(SendClass.INTERACTIVE, dispatcher.sendClass(ControlMessage.ping(1)))
+        dispatcher.resetStream(realtimeStream, 1)
+        assertEquals(SendClass.INTERACTIVE, dispatcher.sendClass(ControlMessage.credit(0, 1)))
+    }
+
+    @Test
+    fun linkHealthDefaultsToIdleAndFollowsTheProvider() {
+        val dispatcher = makeDispatcher()
+        assertEquals(ControlLinkHealth.IDLE, dispatcher.linkHealth)
+        dispatcher.linkHealthProvider = { ControlLinkHealth.IDLE.copy(bytesInFlight = 42) }
+        assertEquals(42, dispatcher.linkHealth.bytesInFlight)
     }
 }

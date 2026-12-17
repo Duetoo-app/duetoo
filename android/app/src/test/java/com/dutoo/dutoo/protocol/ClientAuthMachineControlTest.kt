@@ -193,4 +193,23 @@ class ClientAuthMachineControlTest {
         val entry = CapabilityGate.controlEntry()
         assertEquals(AvcProfile(CapabilityGate.CONTROL_PROFILE_ID, CapabilityGate.CURRENT_CONTROL_REVISION), entry)
     }
+
+    @Test
+    fun interactiveRecordsAreSealedBeforeBulkAndCounterOrderEqualsWireOrder() {
+        val fixture = readyChannel()
+        fixture.openDeviceCtrl(fixture.machine.sealPendingControl().single())
+        val stream = fixture.machine.controlDispatcher!!.requestStream()
+        val bulk = ControlMessage(ControlFlags.FLOW_CONTROLLED, 0x10, 2, stream, ByteArray(500))
+        val interactive = ControlMessage(0, 0x10, 3, 0, byteArrayOf(1))
+        assertEquals(ControlSendResult.Queued, fixture.machine.sendControl(bulk))
+        assertEquals(ControlSendResult.Queued, fixture.machine.sendControl(interactive))
+        val sealed = fixture.machine.sealPendingControl()
+        assertEquals(listOf(3, 2), sealed.map { fixture.openDeviceCtrl(it)?.messageType })
+    }
+
+    @Test
+    fun linkHealthReachesHandlersThroughTheDispatcher() {
+        val fixture = readyChannel()
+        assertEquals(ControlLinkHealth.IDLE, fixture.machine.controlDispatcher?.linkHealth)
+    }
 }

@@ -11,9 +11,9 @@ private final class RecordingHandler: ControlCapabilityHandler {
     var outcome: ControlHandleOutcome = .handled
     var onHandle: ((ControlMessage) -> Void)?
 
-    init(id: UInt16, roles: CapabilityRoles = [.send, .receive]) {
+    init(id: UInt16, roles: CapabilityRoles = [.send, .receive], priority: ControlPriority = .interactive) {
         descriptor = CapabilityDescriptor(
-            id: id, maxRevision: 1, roles: roles, params: Data([7]), priority: .interactive
+            id: id, maxRevision: 1, roles: roles, params: Data([7]), priority: priority
         )
     }
 
@@ -97,6 +97,44 @@ final class ControlDispatcherTests: XCTestCase {
     }
 
     private func inbound(_ message: ControlMessage) -> Data { message.encode() }
+
+    // MARK: send classes and link health (T-29-11, T-29-23)
+
+    func test_sendClassUsesTheDescriptorAndTheNamedStreamsCapability() {
+        let realtime = RecordingHandler(id: 0x11, priority: .realtime)
+        let bulk = RecordingHandler(id: 0x12, priority: .bulk)
+        registry.register(capabilityId: 0x11, policy: policy)
+        registry.register(capabilityId: 0x12, policy: policy)
+        let entries = [
+            CapabilityEntry(id: 0x11, maxRevision: 1, roles: [.send, .receive]),
+            CapabilityEntry(id: 0x12, maxRevision: 1, roles: [.send, .receive])
+        ]
+        let dispatcher = readyHost(extra: [realtime, bulk], peer: entries)
+        let flags: ControlFlags = [.realtime, .flowControlled]
+        let realtimeStream = dispatcher.requestStream()
+        let bulkStream = dispatcher.requestStream()
+        XCTAssertEqual(dispatcher.send(ControlMessage(flags: flags, capabilityId: 0x11, messageType: 1, streamId: realtimeStream, body: Data([1]))), .queued)
+        XCTAssertEqual(dispatcher.send(ControlMessage(flags: [.flowControlled], capabilityId: 0x12, messageType: 1, streamId: bulkStream, body: Data([1]))), .queued)
+        XCTAssertEqual(dispatcher.sendClass(for: ControlMessage(flags: flags, capabilityId: 0x11, messageType: 1, streamId: realtimeStream)), .realtime)
+        XCTAssertEqual(dispatcher.sendClass(for: ControlMessage(flags: flags, capabilityId: 0x12, messageType: 1, streamId: bulkStream)), .bulk)
+        XCTAssertEqual(dispatcher.sendClass(for: .credit(streamId: bulkStream, bytes: 1)), .bulk)
+        XCTAssertEqual(dispatcher.sendClass(for: .credit(streamId: realtimeStream, bytes: 1)), .realtime)
+        XCTAssertEqual(dispatcher.sendClass(for: .credit(streamId: 0, bytes: 1)), .realtime)
+        XCTAssertEqual(dispatcher.sendClass(for: .credit(streamId: 99, bytes: 1)), .interactive)
+        XCTAssertEqual(dispatcher.sendClass(for: .ping(token: 1)), .interactive)
+        dispatcher.closeStream(realtimeStream)
+        dispatcher.resetStream(realtimeStream, code: 1)
+        XCTAssertEqual(dispatcher.sendClass(for: .credit(streamId: 0, bytes: 1)), .interactive)
+    }
+
+    func test_linkHealthDefaultsToIdleAndFollowsTheProvider() {
+        let dispatcher = makeDispatcher()
+        XCTAssertEqual(dispatcher.linkHealth, .idle)
+        var health = ControlLinkHealth.idle
+        health.bytesInFlight = 42
+        dispatcher.linkHealthProvider = { health }
+        XCTAssertEqual(dispatcher.linkHealth.bytesInFlight, 42)
+    }
 
     // MARK: registry (T-29-21)
 
