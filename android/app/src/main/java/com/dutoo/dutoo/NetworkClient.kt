@@ -12,6 +12,7 @@ import com.dutoo.dutoo.protocol.HostStreamParser
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
 import com.dutoo.dutoo.protocol.QrPairingPayload
+import com.dutoo.dutoo.protocol.SerializedRecordWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
@@ -40,6 +41,7 @@ class NetworkClient(
     private var inputStream: DataInputStream? = null
     private var outputStream: DataOutputStream? = null
     private var auth: ClientAuthMachine? = null
+    private val writer = SerializedRecordWriter { outputStream }
 
     @Volatile
     private var isConnected = false
@@ -171,13 +173,7 @@ class NetworkClient(
         }
     }
 
-    private fun writeAll(frames: List<ByteArray>) {
-        val out = outputStream ?: return
-        for (frame in frames) {
-            out.write(frame)
-        }
-        out.flush()
-    }
+    private fun writeAll(frames: List<ByteArray>) = writer.writeAll(frames)
 
     fun writeTouch(event: TouchEvent) {
         if (!isConnected || closed || outputStream == null) return
@@ -204,9 +200,8 @@ class NetworkClient(
             buffer.putFloat(event.y)
             buffer.putFloat(event.pressure)
 
-            val sealed = auth?.sealTouchPacket(buffer.array()) ?: return
-            outputStream?.write(sealed)
-            outputStream?.flush()
+            val machine = auth ?: return
+            writer.write { machine.sealTouchPacket(buffer.array()) }
         } catch (e: Exception) {
             // Ignore send errors
         }

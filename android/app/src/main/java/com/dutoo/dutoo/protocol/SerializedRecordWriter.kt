@@ -8,17 +8,19 @@ import java.io.OutputStream
  * record is sealed (Spec 029 section 2.10, rule 5).
  */
 class SerializedRecordWriter(private val output: () -> OutputStream?) {
+    private val lock = Any()
+
     /** Seals via [produce] and writes the record; false when nothing was written. */
-    fun write(produce: () -> ByteArray?): Boolean {
+    fun write(produce: () -> ByteArray?): Boolean = synchronized(lock) {
         val stream = output() ?: return false
         val bytes = produce() ?: return false
         stream.write(bytes)
         stream.flush()
-        return true
+        true
     }
 
     /** Writes already-built frames in order. */
-    fun writeAll(frames: List<ByteArray>) {
+    fun writeAll(frames: List<ByteArray>) = synchronized(lock) {
         val stream = output() ?: return
         for (frame in frames) {
             stream.write(frame)
