@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "generator": "protocol/fixtures/GenerateControlV1.java (JDK ChaCha20-Poly1305)",
+  "keys": {
+    "keyHostToDevice": "90b14399fd6033ef07654a80ddceb43827950943a89df86fe94ef51e1e3acae8",
+    "keyDeviceToHost": "71b34f06aeecdddd996fcfedee19177b7f0d1c694fb32944b22baafffe0fc73d",
+    "nonceSaltHostToDevice": "108e21ee",
+    "nonceSaltDeviceToHost": "337595ee"
+  },
+  "hello": [
+    {"name": "avc-only", "helloHex": "48454c4f00030500032000f001641f", "profiles": [[100,31]], "avcProfiles": [[100,31]], "controlRevision": null, "sessionKind": "display"},
+    {"name": "hevc-and-control", "helloHex": "48454c4f00030500032000f003641f80018101", "profiles": [[100,31],[128,1],[129,1]], "avcProfiles": [[100,31]], "controlRevision": 1, "sessionKind": "display"},
+    {"name": "all-sentinels", "helloHex": "48454c4f00030500032000f004641f800181018201", "profiles": [[100,31],[128,1],[129,1],[130,1]], "avcProfiles": [[100,31]], "controlRevision": 1, "sessionKind": "companion"},
+    {"name": "control-revision-zero", "helloHex": "48454c4f00030500032000f0024d288100", "profiles": [[77,40],[129,0]], "avcProfiles": [[77,40]], "controlRevision": null, "sessionKind": "display"},
+    {"name": "session-kind-unknown-level", "helloHex": "48454c4f00030500032000f0024d288202", "profiles": [[77,40],[130,2]], "avcProfiles": [[77,40]], "controlRevision": null, "sessionKind": "display"},
+    {"name": "session-kind-zero-level", "helloHex": "48454c4f00030500032000f0024d288200", "profiles": [[77,40],[130,0]], "avcProfiles": [[77,40]], "controlRevision": null, "sessionKind": "display"},
+    {"name": "session-kind-255-level", "helloHex": "48454c4f00030500032000f0024d2882ff", "profiles": [[77,40],[130,255]], "avcProfiles": [[77,40]], "controlRevision": null, "sessionKind": "display"},
+    {"name": "control-revision-2", "helloHex": "48454c4f00030500032000f002421e8102", "profiles": [[66,30],[129,2]], "avcProfiles": [[66,30]], "controlRevision": 2, "sessionKind": "display"},
+    {"name": "reserved-sentinels", "helloHex": "48454c4f00030500032000f003641f8301ff09", "profiles": [[100,31],[131,1],[255,9]], "avcProfiles": [[100,31]], "controlRevision": null, "sessionKind": "display"}
+  ],
+  "messages": [
+    {"name": "ping-42", "hex": "010000010002000000000000002a", "flags": 0, "capabilityId": 1, "messageType": 2, "streamId": 0, "bodyHex": "0000002a"},
+    {"name": "pong-42", "hex": "010000010003000000000000002a", "flags": 0, "capabilityId": 1, "messageType": 3, "streamId": 0, "bodyHex": "0000002a"},
+    {"name": "stream-close-2", "hex": "01000001000700000002", "flags": 0, "capabilityId": 1, "messageType": 7, "streamId": 2, "bodyHex": ""},
+    {"name": "credit-connection-above-window", "hex": "010000010005000000007fffffff", "flags": 0, "capabilityId": 1, "messageType": 5, "streamId": 0, "bodyHex": "7fffffff"},
+    {"name": "credit-stream-3", "hex": "0100000100050000000300080000", "flags": 0, "capabilityId": 1, "messageType": 5, "streamId": 3, "bodyHex": "00080000"},
+    {"name": "error-not-permitted", "hex": "010000010004000000000004001100010178", "flags": 0, "capabilityId": 1, "messageType": 4, "streamId": 0, "bodyHex": "0004001100010178"},
+    {"name": "stream-reset-cancelled", "hex": "01000001000600000005000a", "flags": 0, "capabilityId": 1, "messageType": 6, "streamId": 5, "bodyHex": "000a"},
+    {"name": "stream0-clipboard-text", "hex": "0100001100010000000068656c6c6f", "flags": 0, "capabilityId": 17, "messageType": 1, "streamId": 0, "bodyHex": "68656c6c6f"},
+    {"name": "flow-controlled-end-stream", "hex": "01030010002000000001deadbeef", "flags": 3, "capabilityId": 16, "messageType": 32, "streamId": 1, "bodyHex": "deadbeef"},
+    {"name": "bidi-device-opens-offer", "hex": "010000100001000000016f66666572", "flags": 0, "capabilityId": 16, "messageType": 1, "streamId": 1, "bodyHex": "6f66666572"},
+    {"name": "bidi-host-replies-accept", "hex": "01000010000200000001616363657074", "flags": 0, "capabilityId": 16, "messageType": 2, "streamId": 1, "bodyHex": "616363657074"},
+    {"name": "bidi-host-half-close", "hex": "01000001000700000001", "flags": 0, "capabilityId": 1, "messageType": 7, "streamId": 1, "bodyHex": ""},
+    {"name": "realtime-flow-must-understand", "hex": "010e00300010000000010102", "flags": 14, "capabilityId": 48, "messageType": 16, "streamId": 1, "bodyHex": "0102"},
+    {"name": "reserved-flag-bits-ignored", "hex": "01f2001100010000000068656c6c6f", "flags": 2, "capabilityId": 17, "messageType": 1, "streamId": 0, "bodyHex": "68656c6c6f"}
+  ],
+  "messageUnsupportedRevision": "020000010002000000000000002a",
+  "messageMalformed": ["0100000100020000",""],
+  "capsValid": [
+    {"name": "host-default", "hex": "030001010309000400000002000008001001030200010011010300", "entries": [{"id": 1, "maxRevision": 1, "roles": 3, "paramsHex": "000400000002000008"},{"id": 16, "maxRevision": 1, "roles": 3, "paramsHex": "0001"},{"id": 17, "maxRevision": 1, "roles": 3, "paramsHex": ""}]},
+    {"name": "param-len-16-is-legal", "hex": "020001010309000400000002000008002002031000000000000000000000000000000000", "entries": [{"id": 1, "maxRevision": 1, "roles": 3, "paramsHex": "000400000002000008"},{"id": 32, "maxRevision": 2, "roles": 3, "paramsHex": "00000000000000000000000000000000"}]},
+    {"name": "core-only", "hex": "010001010309000000010000000101", "entries": [{"id": 1, "maxRevision": 1, "roles": 3, "paramsHex": "000000010000000101"}]}
+  ],
+  "capsMalformed": [
+    {"name": "count-zero", "hex": "00"},
+    {"name": "count-33", "hex": "210100010300010101030001020103000103010300010401030001050103000106010300010701030001080103000109010300010a010300010b010300010c010300010d010300010e010300010f0103000110010300011101030001120103000113010300011401030001150103000116010300011701030001180103000119010300011a010300011b010300011c010300011d010300011e010300011f0103000120010300"},
+    {"name": "duplicate-id", "hex": "0200100103000010010300"},
+    {"name": "revision-zero", "hex": "010010000300"},
+    {"name": "roles-zero", "hex": "010010010000"},
+    {"name": "param-len-17", "hex": "0100100103110000000000000000000000000000000000"},
+    {"name": "trailing-byte", "hex": "01001001030000"},
+    {"name": "truncated-entry", "hex": "01001001"},
+    {"name": "truncated-params", "hex": "01001001030401"},
+    {"name": "empty-body", "hex": ""},
+    {"name": "over-1024-bytes", "hex": "20010001031000000000000000000000000000000000010101031000000000000000000000000000000000010201031000000000000000000000000000000000010301031000000000000000000000000000000000010401031000000000000000000000000000000000010501031000000000000000000000000000000000010601031000000000000000000000000000000000010701031000000000000000000000000000000000010801031000000000000000000000000000000000010901031000000000000000000000000000000000010a01031000000000000000000000000000000000010b01031000000000000000000000000000000000010c01031000000000000000000000000000000000010d01031000000000000000000000000000000000010e01031000000000000000000000000000000000010f01031000000000000000000000000000000000011001031000000000000000000000000000000000011101031000000000000000000000000000000000011201031000000000000000000000000000000000011301031000000000000000000000000000000000011401031000000000000000000000000000000000011501031000000000000000000000000000000000011601031000000000000000000000000000000000011701031000000000000000000000000000000000011801031000000000000000000000000000000000011901031000000000000000000000000000000000011a01031000000000000000000000000000000000011b01031000000000000000000000000000000000011c01031000000000000000000000000000000000011d01031000000000000000000000000000000000011e01031000000000000000000000000000000000011f01031000000000000000000000000000000000"}
+  ],
+  "negotiation": [
+    {"name": "both-send-receive", "localHex": "03000101030900040000000200000800100103000011010301aa", "peerHex": "030001010309000400000002000008001001030201020011010300", "failure": null, "negotiated": [{"id": 16, "revision": 1, "canSend": true, "canReceive": true, "peerParamsHex": "0102"},{"id": 17, "revision": 1, "canSend": true, "canReceive": true, "peerParamsHex": ""}]},
+    {"name": "reverse-cast-phone-side", "localHex": "0200010103090004000000020000080030010100", "peerHex": "0200010103090004000000020000080030010200", "failure": null, "negotiated": [{"id": 48, "revision": 1, "canSend": true, "canReceive": false, "peerParamsHex": ""}]},
+    {"name": "reverse-cast-mac-side", "localHex": "0200010103090004000000020000080030010200", "peerHex": "0200010103090004000000020000080030010100", "failure": null, "negotiated": [{"id": 48, "revision": 1, "canSend": false, "canReceive": true, "peerParamsHex": ""}]},
+    {"name": "notifications-both-originate", "localHex": "020001010309000400000002000008002001030101", "peerHex": "020001010309000400000002000008002001030102", "failure": null, "negotiated": [{"id": 32, "revision": 1, "canSend": true, "canReceive": true, "peerParamsHex": "02"}]},
+    {"name": "one-sided-ids-ignored", "localHex": "03000101030900040000000200000800100103000040010300", "peerHex": "03000101030900040000000200000800100103000050010300", "failure": null, "negotiated": [{"id": 16, "revision": 1, "canSend": true, "canReceive": true, "peerParamsHex": ""}]},
+    {"name": "min-revision", "localHex": "0200010103090004000000020000080010030300", "peerHex": "0200010103090004000000020000080010020300", "failure": null, "negotiated": [{"id": 16, "revision": 2, "canSend": true, "canReceive": true, "peerParamsHex": ""}]},
+    {"name": "receive-only-both-sides-negotiated-but-disabled", "localHex": "0200010103090004000000020000080010010200", "peerHex": "0200010103090004000000020000080010010200", "failure": null, "negotiated": [{"id": 16, "revision": 1, "canSend": false, "canReceive": false, "peerParamsHex": ""}]},
+    {"name": "peer-core-missing", "localHex": "0200010103090004000000020000080010010300", "peerHex": "010010010300", "failure": "coreMissing", "negotiated": []},
+    {"name": "peer-core-params-bad", "localHex": "0200010103090004000000020000080010010300", "peerHex": "020001010304000000000010010300", "failure": "coreParams", "negotiated": []}
+  ],
+  "hostToDevice": [
+    {"name": "vidf-0", "kind": "VIDF", "direction": 0, "counter": 0, "plaintextHex": "000000016742001eaa", "aadHex": "5649444600", "wireHex": "5649444600000025108e21ee0000000000000000f848dd0c0be3c2f86c3082ee49f80a37346ada4d01f8a0812b"},
+    {"name": "ctrl-ping-1", "kind": "CTRL", "direction": 0, "counter": 1, "plaintextHex": "010000010002000000000000002a", "aadHex": "4354524c00", "wireHex": "4354524c0000002a108e21ee00000000000000019c1fc72b12c03c259b47207cc02a001e43d011b98391d5885a3191ec2e57"},
+    {"name": "daut-permission-update-2", "kind": "DAUT", "direction": 0, "counter": 2, "plaintextHex": "01", "aadHex": "444155541500", "wireHex": "4441555415001d108e21ee0000000000000002c908f917c16d17ce9e0718b5401cb53733"},
+    {"name": "ctrl-caps-3", "kind": "CTRL", "direction": 0, "counter": 3, "plaintextHex": "010400010001000000000200010103090004000000020000080010010300", "aadHex": "4354524c00", "wireHex": "4354524c0000003a108e21ee00000000000000039e1b909ed669d2911af48151274d15d17e9da297fb2f57081d58042f79072176e4bf16fe6cf8037b942e93f82333"}
+  ],
+  "deviceToHost": [
+    {"name": "etch-0", "kind": "ETCH", "direction": 1, "counter": 0, "plaintextHex": "003f0000003e8000003f800000", "aadHex": "4554434801", "wireHex": "455443480029337595ee000000000000000029b876bdeb5f33d694a73c241ac375c35484fa30c8f31abca213e805e1"},
+    {"name": "ctrl-pong-1", "kind": "CTRL", "direction": 1, "counter": 1, "plaintextHex": "010000010003000000000000002a", "aadHex": "4354524c01", "wireHex": "4354524c0000002a337595ee000000000000000184201c44b3a390f1c0053dc75a447d3f1a645e761a3c78fc13cbbeb03b62"}
+  ],
+  "end": true
+}
