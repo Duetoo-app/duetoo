@@ -20,6 +20,10 @@ class ControlDispatcher(
     override val channelState: ControlChannelState get() = channel.state
     override val now: Long get() = clock()
 
+    /** Owner-supplied snapshot of the send accounting; idle until the owner sets it. */
+    var linkHealthProvider: () -> ControlLinkHealth = { ControlLinkHealth.IDLE }
+    override val linkHealth: ControlLinkHealth get() = linkHealthProvider()
+
     val channel: ControlChannel
     private val handlers: Map<Int, ControlCapabilityHandler> = handlers.associateBy { it.descriptor.id }
     private val outbox = ArrayList<ControlMessage>()
@@ -110,6 +114,24 @@ class ControlDispatcher(
         channel.send(message, clock()).also { pump() }
 
     override fun requestStream(): Long = channel.allocateStreamId()
+
+    /** The scheduling class the owner must use for [message] (Spec 029 section 2.10). */
+    fun sendClass(message: ControlMessage): SendClass = SendClassifier.classify(
+        message,
+        handlers[message.capabilityId]?.descriptor?.priority,
+        channel.streams[message.streamId]?.let(::streamClass),
+        channel.streams.values.any(::isRealtimeStream)
+    )
+
+    private fun streamClass(stream: ControlStream): SendClass =
+        when (handlers[stream.capabilityId]?.descriptor?.priority) {
+            ControlPriority.REALTIME -> if (stream.realtime) SendClass.REALTIME else SendClass.BULK
+            ControlPriority.BULK -> SendClass.BULK
+            else -> SendClass.INTERACTIVE
+        }
+
+    private fun isRealtimeStream(stream: ControlStream): Boolean =
+        stream.realtime && handlers[stream.capabilityId]?.descriptor?.priority == ControlPriority.REALTIME
 
     override fun closeStream(streamId: Long) {
         channel.closeStream(streamId)

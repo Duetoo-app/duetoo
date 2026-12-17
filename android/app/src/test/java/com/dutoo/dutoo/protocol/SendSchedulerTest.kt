@@ -76,9 +76,19 @@ class SendSchedulerTest {
     fun bulkTurnIsAskedOnlyAfterLocalGatingPasses() {
         scheduler.enqueue(item(1, SendClass.BULK))
         var asked = 0
-        assertNull(scheduler.dequeue(1, idle.copy(bytesInFlight = 1_000_000)) { asked++; true })
+        assertNull(
+            scheduler.dequeue(1, idle.copy(bytesInFlight = 1_000_000)) {
+                asked++
+                true
+            }
+        )
         assertEquals(0, asked)
-        assertNull(scheduler.dequeue(1, idle) { asked++; false })
+        assertNull(
+            scheduler.dequeue(1, idle) {
+                asked++
+                false
+            }
+        )
         assertEquals(1, asked)
         assertEquals(1, scheduler.waitingCount)
         assertEquals(1, scheduler.dequeue(1, idle) { true }?.id)
@@ -98,12 +108,14 @@ class SendSchedulerTest {
 
     @Test
     fun bulkStarvationGuardGrantsOneRecordPer250msWhenRealtimeIsFresh() {
-        (100 until 140).forEach { scheduler.enqueue(item(it, SendClass.REALTIME, at = 250)) }
+        scheduler.enqueue(item(100, SendClass.REALTIME, at = 250))
+        scheduler.enqueue(item(101, SendClass.REALTIME, at = 250))
         scheduler.enqueue(item(1, SendClass.BULK, at = 0))
         scheduler.enqueue(item(2, SendClass.BULK, at = 0))
         assertEquals(100, scheduler.dequeue(249, idle)?.id)
         assertEquals(1, scheduler.dequeue(250, idle)?.id)
         assertEquals(101, scheduler.dequeue(300, idle)?.id)
+        scheduler.enqueue(item(110, SendClass.REALTIME, at = 500))
         assertEquals(2, scheduler.dequeue(500, idle)?.id)
     }
 

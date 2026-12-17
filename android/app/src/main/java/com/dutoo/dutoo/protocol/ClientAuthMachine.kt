@@ -122,6 +122,9 @@ class ClientAuthMachine(
     val isTransportReady: Boolean get() = transportReady
 
     private var controlRequested = false
+    private val controlScheduler = SendScheduler()
+    private val linkAccounting = SendAccountingLedger()
+    private var nextScheduledId = 0
     private val controlLock = Any()
 
     /** Spec 029: null unless the HELLO carried the control sentinel and HACK arrived. */
@@ -321,19 +324,38 @@ class ClientAuthMachine(
         return synchronized(controlLock) { dispatcher.send(message) }
     }
 
-    /** Seals queued `CTRL` messages in order. Call only inside the serialized record writer. */
+    /**
+     * Seals queued `CTRL` messages in scheduler order (seal at dequeue). Call only inside the
+     * serialized record writer so the counter order is the wire order.
+     */
     fun sealPendingControl(): List<ByteArray> {
         val dispatcher = controlDispatcher ?: return emptyList()
         val crypto = sessionCrypto ?: return emptyList()
-        val pending = synchronized(controlLock) { dispatcher.drainOutbound() }
-        return pending.mapNotNull { message ->
+        val now = controlClock()
+        synchronized(controlLock) {
+            dispatcher.drainOutbound().forEach { enqueueControl(dispatcher, it, now) }
+        }
+        return controlScheduler.drain(now, ControlLinkHealth.from(linkAccounting, now)) { send ->
             try {
-                val (nonce, sealed) = crypto.seal(EncryptedRecordKind.CTRL, message.encode())
+                val (nonce, sealed) = crypto.seal(EncryptedRecordKind.CTRL, send.payload)
                 ControlRecord.encode(nonce, sealed)
             } catch (_: Exception) {
                 null
             }
         }
+    }
+
+    private fun enqueueControl(dispatcher: ControlDispatcher, message: ControlMessage, now: Long) {
+        val payload = message.encode()
+        controlScheduler.enqueue(
+            ScheduledSend(
+                nextScheduledId++,
+                dispatcher.sendClass(message),
+                payload.size + TransportCrypto.OVERHEAD + CTRL_RECORD_PREFIX,
+                now,
+                payload = payload
+            )
+        )
     }
 
     /** The socket ended without a typed reason; handlers hear `ConnectionLost` once. */
@@ -696,6 +718,7 @@ class ClientAuthMachine(
             clock = controlClock
         )
         controlDispatcher = dispatcher
+        dispatcher.linkHealthProvider = { ControlLinkHealth.from(linkAccounting, controlClock()) }
         synchronized(controlLock) { dispatcher.start() }
     }
 
@@ -725,5 +748,6 @@ class ClientAuthMachine(
     private companion object {
         const val NANOS_PER_MILLI = 1_000_000L
         const val SESSION_END_REVOKED = 2
+        const val CTRL_RECORD_PREFIX = 8
     }
 }

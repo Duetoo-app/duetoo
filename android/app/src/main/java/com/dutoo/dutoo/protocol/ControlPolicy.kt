@@ -64,6 +64,7 @@ interface ControlHandlerContext {
     val permission: Int
     val channelState: ControlChannelState
     val now: Long
+    val linkHealth: ControlLinkHealth
 
     fun send(message: ControlMessage): ControlSendResult
     fun requestStream(): Long

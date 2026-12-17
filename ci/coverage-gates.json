@@ -93,7 +93,15 @@
             "com.dutoo.dutoo.protocol.TrafficKeySchedule*",
             "com.dutoo.dutoo.protocol.TransportDirection*",
             "com.dutoo.dutoo.protocol.EncryptedRecordKind*",
-            "com.dutoo.dutoo.protocol.DiscoveredHost*"
+            "com.dutoo.dutoo.protocol.DiscoveredHost*",
+            "com.dutoo.dutoo.protocol.SendScheduler*",
+            "com.dutoo.dutoo.protocol.SendClass*",
+            "com.dutoo.dutoo.protocol.ScheduledSend*",
+            "com.dutoo.dutoo.protocol.SendAccountingLedger*",
+            "com.dutoo.dutoo.protocol.SendKind*",
+            "com.dutoo.dutoo.protocol.LinkAccounting*",
+            "com.dutoo.dutoo.protocol.ControlLinkHealth*",
+            "com.dutoo.dutoo.protocol.DebugSink*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -124,6 +132,9 @@
             "**/protocol/ControlChannelStreams.kt",
             "**/protocol/ControlPolicy.kt",
             "**/protocol/ControlDispatcher.kt",
+            "**/protocol/SendScheduler.kt",
+            "**/protocol/ControlLinkHealth.kt",
+            "**/protocol/DebugSinkHandler.kt",
             "**/protocol/PermissionPolicy.kt",
             "**/protocol/InMemoryStores.kt",
             "**/protocol/QrPairingPayload.kt",
