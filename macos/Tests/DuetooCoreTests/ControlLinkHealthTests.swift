@@ -81,7 +81,7 @@ final class BulkArbiterTests: XCTestCase {
                 arbiter.release(session: session)
             }
         }
-        XCTAssertEqual(order, [a, b, a, b, a, b])
+        XCTAssertEqual(order, [a, b, a, b, a, b, a, b, a, b, a, b])
     }
 
     func test_aSessionThatDoesNotAskIsSkippedNotBlocking() {

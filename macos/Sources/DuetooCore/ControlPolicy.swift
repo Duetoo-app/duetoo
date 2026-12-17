@@ -97,6 +97,7 @@ public protocol ControlHandlerContext: AnyObject {
     var permission: DevicePermission { get }
     var channelState: ControlChannelState { get }
     var now: Int { get }
+    var linkHealth: ControlLinkHealth { get }
     func send(_ message: ControlMessage) -> ControlSendResult
     func requestStream() -> UInt32
     func closeStream(_ streamId: UInt32)

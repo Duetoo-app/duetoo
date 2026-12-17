@@ -59,6 +59,9 @@ public struct HostSessionOutput: Equatable {
     public var events: [HostSessionEvent]
     public var touches: [TouchEvent]
     public var closeConnection: Bool
+    /// Spec 029: frame index in `framesToSend` to the accounting token that the owner must
+    /// pass to `HostSession.sendDidComplete(token:)` once that frame is confirmed sent.
+    public var completions: [Int: UInt64] = [:]
 
     public init(
         framesToSend: [Data] = [],
@@ -82,6 +85,9 @@ public struct HostSessionOutput: Equatable {
     public static var empty: HostSessionOutput { HostSessionOutput() }
 
     mutating func merge(_ other: HostSessionOutput) {
+        for (index, token) in other.completions {
+            completions[framesToSend.count + index] = token
+        }
         framesToSend.append(contentsOf: other.framesToSend)
         events.append(contentsOf: other.events)
         touches.append(contentsOf: other.touches)
@@ -144,6 +150,13 @@ public final class HostSession {
     private let controlRegistry: ControlPolicyRegistry
     private let controlClock: () -> Int
     private var lastControlState: ControlChannelState = .off
+    private let controlScheduler = SendScheduler()
+    private var nextScheduledId = 0
+    private var bulkTokens: Set<UInt64> = []
+    private let bulkArbiter: BulkArbiter?
+    private let arbiterSession: Int?
+    /// Bytes handed to the socket and not yet confirmed; the owner feeds completions back.
+    public let linkAccounting = SendAccountingLedger()
     /// Spec 029: present only when the client's HELLO carried the control sentinel.
     public private(set) var controlDispatcher: ControlDispatcher?
 
@@ -197,7 +210,8 @@ public final class HostSession {
         controlRegistry: ControlPolicyRegistry = ControlPolicyRegistry(),
         controlClock: @escaping () -> Int = {
             Int(ProcessInfo.processInfo.systemUptime * 1_000)
-        }
+        },
+        bulkArbiter: BulkArbiter? = nil
     ) {
         self.remoteAddress = remoteAddress
         self.transport = transport
@@ -217,6 +231,8 @@ public final class HostSession {
         self.controlHandlers = controlHandlers
         self.controlRegistry = controlRegistry
         self.controlClock = controlClock
+        self.bulkArbiter = bulkArbiter
+        self.arbiterSession = bulkArbiter?.register()
     }
 
     deinit {
@@ -1404,6 +1420,9 @@ public final class HostSession {
             clock: controlClock
         )
         controlDispatcher = dispatcher
+        let accounting = linkAccounting
+        let clock = controlClock
+        dispatcher.linkHealthProvider = { ControlLinkHealth(accounting: accounting, now: clock()) }
         dispatcher.start()
         lastControlState = dispatcher.channelState
         return pumpControl()
@@ -1413,14 +1432,26 @@ public final class HostSession {
     private func pumpControl() -> HostSessionOutput {
         guard let controlDispatcher, let sessionCrypto else { return .empty }
         var output = HostSessionOutput()
-        for message in controlDispatcher.drainOutbound() {
-            guard let sealed = try? sessionCrypto.seal(kind: .ctrl, plaintext: message.encode()) else {
+        let now = controlClock()
+        enqueueControl(controlDispatcher.drainOutbound(), now: now)
+        let turn = bulkTurn(now: now)
+        while let next = controlScheduler.dequeue(
+            now: now,
+            health: ControlLinkHealth(accounting: linkAccounting, now: now),
+            bulkTurn: turn
+        ) {
+            guard let sealed = try? sessionCrypto.seal(kind: .ctrl, plaintext: next.payload) else {
                 return failCrypto(log: "ctrl seal failed")
             }
-            output.framesToSend.append(ControlRecord.encode(
+            let frame = ControlRecord.encode(
                 nonce: sealed.nonce,
                 ciphertextAndTag: sealed.ciphertextAndTag
-            ))
+            )
+            let isBulk = next.sendClass == .bulk
+            let token = linkAccounting.didHandOff(bytes: frame.count, kind: isBulk ? .bulk : .other, now: now)
+            if isBulk { bulkTokens.insert(token) }
+            output.completions[output.framesToSend.count] = token
+            output.framesToSend.append(frame)
         }
         let current = controlDispatcher.channelState
         if current != lastControlState {
@@ -1431,6 +1462,41 @@ public final class HostSession {
             }
         }
         return output
+    }
+
+    private func enqueueControl(_ messages: [ControlMessage], now: Int) {
+        guard let controlDispatcher else { return }
+        for message in messages {
+            let payload = message.encode()
+            nextScheduledId += 1
+            controlScheduler.enqueue(ScheduledSend(
+                id: nextScheduledId,
+                sendClass: controlDispatcher.sendClass(for: message),
+                byteCount: payload.count + TransportCrypto.overhead + 8,
+                enqueuedAt: now,
+                payload: payload
+            ))
+        }
+    }
+
+    private func bulkTurn(now: Int) -> (() -> Bool)? {
+        guard let bulkArbiter, let arbiterSession else { return nil }
+        return { bulkArbiter.acquire(session: arbiterSession, now: now) }
+    }
+
+    /// A tracked send (from `completions` or `trackVideoSend`) was confirmed by the socket.
+    public func sendDidComplete(token: UInt64) -> HostSessionOutput {
+        linkAccounting.didConfirm(token)
+        if bulkTokens.remove(token) != nil, let arbiterSession {
+            bulkArbiter?.release(session: arbiterSession)
+        }
+        guard state == .streaming else { return .empty }
+        return pumpControl()
+    }
+
+    /// Records a sealed video packet handed to the socket; pair with `sendDidComplete`.
+    public func trackVideoSend(bytes: Int) -> UInt64 {
+        linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
     }
 
     private func encodeControlFrame(
@@ -1672,6 +1738,7 @@ public final class HostSession {
         sessionCrypto = nil
         state = .closed
         controlDispatcher?.sessionDidClose()
+        if let arbiterSession { bulkArbiter?.unregister(arbiterSession) }
     }
 
     /// Spec 015 — sealed DISPLAY_MODE notify for NetworkServer after crypto on.

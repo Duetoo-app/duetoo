@@ -9,6 +9,9 @@ public final class ControlDispatcher: ControlHandlerContext {
     public var channelState: ControlChannelState { channel.state }
     public var now: Int { clock() }
     public let channel: ControlChannel
+    /// Owner-supplied snapshot of the send accounting; idle until the owner sets it.
+    public var linkHealthProvider: () -> ControlLinkHealth = { .idle }
+    public var linkHealth: ControlLinkHealth { linkHealthProvider() }
 
     private let registry: ControlPolicyRegistry
     private let handlers: [UInt16: ControlCapabilityHandler]
@@ -130,6 +133,28 @@ public final class ControlDispatcher: ControlHandlerContext {
     }
 
     public func requestStream() -> UInt32 { channel.allocateStreamId() }
+
+    /// The scheduling class the owner must use for `message` (Spec 029 section 2.10).
+    public func sendClass(for message: ControlMessage) -> SendClass {
+        SendClassifier.classify(
+            message,
+            priority: handlers[message.capabilityId]?.descriptor.priority,
+            streamClass: channel.streams[message.streamId].map(streamClass),
+            realtimeStreamOpen: channel.streams.values.contains(where: isRealtimeStream)
+        )
+    }
+
+    private func streamClass(_ stream: ControlStream) -> SendClass {
+        switch handlers[stream.capabilityId]?.descriptor.priority {
+        case .realtime where stream.realtime: return .realtime
+        case .bulk, .realtime: return .bulk
+        default: return .interactive
+        }
+    }
+
+    private func isRealtimeStream(_ stream: ControlStream) -> Bool {
+        stream.realtime && handlers[stream.capabilityId]?.descriptor.priority == .realtime
+    }
 
     public func closeStream(_ streamId: UInt32) {
         channel.closeStream(streamId)

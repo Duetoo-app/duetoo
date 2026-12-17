@@ -310,6 +310,12 @@ extension Data {
         append(UInt8(value & 0xFF))
     }
 
+    mutating func appendBigEndian(_ value: UInt64) {
+        for shift in stride(from: 56, through: 0, by: -8) {
+            append(UInt8((value >> UInt64(shift)) & 0xFF))
+        }
+    }
+
     mutating func appendBigEndian(_ value: UInt32) {
         for shift in stride(from: 24, through: 0, by: -8) {
             append(UInt8((value >> UInt32(shift)) & 0xFF))

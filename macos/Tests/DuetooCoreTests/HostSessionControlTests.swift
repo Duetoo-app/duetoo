@@ -277,8 +277,9 @@ final class HostSessionControlTests: XCTestCase {
     func test_bulkWaitsForTheVideoHealthGateOnTick() {
         let ready = makeReadyChannel()
         let token = ready.session.trackVideoSend(bytes: 100)
-        _ = ready.session.sendControl(bulkMessage(ready.session))
         clockMs = 600
+        let sent = ready.session.sendControl(bulkMessage(ready.session))
+        XCTAssertTrue(sent.output.framesToSend.isEmpty)
         XCTAssertTrue(ready.session.tick(now: now).framesToSend.isEmpty)
         XCTAssertEqual(ready.session.sendDidComplete(token: token).framesToSend.count, 1)
     }
@@ -302,8 +303,9 @@ final class HostSessionControlTests: XCTestCase {
 
     func test_linkHealthReachesHandlersThroughTheDispatcher() {
         let ready = makeReadyChannel()
+        let before = ready.session.controlDispatcher!.linkHealth.bytesInFlight
         _ = ready.session.trackVideoSend(bytes: 4_000)
-        XCTAssertEqual(ready.session.controlDispatcher?.linkHealth.bytesInFlight, 4_000)
+        XCTAssertEqual(ready.session.controlDispatcher!.linkHealth.bytesInFlight - before, 4_000)
     }
 
     // MARK: helpers

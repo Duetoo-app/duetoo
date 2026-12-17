@@ -122,12 +122,14 @@ final class SendSchedulerTests: XCTestCase {
     }
 
     func test_bulkStarvationGuardGrantsOneRecordPer250msWhenRealtimeIsFresh() {
-        for id in 100..<140 { _ = scheduler.enqueue(item(id, .realtime, at: 250)) }
+        _ = scheduler.enqueue(item(100, .realtime, at: 250))
+        _ = scheduler.enqueue(item(101, .realtime, at: 250))
         _ = scheduler.enqueue(item(1, .bulk, at: 0))
         _ = scheduler.enqueue(item(2, .bulk, at: 0))
         XCTAssertEqual(scheduler.dequeue(now: 249, health: idle)?.id, 100)
         XCTAssertEqual(scheduler.dequeue(now: 250, health: idle)?.id, 1)
         XCTAssertEqual(scheduler.dequeue(now: 300, health: idle)?.id, 101)
+        _ = scheduler.enqueue(item(110, .realtime, at: 500))
         XCTAssertEqual(scheduler.dequeue(now: 500, health: idle)?.id, 2)
     }
 
