@@ -30,9 +30,7 @@ class HostStreamParser {
     fun append(chunk: ByteArray): Result {
         if (chunk.isEmpty()) return Result()
         data += chunk
-        val video = ArrayList<ByteArray>()
-        val control = ArrayList<AuthFrames.Frame>()
-        var handshake: HandshakeReply? = null
+        val events = ArrayList<Event>()
         while (true) {
             if (data.size < 4) break
             val magic = readU32(0)
@@ -46,7 +44,7 @@ class HostStreamParser {
                     }
                     val end = 8 + size
                     if (data.size < end) break
-                    video.add(data.copyOfRange(8, end))
+                    events.add(Event.Video(data.copyOfRange(8, end)))
                     data = data.copyOfRange(end, data.size)
                 }
                 AuthFrames.MAGIC -> {
@@ -56,29 +54,27 @@ class HostStreamParser {
                             data = data.copyOfRange(1, data.size)
                         }
                         is AuthFrames.Decode.Ok -> {
-                            control.add(decoded.frame)
+                            events.add(Event.Control(decoded.frame))
                             data = data.copyOfRange(decoded.consumed, data.size)
                         }
                     }
                 }
                 HACK -> {
                     if (data.size < 13) break
-                    handshake = Handshake.decodeReply(data.copyOfRange(0, 13))
+                    Handshake.decodeReply(data.copyOfRange(0, 13))
+                        ?.let { events.add(Event.Handshake(it)) }
                     data = data.copyOfRange(13, data.size)
                 }
                 HERR -> {
                     if (data.size < 8) break
-                    handshake = Handshake.decodeReply(data.copyOfRange(0, 8))
+                    Handshake.decodeReply(data.copyOfRange(0, 8))
+                        ?.let { events.add(Event.Handshake(it)) }
                     data = data.copyOfRange(8, data.size)
                 }
                 else -> data = data.copyOfRange(1, data.size)
             }
         }
-        val ordered = ArrayList<Event>(control.size + video.size + 1)
-        control.forEach { ordered.add(Event.Control(it)) }
-        handshake?.let { ordered.add(Event.Handshake(it)) }
-        video.forEach { ordered.add(Event.Video(it)) }
-        return Result(ordered)
+        return Result(events)
     }
 
     private fun readU32(offset: Int): Int {
