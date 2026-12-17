@@ -23,8 +23,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     /// Dedicated capture→encode owner queue (Decision 2). Never main.
     let sampleHandlerQueue: DispatchQueue
 
-    private var backpressure = CaptureBackpressure()
-    private var pendingSample: CMSampleBuffer?
+    private var gate = EncodeFrameGate()
     private var captureInterval: LatencyIntervalToken?
     private var probe: LatencyProbe
     private var framesEncoded: Int = 0
@@ -284,8 +283,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         state.unlock()
         disarmStarveWatchdog()
         sampleHandlerQueue.async { [weak self] in
-            self?.pendingSample = nil
-            self?.backpressure = CaptureBackpressure()
+            self?.gate.reset()
             self?.captureInterval = nil
         }
     }
@@ -423,21 +421,18 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         // slot for those permanently stalls backpressure (inFlight never
         // clears) after the first real frame — phone freezes on one frame.
         guard hasImage else { return }
-        let decision = backpressure.onSampleArrived()
-        switch decision {
-        case .encodeNow:
-            startEncode(sampleBuffer)
-        case .keepAsPending:
+        let now = DispatchTime.now().uptimeNanoseconds
+        switch gate.onSample(nowNanos: now) {
+        case .encode(let generation, let recoveredStall):
+            if recoveredStall { recoverFromStalledEncode() }
+            startEncode(sampleBuffer, generation: generation)
+        case .drop:
             // Prefer dropping over retaining SC samples. Holding even a
             // CMSampleBufferCreateCopy has stalled VT on some virtual panels
             // (inFlight stuck at 1 after frame #1). Fresh frames resume when
             // the in-flight encode completes.
-            pendingSample = nil
-            backpressure.dropNewestWhileBusy()
             // Spec 016 Phase B — drop pressure → ABR step down.
             applyAbrStress()
-        case .encodePending, .idle:
-            break
         }
     }
 
@@ -460,7 +455,21 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         }
     }
 
-    private func startEncode(_ sampleBuffer: CMSampleBuffer) {
+    /// Last-resort recovery when an encode never reports back (Spec 019
+    /// FR-019-12). It only runs when a new sample arrives, so a static screen
+    /// stays frozen on its last (already correct) frame. The abandoned
+    /// frame's late completion is ignored by generation; VT may briefly still
+    /// hold the abandoned frame, which is accepted for the recovery path.
+    private func recoverFromStalledEncode() {
+        DuetooLog.log(
+            "Encode stalled — abandoned in-flight frame " +
+            "started=\(encodesStarted) finished=\(encodesFinished) " +
+            "display=\(displayID)"
+        )
+        videoEncoder?.requestKeyFrame()
+    }
+
+    private func startEncode(_ sampleBuffer: CMSampleBuffer, generation: UInt64) {
         encodesStarted += 1
         let started = encodesStarted
         captureInterval = probe.beginInterval(stage: .captureToEncode)
@@ -469,7 +478,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         let retained = copySampleBuffer(sampleBuffer) ?? sampleBuffer
         videoEncoder?.encode(sampleBuffer: retained) { [weak self] data in
             self?.sampleHandlerQueue.async {
-                self?.handleEncoded(data, started: started)
+                self?.handleEncoded(data, started: started, generation: generation)
             }
         }
     }
@@ -488,37 +497,47 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         return copy
     }
 
-    private func handleEncoded(_ data: Data, started: Int) {
+    private func forwardEncodedFrame(_ data: Data, started: Int) {
+        framesEncoded += 1
+        if framesEncoded == 1 || framesEncoded % 120 == 0 {
+            DuetooLog.log(
+                "Encoded frame #\(framesEncoded) bytes=\(data.count) " +
+                "display=\(displayID) started=\(started) " +
+                "finished=\(encodesFinished)"
+            )
+        }
+        if probe.isEnabled, framesEncoded % 300 == 0 {
+            let snap = probe.snapshot()
+            onLatencySnapshot?(snap)
+        }
+        let sendToken = probe.beginInterval(stage: .encodeToSend)
+        onVideoFrame?(data)
+        probe.endInterval(sendToken)
+        // Spec 016 Phase B — successful encode ticks ABR recovery.
+        applyAbrHealthy()
+    }
+
+    private func handleEncoded(_ data: Data, started: Int, generation: UInt64) {
+        guard case .finished(let next) = gate.onEncodeFinished(
+            generation: generation
+        ) else {
+            DuetooLog.log(
+                "Ignoring stale encode completion started=\(started) " +
+                "display=\(displayID)"
+            )
+            return
+        }
         encodesFinished += 1
         state.lock()
         let accept = decision.shouldAcceptFrames()
         state.unlock()
-        guard accept else {
-            _ = backpressure.onEncodeFinished()
-            return
-        }
+        guard accept else { return }
         if let token = captureInterval {
             probe.endInterval(token)
             captureInterval = nil
         }
         if !data.isEmpty {
-            framesEncoded += 1
-            if framesEncoded == 1 || framesEncoded % 120 == 0 {
-                DuetooLog.log(
-                    "Encoded frame #\(framesEncoded) bytes=\(data.count) " +
-                    "display=\(displayID) started=\(started) " +
-                    "finished=\(encodesFinished)"
-                )
-            }
-            if probe.isEnabled, framesEncoded % 300 == 0 {
-                let snap = probe.snapshot()
-                onLatencySnapshot?(snap)
-            }
-            let sendToken = probe.beginInterval(stage: .encodeToSend)
-            onVideoFrame?(data)
-            probe.endInterval(sendToken)
-            // Spec 016 Phase B — successful encode ticks ABR recovery.
-            applyAbrHealthy()
+            forwardEncodedFrame(data, started: started)
         } else if encodesFinished <= 5 || encodesFinished % 120 == 0 {
             DuetooLog.log(
                 "Encode empty started=\(started) finished=\(encodesFinished) " +
@@ -526,20 +545,13 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             )
         }
 
-        switch backpressure.onEncodeFinished() {
-        case .encodePending:
-            if let pending = pendingSample {
-                pendingSample = nil
-                startEncode(pending)
-            } else {
-                DuetooLog.log(
-                    "Pending sample missing after encode — clearing slot " +
-                    "display=\(displayID)"
-                )
-                backpressure.abandonPendingEncode()
-            }
-        case .idle, .encodeNow, .keepAsPending:
-            break
+        if next == .encodePending {
+            // Samples are dropped (never retained) while busy, so nothing can
+            // be pending; free the slot defensively.
+            DuetooLog.log(
+                "Unexpected pending encode — clearing slot display=\(displayID)"
+            )
+            gate.abandonPendingEncode()
         }
     }
 }

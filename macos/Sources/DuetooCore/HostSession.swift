@@ -387,6 +387,14 @@ public final class HostSession {
         )
     }
 
+    /// Transport closed under this session (peer close, error, cancel).
+    ///
+    /// Frees the incoming-prompt slot and any pairing claim. Not a Decline.
+    public func connectionDropped(now: UInt64) {
+        incoming.remove(sessionToken: sessionToken, now: now)
+        policy.clearPending(session: sessionToken)
+    }
+
     public func setDisplayMode(_ mode: DisplayMode) -> HostSessionOutput {
         displayMode = mode
         if let deviceId, trustOnAccept || (try? store.get(deviceId: deviceId)) != nil {

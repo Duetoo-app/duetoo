@@ -19,7 +19,8 @@ extension ChosenProfile {
 
 class VideoEncoder {
     private var compressionSession: VTCompressionSession?
-    fileprivate var callback: ((Data) -> Void)?
+    fileprivate let completionSlot = EncodeCompletionSlot()
+    private var skippedOutputs = 0
     var profileLevel: CFString = kVTProfileLevel_H264_High_AutoLevel
     var expectedFrameRate: Int = 60
     /// Spec 016 — bits/sec from BitratePlan (replaces fixed 10 Mbps).
@@ -94,24 +95,23 @@ class VideoEncoder {
         sampleBuffer: CMSampleBuffer,
         completion: @escaping (Data) -> Void
     ) {
+        // Every submitted frame finishes exactly once (Spec 019 BUG-2); the
+        // token rides along as the VT source refcon so late callbacks of an
+        // abandoned frame cannot complete a newer one.
+        let token = completionSlot.arm(completion)
         guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else {
-            // Must invoke completion so callers can clear in-flight slots.
-            completion(Data())
+            completionSlot.complete(token: token, with: Data())
             return
         }
 
-        // Create session on first frame
         if compressionSession == nil {
             let width = CVPixelBufferGetWidth(imageBuffer)
             let height = CVPixelBufferGetHeight(imageBuffer)
             createCompressionSession(width: width, height: height)
         }
 
-        self.callback = completion
-
         guard let session = compressionSession else {
-            // Create failed — still clear caller backpressure.
-            completion(Data())
+            completionSlot.complete(token: token, with: Data())
             return
         }
 
@@ -131,14 +131,25 @@ class VideoEncoder {
             presentationTimeStamp: presentationTime,
             duration: .invalid,
             frameProperties: frameProperties,
-            sourceFrameRefcon: nil,
+            sourceFrameRefcon: UnsafeMutableRawPointer(bitPattern: UInt(token)),
             infoFlagsOut: nil
         )
         if status != noErr {
-            completion(Data())
+            completionSlot.complete(token: token, with: Data())
         }
     }
-    
+
+    /// Runs on `encoderQueue`: finish the frame and log why it carried no data.
+    fileprivate func finishFrame(token: UInt64, payload: Data, skipReason: String?) {
+        if let skipReason {
+            skippedOutputs += 1
+            if skippedOutputs <= 5 || skippedOutputs % 120 == 0 {
+                DuetooLog.log("Encode output skipped (\(skippedOutputs)): \(skipReason)")
+            }
+        }
+        completionSlot.complete(token: token, with: payload)
+    }
+
     private func createCompressionSession(width: Int, height: Int) {
         let encoderSpecification: CFDictionary = [
             kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: true
@@ -289,78 +300,79 @@ private func appendAvcParameterSets(
 // MARK: - Compression Callback
 private let encodeOutputCallback: VTCompressionOutputCallback = {
     refcon, sourceFrameRefcon, status, infoFlags, sampleBuffer in
-    
-    guard status == noErr else {
-        print("Encoding error: \(status)")
-        return
+    guard let refcon else { return }
+    let encoder = Unmanaged<VideoEncoder>.fromOpaque(refcon).takeUnretainedValue()
+    let token = UInt64(UInt(bitPattern: sourceFrameRefcon))
+    var extracted = Data()
+    if status == noErr, let sampleBuffer {
+        extracted = extractAnnexB(sampleBuffer, codec: encoder.streamCodec)
     }
-    
-    guard let sampleBuffer = sampleBuffer else { return }
-    
-    let encoder = Unmanaged<VideoEncoder>.fromOpaque(refcon!).takeUnretainedValue()
-    
-    // Check if this is a keyframe
+    let hasSampleBuffer = sampleBuffer != nil
+    let payload = EncodeOutputPolicy.payload(
+        status: status,
+        hasSampleBuffer: hasSampleBuffer,
+        extracted: extracted
+    )
+    let skipReason = EncodeOutputPolicy.skipReason(
+        status: status,
+        hasSampleBuffer: hasSampleBuffer,
+        extracted: extracted
+    )
+    // Hop back to the encode owner queue before touching encoder state.
+    encoder.encoderQueue.async {
+        encoder.finishFrame(token: token, payload: payload, skipReason: skipReason)
+    }
+}
+
+private func extractAnnexB(_ sampleBuffer: CMSampleBuffer, codec: StreamCodec) -> Data {
     var isKeyframe = true
-    if let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[CFString: Any]],
+    if let attachments = CMSampleBufferGetSampleAttachmentsArray(
+        sampleBuffer,
+        createIfNecessary: false
+    ) as? [[CFString: Any]],
        let first = attachments.first {
         isKeyframe = !(first[kCMSampleAttachmentKey_NotSync] as? Bool ?? false)
     }
-    
-    // Extract parameter sets for keyframes (AVC SPS/PPS or HEVC VPS/SPS/PPS).
-    var data = Data()
 
+    var data = Data()
     if isKeyframe,
        let formatDescription = CMSampleBufferGetFormatDescription(sampleBuffer) {
         appendParameterSets(
             to: &data,
             formatDescription: formatDescription,
-            codec: encoder.streamCodec
+            codec: codec
         )
     }
-    
-    // Extract encoded data
     if let dataBuffer = CMSampleBufferGetDataBuffer(sampleBuffer) {
-        var length = 0
-        var dataPointer: UnsafeMutablePointer<Int8>?
-        
-        CMBlockBufferGetDataPointer(
-            dataBuffer,
-            atOffset: 0,
-            lengthAtOffsetOut: nil,
-            totalLengthOut: &length,
-            dataPointerOut: &dataPointer
-        )
-        
-        if let pointer = dataPointer {
-            var offset = 0
-            
-            while offset < length {
-                // Read NAL unit length (4 bytes)
-                var nalLength: UInt32 = 0
-                memcpy(&nalLength, pointer + offset, 4)
-                nalLength = CFSwapInt32BigToHost(nalLength)
-                
-                // Replace length with start code
-                data.append(contentsOf: [0, 0, 0, 1])
-                
-                // Add NAL unit data
-                offset += 4
-                data.append(
-                    UnsafeBufferPointer(
-                        start: UnsafePointer(pointer + offset),
-                        count: Int(nalLength)
-                    )
-                )
-                offset += Int(nalLength)
-            }
-        }
+        appendNalUnits(from: dataBuffer, to: &data)
     }
-    
-    if !data.isEmpty {
-        // Hop back to the encode owner queue before touching encoder state.
-        let payload = data
-        encoder.encoderQueue.async {
-            encoder.callback?(payload)
-        }
+    return data
+}
+
+private func appendNalUnits(from dataBuffer: CMBlockBuffer, to data: inout Data) {
+    var length = 0
+    var dataPointer: UnsafeMutablePointer<Int8>?
+    CMBlockBufferGetDataPointer(
+        dataBuffer,
+        atOffset: 0,
+        lengthAtOffsetOut: nil,
+        totalLengthOut: &length,
+        dataPointerOut: &dataPointer
+    )
+    guard let pointer = dataPointer else { return }
+    var offset = 0
+    while offset < length {
+        var nalLength: UInt32 = 0
+        memcpy(&nalLength, pointer + offset, 4)
+        nalLength = CFSwapInt32BigToHost(nalLength)
+        data.append(contentsOf: [0, 0, 0, 1])
+        offset += 4
+        data.append(
+            UnsafeBufferPointer(
+                start: UnsafePointer(pointer + offset),
+                count: Int(nalLength)
+            )
+        )
+        offset += Int(nalLength)
     }
 }

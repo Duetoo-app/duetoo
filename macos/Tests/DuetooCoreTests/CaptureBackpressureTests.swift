@@ -77,4 +77,17 @@ final class CaptureBackpressureTests: XCTestCase {
         XCTAssertEqual(policy.onEncodeFinished(), .idle)
         XCTAssertEqual(policy.inFlightCount, 0)
     }
+
+    /// Spec 019 FR-019-10: a dropped/failed encode still finishes the frame,
+    /// so the next sample encodes (no permanent freeze).
+    func test_droppedFrameReleasesSlotAndNextSampleEncodes() {
+        var policy = CaptureBackpressure()
+        XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
+        XCTAssertEqual(policy.onSampleArrived(), .keepAsPending)
+        policy.dropNewestWhileBusy()
+
+        XCTAssertEqual(policy.onEncodeFinished(), .idle)
+        XCTAssertEqual(policy.inFlightCount, 0)
+        XCTAssertEqual(policy.onSampleArrived(), .encodeNow)
+    }
 }

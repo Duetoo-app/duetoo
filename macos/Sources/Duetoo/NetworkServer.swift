@@ -38,7 +38,7 @@ class NetworkServer {
     private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private var timedOutKeys: Set<ObjectIdentifier> = []
-    private let moves = TouchCoalescer()
+    private let moves = KeyedTouchCoalescer<ReceiverID>()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
     private let queueKey = DispatchSpecificKey<UInt8>()
@@ -71,6 +71,8 @@ class NetworkServer {
     var onDeviceListChanged: (() -> Void)?
     var onPairingRequest: ((PairingPanelRequest) -> Void)?
     var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
+    /// No live incoming request remains; close any stale prompt panel.
+    var onIncomingPromptDismissed: (() -> Void)?
     /// (trigger, startStreamingImmediately from live panel / session).
     var onAutoStart: ((AutoStartTrigger, Bool) -> Void)?
     var onSecurityNotice: ((String) -> Void)?
@@ -324,6 +326,7 @@ class NetworkServer {
         onQueue {
             guard let session = self.sessions[sessionKey],
                   let connection = self.connections[sessionKey] else { return }
+            self.pruneDeadIncomingEntries()
             let out = session.acceptIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
             self.emitPromotedIncomingPromptIfNeeded()
@@ -335,6 +338,7 @@ class NetworkServer {
         onQueue {
             guard let session = self.sessions[sessionKey],
                   let connection = self.connections[sessionKey] else { return }
+            self.pruneDeadIncomingEntries()
             let out = session.declineIncoming(now: self.monotonic())
             self.applyOutput(out, key: sessionKey, connection: connection)
             self.emitPromotedIncomingPromptIfNeeded()
@@ -345,15 +349,46 @@ class NetworkServer {
     /// Session key of the incoming prompt last pushed to the UI.
     private var lastEmittedIncomingPromptKey: ObjectIdentifier?
 
-    /// After Accept/Decline/timeout, show the next queued prompt (FR-078).
+    /// After Accept/Decline/timeout/drop, show the next live queued prompt
+    /// (FR-078) and dismiss a stale one when nothing live remains (Spec 019).
     private func emitPromotedIncomingPromptIfNeeded() {
-        guard let next = incomingPolicy.visiblePrompt,
-              let session = sessions[next.sessionToken] else {
-            lastEmittedIncomingPromptKey = nil
+        pruneDeadIncomingEntries()
+        let visible = incomingPolicy.visiblePrompt
+        switch IncomingPromptSync.action(
+            visibleToken: visible?.sessionToken,
+            lastEmittedToken: lastEmittedIncomingPromptKey
+        ) {
+        case .none:
             return
+        case .dismiss:
+            lastEmittedIncomingPromptKey = nil
+            let callback = onIncomingPromptDismissed
+            DispatchQueue.main.async { callback?() }
+        case .show:
+            guard let next = visible, let session = sessions[next.sessionToken] else {
+                return
+            }
+            emitIncomingPrompt(next, for: session)
         }
-        // Do not re-emit the same visible prompt (Accept on wrong session, etc.).
-        if lastEmittedIncomingPromptKey == next.sessionToken { return }
+    }
+
+    /// Entries whose connection is gone (or no longer awaiting a decision)
+    /// must never hold the prompt slot — no decline cooldown is recorded.
+    private func pruneDeadIncomingEntries() {
+        let live = Set(sessions.filter { $0.value.isAwaitingHostDecision }.keys)
+        let removed = incomingPolicy.pruneDead(
+            liveTokens: live,
+            now: monotonic()
+        )
+        for entry in removed {
+            DuetooLog.log("Pruned dead incoming request \(entry.name) \(entry.address)")
+        }
+    }
+
+    private func emitIncomingPrompt(
+        _ next: IncomingPromptSnapshot,
+        for session: HostSession
+    ) {
         lastEmittedIncomingPromptKey = next.sessionToken
         session.noteIncomingPromptVisible(deadlineNanos: next.deadlineNanos)
         let request = IncomingPromptRequest(
@@ -630,7 +665,10 @@ class NetworkServer {
         listener = nil
         connections.values.forEach { $0.cancel() }
         connections.removeAll()
+        let stopTime = monotonic()
+        sessions.values.forEach { $0.connectionDropped(now: stopTime) }
         sessions.removeAll()
+        emitPromotedIncomingPromptIfNeeded()
         receiverIDs.removeAll()
         pendingSendStarted.removeAll()
         timedOutKeys.removeAll()
@@ -725,15 +763,21 @@ class NetworkServer {
             timedOutKeys.contains(key) ? .timedOut : reason
         connections.removeValue(forKey: key)
         if let session = sessions.removeValue(forKey: key) {
-            policy.clearPending(session: session.sessionToken)
+            session.connectionDropped(now: monotonic())
         }
         receiverIDs.removeValue(forKey: key)
         pendingSendStarted.removeValue(forKey: key)
         timedOutKeys.remove(key)
+        // After any drain already queued for this session, so its last
+        // events (e.g. the final up) still run and state does not leak.
+        if let receiverID {
+            injectQueue.async { [moves] in moves.remove(receiverID) }
+        }
         if wasReady, let receiverID {
             let callback = onReceiverDisconnected
             DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
         }
+        emitPromotedIncomingPromptIfNeeded()
         notifyDeviceList()
     }
 
@@ -860,13 +904,13 @@ class NetworkServer {
                 notifyDeviceList()
             }
         }
-        if !result.touches.isEmpty {
-            moves.add(result.touches)
+        if !result.touches.isEmpty, let receiverID = receiverIDs[key] {
+            moves.add(result.touches, for: receiverID)
             let touch = onTouchEvent
             let deviceId = session?.deviceId
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
-                let events = self.moves.drain()
+                let events = self.moves.drain(for: receiverID)
                 DispatchQueue.main.async {
                     for event in events { touch?(event, deviceId) }
                 }
@@ -896,7 +940,9 @@ class NetworkServer {
             case .sealed(let data):
                 packet = data
             case .dropAndRequestKeyframe:
-                onRequestKeyframe?(session.deviceId)
+                let requestKeyframe = onRequestKeyframe
+                let deviceId = session.deviceId
+                DispatchQueue.main.async { requestKeyframe?(deviceId) }
                 continue
             case .unavailable:
                 continue
@@ -943,22 +989,27 @@ class NetworkServer {
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             let now = self.monotonic()
-            var promoted = false
             for (key, session) in Array(self.sessions) {
                 guard let connection = self.connections[key] else { continue }
                 let out = session.tick(now: now)
                 if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
                     self.applyOutput(out, key: key, connection: connection)
-                    if out.closeConnection { promoted = true }
                 }
             }
-            if promoted {
-                self.emitPromotedIncomingPromptIfNeeded()
-            }
+            self.reconcileIncomingPrompts(now: now)
             _ = self.policy.windowSnapshot(now: now)
         }
         tickTimer = timer
         timer.resume()
+    }
+
+    /// 1 Hz safety net: prune dead entries, expire stale ones, then promote.
+    private func reconcileIncomingPrompts(now: UInt64) {
+        emitPromotedIncomingPromptIfNeeded()
+        let expired = incomingPolicy.tick(now: now)
+        guard !expired.isEmpty else { return }
+        DuetooLog.log("Incoming policy tick expired \(expired.count) request(s)")
+        emitPromotedIncomingPromptIfNeeded()
     }
 
     private func checkPendingSends() {

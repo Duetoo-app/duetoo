@@ -4,6 +4,7 @@ import VideoToolbox
 import DuetooCore
 
 // Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
+@MainActor
 class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     var virtualDisplayManager: VirtualDisplayManager?
@@ -30,6 +31,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let quitController = HostQuitController()
     /// Bumps so an in-flight auto-stop cannot remove a newer display.
     var sessionGeneration = 0
+    private var startGate = DeferredStartGate<StreamStartRequest>()
+
+    private struct StreamStartRequest: Equatable {
+        let width: Int
+        let height: Int
+        let scale: Int
+    }
     /// Spec 013 Decision 5 — off unless UserDefaults `duetoo.latencyProbe` is set.
     var latencyProbeEnabled: Bool = UserDefaults.standard.bool(
         forKey: CaptureQueueConfig.latencyProbeUserDefaultsKey
@@ -128,14 +136,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.startStreamingHiDPI()
+            MainActor.assumeIsolated { self?.startStreamingHiDPI() }
         }
         center.addObserver(
             forName: Notification.Name("com.dutoo.stopStreaming"),
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.stopStreaming()
+            MainActor.assumeIsolated { self?.stopStreaming() }
         }
     }
 
@@ -239,6 +247,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         server.onIncomingPrompt = { [weak self] request in
             self?.presentIncomingPrompt(request)
+        }
+        server.onIncomingPromptDismissed = { [weak self] in
+            self?.dismissIncomingPrompt()
         }
         server.onAutoStart = { [weak self] trigger, startStreaming in
             self?.pendingStartStreamingImmediately = startStreaming
@@ -357,17 +368,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         )
         networkServer?.onTouchEvent = { [weak self] event, deviceId in
-            guard let self else { return }
-            let displayID: CGDirectDisplayID
-            if let deviceId,
-               let id = self.pipelineHub?.displayID(for: deviceId) {
-                displayID = id
-            } else if let id = self.virtualDisplayManager?.displayID {
-                displayID = id
-            } else {
-                return
-            }
-            self.touchInjector?.injectTouch(event, displayID: displayID)
+            self?.injectTouch(event, from: deviceId)
+        }
+    }
+
+    /// Spec 019 — input only lands on the display bound to its own device.
+    private func injectTouch(_ event: TouchEvent, from deviceId: Data?) {
+        let bound = deviceId.flatMap { pipelineHub?.displayID(for: $0) }
+        switch TouchTargetPolicy.decide(
+            deviceId: deviceId,
+            boundDisplayID: bound.map { UInt32($0) }
+        ) {
+        case .inject(let displayID):
+            touchInjector?.injectTouch(event, displayID: CGDirectDisplayID(displayID))
+        case .drop:
+            break
         }
     }
 
@@ -529,9 +544,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private func presentPairingPanel(_ request: PairingPanelRequest) {
         pairingPanel?.markResolved()
         pairingPanel?.close()
-        incomingPrompt?.markResolved()
-        incomingPrompt?.close()
-        incomingPrompt = nil
+        closeIncomingPrompt()
         let panel = PairingPanelController(
             request: request,
             openReason: .incomingAccept,
@@ -603,9 +616,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         updateMenu()
     }
 
-    private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
+    private func closeIncomingPrompt() {
         incomingPrompt?.markResolved()
         incomingPrompt?.close()
+        incomingPrompt = nil
+    }
+
+    private func dismissIncomingPrompt() {
+        closeIncomingPrompt()
+        updateMenu()
+    }
+
+    private func presentIncomingPrompt(_ request: IncomingPromptRequest) {
+        closeIncomingPrompt()
         // Debug-only opt-in (never on by default). Enables agent / lab automation
         // without weakening release pairing: requires explicit defaults or env.
         if Self.debugAutoAcceptIncomingEnabled {
@@ -753,6 +776,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startStreaming(width: Int, height: Int, scale: Int) {
         guard !isStreaming else { return }
+        let request = StreamStartRequest(width: width, height: height, scale: scale)
+        if startGate.requestStart(request) == .deferred {
+            DuetooLog.log("Start streaming deferred until teardown finishes")
+            return
+        }
         guard HostSupport.checkPermissions() else {
             HostSupport.showPermissionAlert()
             return
@@ -781,6 +809,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func routeLifecycle(_ event: StreamLifecycle.Event) {
+        if event == .stopRequested { startGate.cancelPendingStart() }
         let effects = lifecycle.handle(event)
         if effects.contains(.requestKeyframe) {
             // Per-source IDR is requested by DisplayPipelineHub on bind/join.
@@ -793,12 +822,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             && teardown.contains(.closeReceiverSockets)
         let allowExit = teardown.contains(.allowExit)
         let generation = sessionGeneration
+        startGate.beginTeardown()
         teardownTask = Task { @MainActor in
             await self.applyEffects(
                 teardown,
                 restartListener: restart && !allowExit,
                 generation: generation
             )
+            if let next = self.startGate.endTeardown(), !self.isTerminating {
+                self.startStreaming(
+                    width: next.width,
+                    height: next.height,
+                    scale: next.scale
+                )
+            }
         }
     }
 
@@ -809,6 +846,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         generation: Int
     ) async {
         for effect in effects {
+            DuetooLog.log("Stop streaming: effect \(effect)")
             switch effect {
             case .stopCapture:
                 await applyStopCapture(expectedGeneration: generation)
@@ -822,6 +860,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 break
             }
         }
+        DuetooLog.log("Stop streaming: effects applied")
     }
 
     @MainActor
@@ -835,9 +874,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         isStreaming = false
         streamingPlan = nil
         updateMenu()
+        DuetooLog.log("Stop streaming: begin")
         await pipelineHub?.stopAll()
         pipelineHub = nil
-        await capture?.stopCapture()
+        DuetooLog.log("Stop streaming: pipelines stopped")
+        if let capture {
+            let stopped = await BoundedWait.run(timeout: 3) {
+                await capture.stopCapture()
+            }
+            if !stopped { DuetooLog.log("Stop streaming: capture stop timed out") }
+        }
         DuetooLog.log("Streaming stopped")
     }
 

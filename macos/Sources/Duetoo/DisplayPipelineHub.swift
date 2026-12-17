@@ -6,7 +6,9 @@ import DuetooCore
 // swiftlint:disable file_length
 
 /// Owns per-source virtual display + capture/encode pipelines (Spec 014).
-/// Call from the main thread (AppDelegate / menu / capture callbacks hop to main).
+/// Main-actor isolated: the teardown epoch and stop tracking are mutated only
+/// on main (Spec 019 BUG-4, review B1).
+@MainActor
 final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private struct Pipeline {
         var displayID: CGDirectDisplayID
@@ -41,6 +43,9 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
     private var deviceNames: [Data: String] = [:]
     private var sessionGeneration = 0
     private var lastStarveRestartAt: [DisplaySourceID: Date] = [:]
+    /// Epoch + mid-stop captures: async upgrade/restart work from before a
+    /// `stopAll()` must not touch displays or captures (Spec 019 BUG-4).
+    private let stopCoordinator = PipelineStopCoordinator<ObjectIdentifier>()
 
     init(
         virtualDisplayManager: VirtualDisplayManager,
@@ -169,10 +174,48 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         let captures = pipelines.values.map(\.capture)
         pipelines.removeAll()
         binder = SessionDisplayBinder()
-        for capture in captures {
+        DuetooLog.log("stopAll: begin pipelines=\(captures.count)")
+        await stopCoordinator.stopAll(
+            stopping: captures.map { capture in { await capture.stopCapture() } },
+            onStage: { DuetooLog.log("stopAll: \($0)") },
+            finalize: { virtualDisplayManager.removeAllDisplays() }
+        )
+        DuetooLog.log("stopAll: displays removed")
+    }
+
+    /// Stops `capture` on a task `stopAll()` can wait for, so no capture
+    /// outlives the virtual displays removed at teardown.
+    @discardableResult
+    private func trackedStop(
+        _ capture: ScreenCaptureManager
+    ) -> (task: Task<Void, Never>, epochAtStart: Int) {
+        stopCoordinator.track(ObjectIdentifier(capture)) {
             await capture.stopCapture()
         }
-        virtualDisplayManager.removeAllDisplays()
+    }
+
+    /// Stops `capture`, then calls `resume` on main with what the resumed
+    /// work may still do (re-acquire, remove the old virtual display).
+    private func stopCaptureThenResume(
+        _ capture: ScreenCaptureManager,
+        sourceId: DisplaySourceID,
+        oldVirtualDisplayID: CGDirectDisplayID,
+        resume: @escaping (PipelineResumeDecision) -> Void
+    ) {
+        let (stop, epochAtStart) = trackedStop(capture)
+        Task {
+            await stop.value
+            await MainActor.run {
+                resume(self.stopCoordinator.resumeDecision(
+                    epochAtStart: epochAtStart,
+                    sourceStillBound: self.isSourceBound(sourceId),
+                    sourceAlreadyRunning: self.pipelines[sourceId] != nil,
+                    oldDisplayStillCurrent:
+                        self.virtualDisplayManager.displayID(for: sourceId.raw)
+                            == oldVirtualDisplayID
+                ))
+            }
+        }
     }
 
     func requestKeyframe(for sourceId: DisplaySourceID) {
@@ -443,7 +486,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
                     pendingStarts.removeValue(forKey: request.sourceId)
                 }
                 request.capture.invalidatePendingStart()
-                Task { await request.capture.stopCapture() }
+                trackedStop(request.capture)
                 return
             }
             var refresher: VirtualDisplayRefresher?
@@ -502,21 +545,19 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             "Restarting capture \(sourceId.raw) reason=\(reason) " +
             "display=\(displayID)"
         )
-        Task {
-            await old.stopCapture()
-            await MainActor.run {
-                guard self.binder.allBindings().contains(where: {
-                    $0.sourceId == sourceId
-                }) else { return }
-                guard self.pipelines[sourceId] == nil else { return }
-                self.startPipeline(
-                    sourceId: sourceId,
-                    displayID: displayID,
-                    virtualDisplayID: virtualID,
-                    plan: plan,
-                    bounceSiblings: false
-                )
-            }
+        stopCaptureThenResume(
+            old,
+            sourceId: sourceId,
+            oldVirtualDisplayID: virtualID
+        ) { decision in
+            guard decision.mayAcquire else { return }
+            self.startPipeline(
+                sourceId: sourceId,
+                displayID: displayID,
+                virtualDisplayID: virtualID,
+                plan: plan,
+                bounceSiblings: false
+            )
         }
     }
 
@@ -533,21 +574,19 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             DuetooLog.log(
                 "Restarting sibling capture \(id.raw) display=\(displayID)"
             )
-            Task {
-                await old.stopCapture()
-                await MainActor.run {
-                    guard self.binder.allBindings().contains(where: {
-                        $0.sourceId == id
-                    }) else { return }
-                    guard self.pipelines[id] == nil else { return }
-                    self.startPipeline(
-                        sourceId: id,
-                        displayID: displayID,
-                        virtualDisplayID: virtualID,
-                        plan: plan,
-                        bounceSiblings: false
-                    )
-                }
+            stopCaptureThenResume(
+                old,
+                sourceId: id,
+                oldVirtualDisplayID: virtualID
+            ) { decision in
+                guard decision.mayAcquire else { return }
+                self.startPipeline(
+                    sourceId: id,
+                    displayID: displayID,
+                    virtualDisplayID: virtualID,
+                    plan: plan,
+                    bounceSiblings: false
+                )
             }
         }
     }
@@ -564,12 +603,22 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         let capture = existing.capture
         existing.refresher?.stop()
         pipelines.removeValue(forKey: sourceId)
-        Task {
-            await capture.stopCapture()
-            await MainActor.run {
+        stopCaptureThenResume(
+            capture,
+            sourceId: sourceId,
+            oldVirtualDisplayID: existing.virtualDisplayID
+        ) { decision in
+            if decision.mayRemoveDisplay {
                 self.virtualDisplayManager.removeDisplay(key: sourceId.raw)
-                self.acquire(sourceId: sourceId, plan: plan)
             }
+            guard decision.mayAcquire else {
+                DuetooLog.log(
+                    "Skip upgrade re-acquire \(sourceId.raw) — " +
+                    "teardown or release happened mid-upgrade"
+                )
+                return
+            }
+            self.acquire(sourceId: sourceId, plan: plan)
         }
     }
 
@@ -577,7 +626,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         // Pending start first — may not be in pipelines yet (MatePad race).
         if let pending = pendingStarts.removeValue(forKey: sourceId) {
             pending.invalidatePendingStart()
-            Task { await pending.stopCapture() }
+            trackedStop(pending)
         }
         if let pipeline = pipelines.removeValue(forKey: sourceId) {
             pipeline.refresher?.stop()
@@ -585,9 +634,7 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             // Invalidate generation synchronously so in-flight setupAndStart
             // cannot bind/encode after release (MatePad Round 8).
             capture.invalidatePendingStart()
-            Task {
-                await capture.stopCapture()
-            }
+            trackedStop(capture)
         }
         // Always drop the virtual — mid-create release previously no-oped when
         // pipelines[] was empty, then create still started capture (Bean R7).
