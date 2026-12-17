@@ -174,4 +174,40 @@ class HostEventDispatcherTest {
         assertEquals(DevicePermission.CONTROL, sink.uis.last().permission)
         assertTrue(sink.sent.isEmpty())
     }
+
+    @Test
+    fun videoFollowedBySealedControlInOneChunkOpensBothInOrder() {
+        val fixture = ReadyClientFixture()
+        val sink = RecordingSink()
+        val dispatcher = HostEventDispatcher(fixture.machine, sink)
+        dispatcher.dispatch(listOf(HostStreamParser.Event.Handshake(config)))
+        val chunk = fixture.vidf(byteArrayOf(4, 5, 6)) +
+            fixture.sealedDaut(
+                AuthFrames.Type.PERMISSION_UPDATE,
+                byteArrayOf(DevicePermission.CONTROL.toByte())
+            )
+
+        val outcome = dispatcher.dispatch(HostStreamParser().append(chunk).events)
+
+        assertEquals(HostEventDispatcher.Outcome.CONTINUE, outcome)
+        assertEquals(1, sink.videos.size)
+        assertArrayEquals(byteArrayOf(4, 5, 6), sink.videos[0])
+        assertEquals(DevicePermission.CONTROL, fixture.machine.currentPermission)
+    }
+
+    @Test
+    fun videoFollowedByDisplayModeInOneChunkOpensBothInOrder() {
+        val fixture = ReadyClientFixture()
+        val sink = RecordingSink()
+        val dispatcher = HostEventDispatcher(fixture.machine, sink)
+        dispatcher.dispatch(listOf(HostStreamParser.Event.Handshake(config)))
+        val chunk = fixture.vidf(byteArrayOf(1)) +
+            fixture.sealedDaut(AuthFrames.Type.DISPLAY_MODE, byteArrayOf(1)) +
+            fixture.vidf(byteArrayOf(2))
+
+        dispatcher.dispatch(HostStreamParser().append(chunk).events)
+
+        assertEquals(2, sink.videos.size)
+        assertEquals(1, sink.uis.last().displayMode)
+    }
 }

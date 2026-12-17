@@ -67,4 +67,50 @@ class HostStreamParserTest {
         assertTrue(junk.controlFrames.isEmpty())
         assertTrue(junk.videoFrames.isEmpty())
     }
+
+    @Test
+    fun videoThenControlInOneChunkPreservesWireOrder() {
+        val fixture = ReadyClientFixture()
+        val chunk = fixture.vidf(byteArrayOf(1, 2, 3)) +
+            fixture.sealedDaut(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(1))
+
+        val events = HostStreamParser().append(chunk).events
+
+        assertEquals(2, events.size)
+        assertTrue(events[0] is HostStreamParser.Event.Video)
+        assertTrue(events[1] is HostStreamParser.Event.Control)
+    }
+
+    @Test
+    fun controlVideoControlHackKeepWireOrder() {
+        val fixture = ReadyClientFixture()
+        val hack = byteArrayOf(
+            0x48, 0x41, 0x43, 0x4B, 0x00, 0x03,
+            0x05, 0x00, 0x02, 0xD0.toByte(), 0x64, 0x1F, 0x3C
+        )
+        val chunk = fixture.sealedDaut(AuthFrames.Type.DISPLAY_MODE, byteArrayOf(1)) +
+            hack +
+            fixture.vidf(byteArrayOf(5)) +
+            fixture.sealedDaut(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(0))
+
+        val kinds = HostStreamParser().append(chunk).events.map { it::class.simpleName }
+
+        assertEquals(listOf("Control", "Handshake", "Video", "Control"), kinds)
+    }
+
+    @Test
+    fun orderSurvivesChunkSplitsInsideAFrame() {
+        val fixture = ReadyClientFixture()
+        val chunk = fixture.vidf(byteArrayOf(1, 2, 3)) +
+            fixture.sealedDaut(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(1))
+        val parser = HostStreamParser()
+
+        val events = parser.append(chunk.copyOfRange(0, 20)).events +
+            parser.append(chunk.copyOfRange(20, chunk.size)).events
+
+        assertEquals(
+            listOf("Video", "Control"),
+            events.map { it::class.simpleName }
+        )
+    }
 }
