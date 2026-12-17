@@ -13,11 +13,14 @@ class ControlMessageTest {
         for (row in ControlVectors.rows("messages")) {
             val name = row.getString("name")
             val message = ControlMessage(
-                row.getInt("flags"), row.getInt("capabilityId"), row.getInt("messageType"),
-                row.getLong("streamId"), row.hex("bodyHex")
+                row.getInt("flags"),
+                row.getInt("capabilityId"),
+                row.getInt("messageType"),
+                row.getLong("streamId"),
+                row.hex("bodyHex")
             )
             assertEquals(name, ControlMessageDecode.Message(message), ControlMessage.decode(row.hex("hex")))
-            if (row.getInt("flags") and 0xF0 == 0) {
+            if (row.hex("hex")[1].toInt() and 0xF0 == 0) {
                 assertArrayEquals(name, row.hex("hex"), message.encode())
             }
         }
@@ -80,8 +83,11 @@ class ControlMessageTest {
     @Test
     fun coreMessagesAreMustUnderstand() {
         val messages = listOf(
-            ControlMessage.ping(1), ControlMessage.pong(1), ControlMessage.credit(0, 1),
-            ControlMessage.streamReset(1, 1), ControlMessage.streamClose(1),
+            ControlMessage.ping(1),
+            ControlMessage.pong(1),
+            ControlMessage.credit(0, 1),
+            ControlMessage.streamReset(1, 1),
+            ControlMessage.streamClose(1),
             ControlMessage.error(1, 1, 1, 0, "")
         )
         for (message in messages) {
@@ -122,5 +128,16 @@ class ControlMessageTest {
         val message = ControlMessage.streamReset(5, 0x000A)
         assertEquals(0x000A, ControlCoreBody.code(message.body))
         assertNull(ControlCoreBody.code(byteArrayOf(1)))
+    }
+
+    @Test
+    fun messagesWithEqualContentAreEqualAndHashAlike() {
+        val a = ControlMessage(2, 0x10, 1, 5, byteArrayOf(1))
+        val b = ControlMessage(2, 0x10, 1, 5, byteArrayOf(1))
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a == ControlMessage(2, 0x10, 1, 5, byteArrayOf(2)))
+        assertFalse(a == ControlMessage(2, 0x10, 1, 6, byteArrayOf(1)))
+        assertFalse(a.equals("not a message"))
     }
 }

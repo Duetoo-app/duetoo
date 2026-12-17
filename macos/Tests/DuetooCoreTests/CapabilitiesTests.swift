@@ -181,16 +181,16 @@ final class CapabilitiesTests: XCTestCase {
     }
 
     func test_negotiationIsSymmetricAcrossRoleSwap() throws {
-        let a = CapsMessage(entries: [
+        let sendSide = CapsMessage(entries: [
             .core(),
             CapabilityEntry(id: 0x30, maxRevision: 2, roles: [.send], params: Data([1]))
         ])
-        let b = CapsMessage(entries: [
+        let receiveSide = CapsMessage(entries: [
             .core(),
             CapabilityEntry(id: 0x30, maxRevision: 1, roles: [.receive], params: Data([2]))
         ])
-        let fromA = try CapabilityNegotiator.negotiate(local: a, peer: b).get()
-        let fromB = try CapabilityNegotiator.negotiate(local: b, peer: a).get()
+        let fromA = try CapabilityNegotiator.negotiate(local: sendSide, peer: receiveSide).get()
+        let fromB = try CapabilityNegotiator.negotiate(local: receiveSide, peer: sendSide).get()
         XCTAssertEqual(fromA.capabilities[0x30]?.revision, 1)
         XCTAssertEqual(fromB.capabilities[0x30]?.revision, 1)
         XCTAssertEqual(fromA.capabilities[0x30]?.canSend, true)

@@ -229,9 +229,8 @@ public class GenerateControlV1 {
         bad.add(badRow("truncated-entry", cat(u8(1), u16(0x10), u8(1))));
         bad.add(badRow("truncated-params", cat(u8(1), u16(0x10), u8(1), u8(3), u8(4), u8(1))));
         bad.add(badRow("empty-body", NONE));
-        byte[] huge = u8(32);
-        for (int i = 0; i < 32; i++) huge = cat(huge, u16(0x100 + i), u8(1), u8(3), u8(16), new byte[16]);
-        bad.add(badRow("over-1024-bytes", huge));
+        bad.add(badRow("over-1024-bytes",
+            cat(u8(1), u16(0x10), u8(1), u8(3), u8(0), new byte[1100])));
         out.append("  \"capsMalformed\": [\n").append(String.join(",\n", bad)).append("\n  ],\n");
     }
 

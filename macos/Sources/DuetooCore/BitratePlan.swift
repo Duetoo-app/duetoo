@@ -48,9 +48,9 @@ public enum CodecNegotiation {
         hello.profiles.contains { $0.profile == StreamCodec.hevcProfileIdc }
     }
 
-    /// AVC profiles only (strips HEVC sentinel before Handshake.choose).
+    /// AVC profiles only (strips every sentinel before Handshake.choose).
     public static func avcProfiles(from hello: HelloMessage) -> [AvcProfile] {
-        hello.profiles.filter { $0.profile != StreamCodec.hevcProfileIdc }
+        CapabilityGate.avcProfiles(from: hello)
     }
 
     /// Prefer HEVC when both sides support it; else AVC.

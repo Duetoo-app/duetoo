@@ -23,7 +23,7 @@ final class ControlMessageTests: XCTestCase {
                 .message(message),
                 name
             )
-            if row.int("flags") & 0xF0 == 0 {
+            if row.hex("hex")[1] & 0xF0 == 0 {
                 XCTAssertEqual(message.encode(), row.hex("hex"), name)
             }
         }

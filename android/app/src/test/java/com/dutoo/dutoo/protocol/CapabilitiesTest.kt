@@ -13,7 +13,11 @@ import org.junit.Test
 
 class CapabilitiesTest {
     private fun hello(vararg profiles: Pair<Int, Int>) = HelloMessage(
-        3, 1280, 800, 240, profiles.map { AvcProfile(it.first, it.second) }
+        version = 3,
+        widthPx = 1280,
+        heightPx = 800,
+        densityDpi = 240,
+        profiles = profiles.map { AvcProfile(it.first, it.second) }
     )
 
     @Test
@@ -70,9 +74,15 @@ class CapabilitiesTest {
 
     @Test
     fun sessionKindIsCompanionOnlyForLevelOne() {
-        listOf(1 to SessionKind.COMPANION, 0 to SessionKind.DISPLAY, 2 to SessionKind.DISPLAY,
-            255 to SessionKind.DISPLAY).forEach { (level, expected) ->
-            assertEquals(expected, CapabilityGate.helloSessionKind(hello(100 to 31, 0x82 to level)))
+        val cases = mapOf(
+            1 to SessionKind.COMPANION,
+            0 to SessionKind.DISPLAY,
+            2 to SessionKind.DISPLAY,
+            255 to SessionKind.DISPLAY
+        )
+        cases.forEach { (level, expected) ->
+            val message = hello(100 to 31, 0x82 to level)
+            assertEquals(expected, CapabilityGate.helloSessionKind(message))
         }
         assertEquals(SessionKind.DISPLAY, CapabilityGate.helloSessionKind(hello(100 to 31)))
     }
@@ -99,7 +109,9 @@ class CapabilitiesTest {
             assertNotNull(name, decoded)
             val expected = row.getJSONArray("entries").objects().map {
                 CapabilityEntry(
-                    it.getInt("id"), it.getInt("maxRevision"), it.getInt("roles"),
+                    it.getInt("id"),
+                    it.getInt("maxRevision"),
+                    it.getInt("roles"),
                     it.hex("paramsHex")
                 )
             }
@@ -145,7 +157,8 @@ class CapabilitiesTest {
             if (!row.isNull("failure")) {
                 assertTrue(name, result is NegotiationResult.Failed)
                 assertEquals(
-                    name, row.getString("failure"),
+                    name,
+                    row.getString("failure"),
                     (result as NegotiationResult.Failed).reason.label
                 )
                 continue
@@ -208,5 +221,15 @@ class CapabilitiesTest {
         val caps = CapsMessage(listOf(CapabilityEntry.core(), CapabilityEntry(0x11, 1, 3, ByteArray(0))))
         val decoded = CapsMessage.decode(caps.encode()!!)
         assertEquals(caps, decoded)
+    }
+
+    @Test
+    fun entriesWithEqualContentAreEqualAndHashAlike() {
+        val a = CapabilityEntry(16, 1, 3, byteArrayOf(1, 2))
+        val b = CapabilityEntry(16, 1, 3, byteArrayOf(1, 2))
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertFalse(a == CapabilityEntry(16, 1, 3, byteArrayOf(1, 3)))
+        assertFalse(a.equals("not an entry"))
     }
 }

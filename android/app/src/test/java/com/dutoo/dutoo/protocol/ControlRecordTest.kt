@@ -9,8 +9,18 @@ import java.nio.ByteBuffer
 
 class ControlRecordTest {
     private fun state(isHost: Boolean) = TransportCrypto.SessionCryptoState(
-        ControlVectors.schedule(), isHost, ByteArray(32) to ByteArray(32)
+        ControlVectors.schedule(),
+        isHost,
+        ByteArray(32) to ByteArray(32)
     )
+
+    private val otherKinds = listOf(
+        EncryptedRecordKind.VIDEO,
+        EncryptedRecordKind.TOUCH,
+        EncryptedRecordKind.CONTROL
+    )
+
+    private fun nonceAt(bytes: ByteArray, offset: Int) = bytes.copyOfRange(offset, offset + 12)
 
     private fun record(length: Int, payload: Int): ByteArray =
         "CTRL".toByteArray() + ByteBuffer.allocate(4).putInt(length).array() + ByteArray(payload)
@@ -72,8 +82,7 @@ class ControlRecordTest {
             val wire = row.hex("wireHex")
             val plain = when (row.getString("kind")) {
                 "VIDF" -> {
-                    val d = EncryptedRecord.decode(wire) as EncryptedRecord.Decode.Video
-                    device.open(EncryptedRecordKind.VIDEO, d.nonce, d.ciphertextAndTag)
+                    device.open(EncryptedRecordKind.VIDEO, nonceAt(wire, 8), wire.copyOfRange(20, wire.size))
                 }
                 "CTRL" -> {
                     val d = ControlRecord.decode(wire) as ControlRecord.Decode.Record
@@ -81,8 +90,12 @@ class ControlRecordTest {
                 }
                 else -> {
                     val frame = (AuthFrames.decode(wire) as AuthFrames.Decode.Ok).frame
-                    val sealed = EncryptedRecord.decodeSealedDautPayload(frame.payload)!!
-                    device.open(EncryptedRecordKind.CONTROL, sealed.first, sealed.second, frame.type)
+                    device.open(
+                        EncryptedRecordKind.CONTROL,
+                        nonceAt(frame.payload, 0),
+                        frame.payload.copyOfRange(12, frame.payload.size),
+                        frame.type
+                    )
                 }
             }
             assertArrayEquals(name, row.hex("plaintextHex"), plain)
@@ -104,8 +117,7 @@ class ControlRecordTest {
         for (row in ControlVectors.rows("deviceToHost")) {
             val wire = row.hex("wireHex")
             if (row.getString("kind") == "ETCH") {
-                val d = EncryptedRecord.decode(wire) as EncryptedRecord.Decode.Touch
-                host.open(EncryptedRecordKind.TOUCH, d.nonce, d.ciphertextAndTag)
+                host.open(EncryptedRecordKind.TOUCH, nonceAt(wire, 6), wire.copyOfRange(18, wire.size))
             } else {
                 val d = ControlRecord.decode(wire) as ControlRecord.Decode.Record
                 val plain = host.open(EncryptedRecordKind.CTRL, d.nonce, d.ciphertextAndTag)
@@ -116,9 +128,7 @@ class ControlRecordTest {
 
     @Test
     fun ctrlRecordDoesNotOpenAsAnyOtherKind() {
-        for (other in listOf(
-            EncryptedRecordKind.VIDEO, EncryptedRecordKind.TOUCH, EncryptedRecordKind.CONTROL
-        )) {
+        for (other in otherKinds) {
             val (nonce, ct) = state(true).seal(EncryptedRecordKind.CTRL, byteArrayOf(1, 2, 3))
             assertThrows(Exception::class.java) { state(false).open(other, nonce, ct) }
         }
@@ -126,9 +136,7 @@ class ControlRecordTest {
 
     @Test
     fun otherKindsDoNotOpenAsCtrl() {
-        for (kind in listOf(
-            EncryptedRecordKind.VIDEO, EncryptedRecordKind.TOUCH, EncryptedRecordKind.CONTROL
-        )) {
+        for (kind in otherKinds) {
             val (nonce, ct) = state(true).seal(kind, byteArrayOf(1, 2, 3))
             assertThrows(Exception::class.java) {
                 state(false).open(EncryptedRecordKind.CTRL, nonce, ct)
