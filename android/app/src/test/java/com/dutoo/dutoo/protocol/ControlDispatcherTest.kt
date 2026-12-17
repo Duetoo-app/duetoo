@@ -86,9 +86,8 @@ class ControlDispatcherTest {
             CapabilityEntry.core(),
             CapabilityEntry(0x10, 1, CapabilityRoles.ALL, byteArrayOf(1, 2))
         ) + entries
-        return ControlMessage(
-            ControlFlags.MUST_UNDERSTAND, 1, 1, 0, CapsMessage(all).encode()!!
-        ).encode()
+        val body = CapsMessage(all).encode()!!
+        return ControlMessage(ControlFlags.MUST_UNDERSTAND, 1, 1, 0, body).encode()
     }
 
     private fun readyHost(
@@ -109,7 +108,8 @@ class ControlDispatcherTest {
     @Test
     fun registryDeniesByDefaultAndAlwaysAllowsCore() {
         val empty = ControlPolicyRegistry()
-        assertTrue(empty.allows(ControlCapabilityId.CORE, ControlPolicyDirection.INBOUND, deviceId, DevicePermission.VIEW_ONLY))
+        val inbound = ControlPolicyDirection.INBOUND
+        assertTrue(empty.allows(ControlCapabilityId.CORE, inbound, deviceId, DevicePermission.VIEW_ONLY))
         assertTrue(!empty.allows(0x10, ControlPolicyDirection.INBOUND, deviceId, DevicePermission.CONTROL))
         assertTrue(registry.allows(0x10, ControlPolicyDirection.OUTBOUND, deviceId, DevicePermission.VIEW_ONLY))
         assertEquals(ControlPolicyDirection.OUTBOUND, policy.seen.last().first)
@@ -146,6 +146,7 @@ class ControlDispatcherTest {
     @Test
     fun inboundMessagesRouteToTheirHandlerOnly() {
         val other = RecordingHandler(0x11)
+        registry.register(0x11, TogglePolicy())
         val dispatcher = readyHost(
             extra = listOf(other),
             peer = listOf(CapabilityEntry(0x11, 1, CapabilityRoles.ALL))
@@ -153,6 +154,16 @@ class ControlDispatcherTest {
         dispatcher.receive(msg(0x11, 3, body = byteArrayOf(1)))
         assertEquals(1, other.handled.size)
         assertTrue(handler.handled.isEmpty())
+    }
+
+    @Test
+    fun peerPongAndErrorAreAbsorbedWithoutReachingHandlers() {
+        val dispatcher = readyHost()
+        dispatcher.receive(ControlMessage.pong(1).encode())
+        dispatcher.receive(ControlMessage.error(ControlErrorCode.CANCELLED_BY_USER, 0x10, 1, 0, "").encode())
+        assertTrue(handler.handled.isEmpty())
+        assertTrue(dispatcher.drainOutbound().isEmpty())
+        assertEquals(ControlChannelState.Ready, dispatcher.channelState)
     }
 
     @Test
@@ -300,6 +311,24 @@ class ControlDispatcherTest {
         dispatcher.sessionDidClose()
         assertEquals(listOf<ControlCloseReason>(ControlCloseReason.Revoked), handler.closes)
         assertEquals(ControlErrorCode.PERMISSION_REVOKED, handler.resets.last().second)
+    }
+
+    @Test
+    fun everyCloseReasonIsDeliveredAsGiven() {
+        val reasons = listOf(
+            ControlCloseReason.UserDisconnect,
+            ControlCloseReason.PeerEnded,
+            ControlCloseReason.ConnectionLost,
+            ControlCloseReason.CryptoFailure
+        )
+        reasons.forEach { reason ->
+            handler = RecordingHandler(0x10)
+            registry.register(0x10, policy)
+            val dispatcher = readyHost()
+            dispatcher.sessionWillClose(reason)
+            dispatcher.sessionDidClose()
+            assertEquals(listOf<ControlCloseReason>(reason), handler.closes)
+        }
     }
 
     @Test

@@ -56,21 +56,8 @@ private class ScenarioRun(scenario: JSONObject) {
             "send" -> lines.add(render(channel.send(message(step), now)))
             "tick" -> channel.tick(now)
             "ping" -> channel.sendPing(step.getLong("token"))
-            "alloc" -> lines.add("id ${channel.allocateStreamId()}")
-            "consumed" -> channel.consumed(step.getLong("stream"), step.getLong("bytes"))
-            "grant" -> channel.grantCredit(step.getLong("stream"), step.getLong("bytes"))
-            "closeStream" -> channel.closeStream(step.getLong("stream"))
-            "reset" -> channel.resetStream(step.getLong("stream"), step.getInt("code"))
-            "resetCapability" -> channel.resetStreams(step.getInt("cap"), step.getInt("code"))
             "policy" -> denied = step.getJSONArray("deny").ints().toSet()
-            "streamClass" -> lines.add(
-                when (channel.streamIsRealtime(step.getLong("stream"))) {
-                    true -> "realtime"
-                    false -> "normal"
-                    null -> "none"
-                }
-            )
-            else -> error("unknown op in $label")
+            else -> lines.addAll(performStreamOp(step, label))
         }
         lines += channel.drain().map(::render)
         val expected = if (step.has("expect")) step.getJSONArray("expect").strings() else emptyList()
@@ -78,6 +65,31 @@ private class ScenarioRun(scenario: JSONObject) {
         if (step.has("violations")) {
             assertEquals(label, step.getInt("violations"), channel.violationCount(now))
         }
+    }
+
+    private fun performStreamOp(step: JSONObject, label: String): List<String> {
+        val stream = if (step.has("stream")) step.getLong("stream") else 0L
+        return when (step.getString("op")) {
+            "alloc" -> listOf("id ${channel.allocateStreamId()}")
+            "consumed" -> unit { channel.consumed(stream, step.getLong("bytes")) }
+            "grant" -> unit { channel.grantCredit(stream, step.getLong("bytes")) }
+            "closeStream" -> unit { channel.closeStream(stream) }
+            "reset" -> unit { channel.resetStream(stream, step.getInt("code")) }
+            "resetCapability" -> unit { channel.resetStreams(step.getInt("cap"), step.getInt("code")) }
+            "streamClass" -> listOf(
+                when (channel.streamIsRealtime(stream)) {
+                    true -> "realtime"
+                    false -> "normal"
+                    null -> "none"
+                }
+            )
+            else -> error("unknown op in $label")
+        }
+    }
+
+    private fun unit(block: () -> Unit): List<String> {
+        block()
+        return emptyList()
     }
 
     private fun message(step: JSONObject): ControlMessage {
