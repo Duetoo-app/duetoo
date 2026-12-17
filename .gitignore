@@ -35,3 +35,6 @@ brand/derived/*-tmp*.png
 
 # Local CI scratch
 **/.build-warnings/
+
+# LLVM coverage raw profiles
+*.profraw
