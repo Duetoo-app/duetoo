@@ -52,6 +52,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let pairingPolicy = PairingPolicy()
     private let incomingPolicy = IncomingRequestPolicy()
     private let deviceDenylist = DeviceDenylist()
+    /// Spec 020 §4.12 — one hook for every feature that keeps per-device consent.
+    private let trustChanges = TrustChangeBroadcaster(
+        onSlowObserver: { name, _, elapsed in
+            DuetooLog.log("trust: slow observer \(name) took \(elapsed / 1_000_000) ms")
+        }
+    )
+    private let trustLogObserver = TrustChangeLogObserver { DuetooLog.log($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
@@ -194,11 +201,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func startNetworkServer() {
+        trustChanges.register(trustLogObserver, name: "log")
         let server = NetworkServer(
             port: 7100,
             policy: pairingPolicy,
             incomingPolicy: incomingPolicy,
-            denylist: deviceDenylist
+            denylist: deviceDenylist,
+            trustChanges: trustChanges
         )
         wireNetworkServer(server)
         server.start()
