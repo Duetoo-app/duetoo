@@ -34,9 +34,6 @@ sealed interface SessionEndReason {
     /** No observer and no lease for the grace period (screen off, app left). */
     object DetachedGrace : SessionEndReason
 
-    /** A newer [SessionHolder.connect] to another endpoint replaced the session. */
-    object Replaced : SessionEndReason
-
     /** The transport finished without an error (EOF or host-ended session). */
     object HostClosed : SessionEndReason
 
@@ -79,13 +76,13 @@ interface SessionObserver {
     fun onEnded(reason: SessionEndReason)
 }
 
-/** The socket plus auth machine behind a session; [NetworkClient] in production. */
+/** The socket plus auth machine behind a session; a [NetworkClient] adapter in production. */
 interface SessionTransport {
     suspend fun connect(
         hello: HelloMessage,
         onConfigured: (HandshakeReply.Config) -> Unit,
         onVideoFrame: (ByteArray) -> Unit,
-        onPairingUi: (PairingUiState) -> Unit = {}
+        onPairingUi: (PairingUiState) -> Unit
     )
 
     fun disconnect()
@@ -114,3 +111,12 @@ interface SessionLease {
 
     fun release()
 }
+
+/** The endpoint of a live session, or null when idle or ended. */
+val SessionState.liveEndpoint: SessionEndpoint?
+    get() = when (this) {
+        is SessionState.Connecting -> endpoint
+        is SessionState.Authenticating -> endpoint
+        is SessionState.Streaming -> endpoint
+        SessionState.Idle, is SessionState.Ended -> null
+    }

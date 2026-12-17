@@ -16,15 +16,13 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
-import com.dutoo.dutoo.protocol.NetworkClients
 import com.dutoo.dutoo.protocol.PairingUiState
-import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.google.android.material.button.MaterialButton
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -50,7 +48,10 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var pairingCountdownText: TextView
     private lateinit var pairingCancelButton: MaterialButton
 
-    private var networkClient: NetworkClient? = null
+    private val sessionHolder: SessionHolder by lazy { AppSessionHolder.get(this) }
+    private val sessionObserver = DisplaySessionObserver()
+    private var sessionRequested = false
+    private var observerAttached = false
     private var videoDecoder: VideoDecoder? = null
     private var touchHandler: TouchHandler? = null
     private val touchGesturePolicy = TouchGesturePolicy()
@@ -59,7 +60,7 @@ class DisplayActivity : AppCompatActivity() {
     private var hadFingerDown = false
 
     private var host: String = ""
-    private var scannedQr: QrPairingPayload? = null
+    private var qrUri: String? = null
     private var videoWidth = 0
     private var videoHeight = 0
 
@@ -91,13 +92,18 @@ class DisplayActivity : AppCompatActivity() {
         host = intent.getStringExtra(EXTRA_HOST)
             ?: intent.getStringExtra("host")
             ?: ""
-        val qrUri = intent.getStringExtra(EXTRA_QR_URI)
-        if (!qrUri.isNullOrBlank()) {
-            scannedQr = QrPairingPayload.parse(qrUri).getOrNull()
-        }
+        qrUri = intent.getStringExtra(EXTRA_QR_URI)?.takeIf { it.isNotBlank() }
 
         initViews()
-        startStreaming()
+        // A recreated Activity (rotation, system kill) re-attaches to the
+        // session the holder already owns; only a fresh launch connects.
+        sessionRequested = savedInstanceState != null
+        if (savedInstanceState == null) startStreaming()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (sessionRequested) attachObserver()
     }
 
     private fun initViews() {
@@ -119,9 +125,11 @@ class DisplayActivity : AppCompatActivity() {
         updateViewOnlyChip(true)
 
         disconnectButton.setOnClickListener {
+            sessionHolder.disconnect()
             finish()
         }
         pairingCancelButton.setOnClickListener {
+            sessionHolder.disconnect()
             finish()
         }
 
@@ -162,71 +170,67 @@ class DisplayActivity : AppCompatActivity() {
 
     private fun startStreaming() {
         lifecycleScope.launch {
-            try {
-                // Production path on IO: Keystore ensureKey stays off the main thread.
-                val client = withContext(Dispatchers.IO) {
-                    NetworkClients.production(
-                        host,
-                        this@DisplayActivity,
-                        scannedQr = scannedQr
-                    )
-                }
-                networkClient = client
+            val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
+            sessionHolder.connect(SessionEndpoint(host, qrUri), hello)
+            sessionRequested = true
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) attachObserver()
+        }
+    }
 
-                val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
-                client.connect(
-                    hello = hello,
-                    onConfigured = { config ->
-                        runOnUiThread {
-                            videoWidth = config.widthPx
-                            videoHeight = config.heightPx
-                            negotiatedHevc =
-                                config.profile == StreamCodecIds.HEVC_PROFILE_IDC
-                            streamConfigured = true
-                            statusText.text = getString(R.string.connected)
-                            applyFit()
-                            // FR-096: after HACK, show waiting overlay if no VIDF in 700 ms.
-                            scheduleWaitingForStreamOverlay()
-                        }
-                    },
-                    onVideoFrame = { videoData ->
-                        if (!receivedVideoFrame) {
-                            receivedVideoFrame = true
-                            runOnUiThread {
-                                waitingOverlayJob?.cancel()
-                                waitingGroup.visibility = View.GONE
-                            }
-                        }
-                        videoDecoder?.decode(videoData)
-                    },
-                    onPairingUi = { ui ->
-                        runOnUiThread { applyPairingUi(ui) }
-                    }
-                )
+    private fun attachObserver() {
+        if (observerAttached) return
+        observerAttached = true
+        sessionHolder.attach(sessionObserver)
+    }
 
-                runOnUiThread {
-                    Toast.makeText(
-                        this@DisplayActivity,
-                        getString(R.string.disconnected_from_host),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    finish()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                runOnUiThread {
-                    waitingGroup.visibility = View.GONE
-                    pairingOverlay.visibility = View.GONE
-                    Toast.makeText(
-                        this@DisplayActivity,
-                        "Streaming failed: ${e.message}",
-                        Toast.LENGTH_LONG
-                    ).show()
-                    finish()
-                }
+    private inner class DisplaySessionObserver : SessionObserver {
+        override fun onPairingUi(ui: PairingUiState) {
+            runOnUiThread { applyPairingUi(ui) }
+        }
+
+        override fun onConfigured(config: HandshakeReply.Config) {
+            runOnUiThread {
+                videoWidth = config.widthPx
+                videoHeight = config.heightPx
+                negotiatedHevc = config.profile == StreamCodecIds.HEVC_PROFILE_IDC
+                streamConfigured = true
+                statusText.text = getString(R.string.connected)
+                applyFit()
+                // FR-096: after HACK, show waiting overlay if no VIDF in 700 ms.
+                scheduleWaitingForStreamOverlay()
             }
         }
+
+        override fun onVideoFrame(frame: ByteArray) {
+            if (!receivedVideoFrame) {
+                receivedVideoFrame = true
+                runOnUiThread {
+                    waitingOverlayJob?.cancel()
+                    waitingGroup.visibility = View.GONE
+                }
+            }
+            videoDecoder?.decode(frame)
+        }
+
+        override fun onEnded(reason: SessionEndReason) {
+            runOnUiThread { showSessionEnded(reason) }
+        }
+    }
+
+    private fun showSessionEnded(reason: SessionEndReason) {
+        val message = when (reason) {
+            SessionEndReason.UserDisconnect, SessionEndReason.UiDismissed -> return
+            is SessionEndReason.Failure -> {
+                waitingGroup.visibility = View.GONE
+                pairingOverlay.visibility = View.GONE
+                "Streaming failed: ${reason.message}"
+            }
+            SessionEndReason.HostClosed, SessionEndReason.DetachedGrace ->
+                getString(R.string.disconnected_from_host)
+        }
+        val length = if (reason is SessionEndReason.Failure) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        Toast.makeText(this, message, length).show()
+        finish()
     }
 
     private fun applyPairingUi(ui: PairingUiState) {
@@ -506,7 +510,7 @@ class DisplayActivity : AppCompatActivity() {
                     continue
                 }
                 for (next in batch) {
-                    networkClient?.writeTouch(next)
+                    sessionHolder.writeTouch(next)
                 }
             }
         }
@@ -533,27 +537,24 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = isFinishing,
-                isDestroyed = false,
-                isChangingConfigurations = isChangingConfigurations
-            )
-        ) {
-            networkClient?.disconnect()
-        }
+        detachObserver()
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = isFinishing,
-                isDestroyed = true,
-                isChangingConfigurations = isChangingConfigurations
-            )
-        ) {
-            networkClient?.disconnect()
-        }
+        detachObserver()
         videoDecoder?.release()
+    }
+
+    private fun detachObserver() {
+        val dismissed = ReceiverExitPolicy.uiDismissed(
+            isFinishing = isFinishing,
+            isTaskRemoved = false
+        )
+        if (observerAttached || dismissed) {
+            observerAttached = false
+            sessionHolder.detach(sessionObserver, dismissed)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {

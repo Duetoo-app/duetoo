@@ -82,7 +82,18 @@
             "com.dutoo.dutoo.protocol.TrafficKeySchedule*",
             "com.dutoo.dutoo.protocol.TransportDirection*",
             "com.dutoo.dutoo.protocol.EncryptedRecordKind*",
-            "com.dutoo.dutoo.protocol.DiscoveredHost*"
+            "com.dutoo.dutoo.protocol.DiscoveredHost*",
+            "com.dutoo.dutoo.ReceiverExitPolicy*",
+            "com.dutoo.dutoo.SessionHolder*",
+            "com.dutoo.dutoo.SessionLease*",
+            "com.dutoo.dutoo.SessionCloseCause*",
+            "com.dutoo.dutoo.SessionState*",
+            "com.dutoo.dutoo.SessionEndReason*",
+            "com.dutoo.dutoo.SessionEndpoint*",
+            "com.dutoo.dutoo.SessionObserver*",
+            "com.dutoo.dutoo.SessionTransport*",
+            "com.dutoo.dutoo.SessionClock*",
+            "com.dutoo.dutoo.SessionScheduler*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -108,6 +119,10 @@
             "**/protocol/SavedHostsPresenter.kt",
             "**/protocol/DiscoveredHost.kt",
             "**/protocol/TransportCrypto.kt",
+            "**/ReceiverExitPolicy.kt",
+            "**/SessionHolder.kt",
+            "**/SessionLeasePolicy.kt",
+            "**/SessionModels.kt",
             "**/protocol/fixtures/**",
             "protocol/fixtures/**"
           ],

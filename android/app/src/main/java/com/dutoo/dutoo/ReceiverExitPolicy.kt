@@ -1,22 +1,14 @@
 package com.dutoo.dutoo
 
 /**
- * Decides whether a receiver lifecycle event should close the Mac socket.
- * Destroy always closes — Activity recreation must not leak the old socket
- * (manifest only handles a subset of configChanges).
+ * Maps display-screen lifecycle to the session lease model (Spec 011, Spec 020).
+ *
+ * The session lives in [SessionHolder], not in the Activity, so destroying the
+ * Activity without finishing it (rotation, uiMode, density, locale, system
+ * kill) is only a transient detach. Only a dismissed screen can end the
+ * session at once, and only when no other lease holds it.
  */
 object ReceiverExitPolicy {
-    fun shouldCloseSocket(
-        isFinishing: Boolean,
-        isDestroyed: Boolean,
-        isTaskRemoved: Boolean = false,
-        @Suppress("UNUSED_PARAMETER") isChangingConfigurations: Boolean = false
-    ): Boolean {
-        // isChangingConfigurations is intentionally ignored: onDestroy must
-        // always close so a recreated Activity does not leave a second socket.
-        if (isDestroyed) return true
-        return isFinishing || isTaskRemoved
-    }
-
-    fun uiDismissed(isFinishing: Boolean, isTaskRemoved: Boolean): Boolean = false
+    fun uiDismissed(isFinishing: Boolean, isTaskRemoved: Boolean): Boolean =
+        isFinishing || isTaskRemoved
 }

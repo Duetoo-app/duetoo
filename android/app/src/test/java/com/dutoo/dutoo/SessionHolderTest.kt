@@ -27,6 +27,7 @@ class SessionHolderTest {
     private val time = FakeTime()
     private val transports = mutableListOf<FakeTransport>()
     private var createFailure: Throwable? = null
+    private var factoryGate: CompletableDeferred<Unit>? = null
     private lateinit var holder: SessionHolder
 
     private val endpoint = SessionEndpoint("192.168.1.20:7100")
@@ -38,6 +39,7 @@ class SessionHolderTest {
         holder = SessionHolder(
             scope = scope,
             transportFactory = { _ ->
+                factoryGate?.await()
                 createFailure?.let { throw it }
                 FakeTransport().also { transports += it }
             },
@@ -174,6 +176,41 @@ class SessionHolderTest {
         // The replaced transport finishing late must not end the new session.
         first.finish()
         assertEquals(SessionState.Connecting(other), holder.state)
+    }
+
+    @Test
+    fun transportCreatedAfterTheSessionWasEndedIsDiscarded() {
+        val gate = CompletableDeferred<Unit>()
+        factoryGate = gate
+        holder.connect(endpoint, hello)
+        holder.disconnect()
+        assertTrue(transports.isEmpty())
+        gate.complete(Unit)
+        val late = transports.single()
+        assertEquals(1, late.disconnects.get())
+        assertEquals(SessionState.Ended(SessionEndReason.UserDisconnect), holder.state)
+    }
+
+    @Test
+    fun transportCreatedAfterAReplacementIsDiscarded() {
+        val gate = CompletableDeferred<Unit>()
+        factoryGate = gate
+        holder.connect(endpoint, hello)
+        val other = SessionEndpoint("192.168.1.99:7100")
+        holder.connect(other, hello)
+        gate.complete(Unit)
+        assertEquals(2, transports.size)
+        assertEquals(SessionState.Connecting(other), holder.state)
+        assertEquals(1, transports[0].disconnects.get())
+        assertEquals(0, transports[1].disconnects.get())
+    }
+
+    @Test
+    fun cancellingTheHolderScopeDoesNotReportAFailure() {
+        factoryGate = CompletableDeferred()
+        holder.connect(endpoint, hello)
+        scope.cancel()
+        assertEquals(SessionState.Connecting(endpoint), holder.state)
     }
 
     @Test
@@ -314,6 +351,34 @@ class SessionHolderTest {
         assertEquals(0, transport.disconnects.get())
         transport.frame(byteArrayOf(9))
         assertEquals(1, current.frames.size)
+    }
+
+    @Test
+    fun dismissalAfterATransientDetachClosesAtOnce() {
+        // Swiping the task away from Recents destroys an already-stopped screen.
+        val observer = RecordingObserver()
+        val transport = streaming(observer)
+        holder.detach(observer, dismissed = false)
+        holder.detach(observer, dismissed = true)
+        assertEquals(1, transport.disconnects.get())
+        assertEquals(SessionState.Ended(SessionEndReason.UiDismissed), holder.state)
+    }
+
+    @Test
+    fun failedPairingUiDoesNotRewriteTheStreamingState() {
+        val transport = streaming()
+        transport.pairingUi(
+            PairingUiState(
+                state = ClientAuthState.Failed,
+                message = "Disconnected",
+                permission = DevicePermission.CONTROL,
+                displayMode = AuthFrames.DisplayMode.EXTEND
+            )
+        )
+        assertEquals(
+            SessionState.Streaming(endpoint, config, DevicePermission.VIEW_ONLY, null),
+            holder.state
+        )
     }
 
     @Test

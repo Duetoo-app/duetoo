@@ -23,11 +23,14 @@ class ProductionAuthStoresTest {
 
     @Test
     fun productionCallSites_useNetworkClientsFactory() {
-        val displayText = readMainSource("DisplayActivity.kt")
+        // Spec 020 S0: the display session is created by the process-scoped
+        // holder, so its production wiring replaces DisplayActivity's.
+        val displayText = readMainSource("AppSessionHolder.kt")
+        val displayActivityText = readMainSource("DisplayActivity.kt")
         val mainText = readMainSource("MainActivity.kt")
 
         assertTrue(
-            "DisplayActivity must construct via NetworkClients.production",
+            "AppSessionHolder must construct via NetworkClients.production",
             displayText.contains("NetworkClients.production(")
         )
         assertTrue(
@@ -35,7 +38,7 @@ class ProductionAuthStoresTest {
             mainText.contains("NetworkClients.production(")
         )
         assertTrue(
-            "DisplayActivity must not construct SoftDeviceKeyStore",
+            "AppSessionHolder must not construct SoftDeviceKeyStore",
             !displayText.contains("SoftDeviceKeyStore")
         )
         assertTrue(
@@ -43,8 +46,12 @@ class ProductionAuthStoresTest {
             !mainText.contains("SoftDeviceKeyStore")
         )
         assertTrue(
-            "DisplayActivity must not call NetworkClient(host) directly",
+            "AppSessionHolder must not call NetworkClient(host) directly",
             !Regex("""NetworkClient\s*\(\s*host""").containsMatchIn(displayText)
+        )
+        assertTrue(
+            "DisplayActivity must not build clients; the session holder owns them",
+            !displayActivityText.contains("NetworkClient")
         )
         assertTrue(
             "MainActivity must not call NetworkClient(host) directly",

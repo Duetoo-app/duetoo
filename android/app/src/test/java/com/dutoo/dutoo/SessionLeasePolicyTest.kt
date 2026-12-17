@@ -155,4 +155,25 @@ class SessionLeasePolicyTest {
             )
         )
     }
+
+    @Test
+    fun everyCloseCauseMapsToAnEndReason() {
+        assertEquals(SessionEndReason.UserDisconnect, SessionCloseCause.UserDisconnect.endReason)
+        assertEquals(SessionEndReason.UiDismissed, SessionCloseCause.UiDismissed.endReason)
+        assertEquals(SessionEndReason.DetachedGrace, SessionCloseCause.DetachedGrace.endReason)
+        assertEquals(SessionEndReason.HostClosed, SessionCloseCause.HostEnded.endReason)
+        assertEquals(SessionEndReason.HostClosed, SessionCloseCause.Revoked.endReason)
+    }
+
+    @Test
+    fun liveEndpointIsPresentOnlyWhileTheSessionIsLive() {
+        val endpoint = SessionEndpoint("10.0.0.2:7100")
+        val config = HandshakeReply.Config(1, 1, 100, 31, 60)
+        val ui = com.dutoo.dutoo.protocol.PairingUiState()
+        assertEquals(endpoint, SessionState.Connecting(endpoint).liveEndpoint)
+        assertEquals(endpoint, SessionState.Authenticating(endpoint, ui).liveEndpoint)
+        assertEquals(endpoint, SessionState.Streaming(endpoint, config, 0, null).liveEndpoint)
+        assertEquals(null, SessionState.Idle.liveEndpoint)
+        assertEquals(null, SessionState.Ended(SessionEndReason.HostClosed).liveEndpoint)
+    }
 }
