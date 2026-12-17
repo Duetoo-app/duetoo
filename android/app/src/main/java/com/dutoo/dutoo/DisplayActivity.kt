@@ -18,6 +18,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.dutoo.dutoo.protocol.AuthFrames
+import com.dutoo.dutoo.protocol.CapabilityGate
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.NetworkClients
@@ -358,6 +359,7 @@ class DisplayActivity : AppCompatActivity() {
         val profiles = AvcCapabilities.decoderProfiles().toMutableList()
         HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
             ?.let { profiles.add(it) }
+        profiles.add(CapabilityGate.controlEntry())
         return HelloMessage(
             version = 3,
             widthPx = metrics.widthPixels,

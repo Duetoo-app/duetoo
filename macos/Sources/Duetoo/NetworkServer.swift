@@ -726,6 +726,7 @@ class NetworkServer {
         connections.removeValue(forKey: key)
         if let session = sessions.removeValue(forKey: key) {
             policy.clearPending(session: session.sessionToken)
+            session.transportDidClose()
         }
         receiverIDs.removeValue(forKey: key)
         pendingSendStarted.removeValue(forKey: key)
@@ -858,6 +859,8 @@ class NetworkServer {
                 DuetooLog.log(message)
             case .closed:
                 notifyDeviceList()
+            case .controlStateChanged(let state):
+                DuetooLog.log("control channel \(state)")
             }
         }
         if !result.touches.isEmpty {

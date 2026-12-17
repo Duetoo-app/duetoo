@@ -85,4 +85,14 @@ class SerializedRecordWriterTest {
     fun writeAllWithoutAStreamIsANoOp() {
         SerializedRecordWriter { null }.writeAll(listOf(byteArrayOf(1)))
     }
+
+    @Test
+    fun writeFramesWritesTheBatchInOrderAndSkipsEmptyOrClosedStreams() {
+        val out = ByteArrayOutputStream()
+        val writer = SerializedRecordWriter { out }
+        assertFalse(writer.writeFrames { emptyList() })
+        assertTrue(writer.writeFrames { listOf(byteArrayOf(1), byteArrayOf(2, 3)) })
+        assertArrayEquals(byteArrayOf(1, 2, 3), out.toByteArray())
+        assertFalse(SerializedRecordWriter { null }.writeFrames { listOf(byteArrayOf(9)) })
+    }
 }

@@ -4,7 +4,7 @@ import com.dutoo.dutoo.Handshake
 import com.dutoo.dutoo.HandshakeReply
 
 /**
- * Demux VIDF, DAUT, HACK and HERR from one TCP byte stream.
+ * Demux VIDF, DAUT, CTRL, HACK and HERR from one TCP byte stream.
  * Bad magic is skipped one byte at a time.
  */
 class HostStreamParser {
@@ -14,6 +14,7 @@ class HostStreamParser {
     sealed interface Event {
         class Video(val payload: ByteArray) : Event
         class Control(val frame: AuthFrames.Frame) : Event
+        class Ctrl(val nonce: ByteArray, val ciphertextAndTag: ByteArray) : Event
         class Handshake(val reply: HandshakeReply) : Event
     }
 
@@ -55,6 +56,16 @@ class HostStreamParser {
                         }
                         is AuthFrames.Decode.Ok -> {
                             events.add(Event.Control(decoded.frame))
+                            data = data.copyOfRange(decoded.consumed, data.size)
+                        }
+                    }
+                }
+                ControlRecord.MAGIC -> {
+                    when (val decoded = ControlRecord.decode(data)) {
+                        ControlRecord.Decode.NeedMore -> break
+                        ControlRecord.Decode.Reject -> data = data.copyOfRange(1, data.size)
+                        is ControlRecord.Decode.Record -> {
+                            events.add(Event.Ctrl(decoded.nonce, decoded.ciphertextAndTag))
                             data = data.copyOfRange(decoded.consumed, data.size)
                         }
                     }

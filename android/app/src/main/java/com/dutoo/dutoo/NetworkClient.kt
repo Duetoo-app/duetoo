@@ -3,6 +3,9 @@ package com.dutoo.dutoo
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
+import com.dutoo.dutoo.protocol.ControlMessage
+import com.dutoo.dutoo.protocol.ControlSendResult
+import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostEventDispatcher
@@ -132,6 +135,10 @@ class NetworkClient(
                 }
 
                 override fun onVideoFrame(plain: ByteArray) = emitVideo(plain)
+
+                override fun flushControl() {
+                    writer.writeFrames { machine.sealPendingControl() }
+                }
             }
         )
         while (!closed) {
@@ -171,6 +178,18 @@ class NetworkClient(
                 break
             }
         }
+    }
+
+    /** Queues a feature message and sends whatever the channel releases (Spec 029). */
+    fun sendControl(message: ControlMessage): ControlSendResult {
+        val machine = auth ?: return ControlSendResult.Unavailable(ControlUnavailable.NOT_READY)
+        val result = machine.sendControl(message)
+        try {
+            writer.writeFrames { machine.sealPendingControl() }
+        } catch (_: java.io.IOException) {
+            // The reader loop observes the broken socket and closes the session.
+        }
+        return result
     }
 
     private fun writeAll(frames: List<ByteArray>) = writer.writeAll(frames)
@@ -223,6 +242,7 @@ class NetworkClient(
         socket = null
         inputStream = null
         outputStream = null
+        auth?.onTransportClosed()
     }
 
     private fun parseHostPort(): Pair<String, Int> {

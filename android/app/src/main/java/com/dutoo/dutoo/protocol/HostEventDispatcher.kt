@@ -9,6 +9,9 @@ interface HostEventSink {
     fun onUi(ui: PairingUiState)
     fun onConfigured(config: HandshakeReply.Config)
     fun onVideoFrame(plain: ByteArray)
+
+    /** Seals and writes any queued `CTRL` records (Spec 029); called after each inbound `CTRL`. */
+    fun flushControl()
 }
 
 /**
@@ -32,6 +35,7 @@ class HostEventDispatcher(
                 is HostStreamParser.Event.Control -> onControl(event.frame)
                 is HostStreamParser.Event.Handshake -> onHandshake(event.reply)
                 is HostStreamParser.Event.Video -> onVideo(event.payload)
+                is HostStreamParser.Event.Ctrl -> onCtrl(event)
             }
             if (outcome == Outcome.ABORT) return outcome
         }
@@ -66,6 +70,12 @@ class HostEventDispatcher(
             ?: throw IOException("video decrypt failed")
         sink.onVideoFrame(plain)
         return Outcome.CONTINUE
+    }
+
+    private fun onCtrl(event: HostStreamParser.Event.Ctrl): Outcome {
+        val outcome = apply(machine.onControlRecord(event.nonce, event.ciphertextAndTag))
+        if (outcome == Outcome.CONTINUE) sink.flushControl()
+        return outcome
     }
 
     private fun apply(out: ClientAuthOutput): Outcome {

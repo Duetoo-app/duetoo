@@ -19,6 +19,16 @@ class SerializedRecordWriter(private val output: () -> OutputStream?) {
         true
     }
 
+    /** Seals a batch via [produce] and writes it in order; false when nothing was written. */
+    fun writeFrames(produce: () -> List<ByteArray>): Boolean = synchronized(lock) {
+        val stream = output() ?: return false
+        val frames = produce()
+        if (frames.isEmpty()) return false
+        for (frame in frames) stream.write(frame)
+        stream.flush()
+        true
+    }
+
     /** Writes already-built frames in order. */
     fun writeAll(frames: List<ByteArray>) = synchronized(lock) {
         val stream = output() ?: return

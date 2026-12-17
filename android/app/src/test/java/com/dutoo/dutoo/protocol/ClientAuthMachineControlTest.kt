@@ -114,16 +114,16 @@ class ClientAuthMachineControlTest {
     @Test
     fun inboundFeatureMessageReachesTheHandlerAndOutboundSealsInOrderWithTouch() {
         val fixture = readyChannel()
-        fixture.machine.sealPendingControl()
+        fixture.openDeviceCtrl(fixture.machine.sealPendingControl().single())
         val inbound = ControlMessage(0, 0x10, 3, 0, byteArrayOf(7))
         feed(fixture, fixture.ctrl(inbound))
         assertEquals(listOf(inbound), handler.handled)
-        assertEquals(ControlSendResult.Queued, fixture.machine.sendControl(ControlMessage(0, 0x10, 2, 0, byteArrayOf(5))))
-        val touch = fixture.machine.sealTouchPacket(ByteArray(13))!!
+        val outbound = ControlMessage(0, 0x10, 2, 0, byteArrayOf(5))
+        assertEquals(ControlSendResult.Queued, fixture.machine.sendControl(outbound))
         val control = fixture.machine.sealPendingControl()
         assertEquals(1, control.size)
         assertEquals(2, fixture.openDeviceCtrl(control[0])?.messageType)
-        assertTrue(touch.isNotEmpty())
+        assertTrue(fixture.machine.sealTouchPacket(ByteArray(13))!!.isNotEmpty())
     }
 
     @Test
@@ -160,10 +160,13 @@ class ClientAuthMachineControlTest {
     @Test
     fun permissionUpdateNotifiesHandlers() {
         val fixture = readyChannel()
+        fixture.machine.onControlFrame(frameOf(fixture.sealedDaut(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(1))))
         handler.changes.clear()
         fixture.machine.onControlFrame(frameOf(fixture.sealedDaut(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(0))))
         assertEquals(
-            listOf<ControlStateChange>(ControlStateChange.Permission(DevicePermission.CONTROL, DevicePermission.VIEW_ONLY)),
+            listOf<ControlStateChange>(
+                ControlStateChange.Permission(DevicePermission.CONTROL, DevicePermission.VIEW_ONLY)
+            ),
             handler.changes.take(1)
         )
     }
@@ -176,9 +179,13 @@ class ClientAuthMachineControlTest {
             plain[0] = 9
             feed(fixture, fixture.ctrlPlain(plain))
         }
-        assertEquals(ControlChannelState.Failed(ControlChannelFailure.VIOLATIONS), fixture.machine.controlDispatcher?.channelState)
+        val failed = ControlChannelState.Failed(ControlChannelFailure.VIOLATIONS)
+        assertEquals(failed, fixture.machine.controlDispatcher?.channelState)
         assertNotNull(fixture.machine.sealTouchPacket(ByteArray(13)))
-        assertEquals(listOf<ControlCloseReason>(ControlCloseReason.ChannelFailed(ControlChannelFailure.VIOLATIONS)), handler.closes)
+        assertEquals(
+            listOf<ControlCloseReason>(ControlCloseReason.ChannelFailed(ControlChannelFailure.VIOLATIONS)),
+            handler.closes
+        )
     }
 
     @Test
