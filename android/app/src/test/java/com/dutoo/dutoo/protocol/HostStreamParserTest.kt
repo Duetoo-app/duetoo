@@ -113,4 +113,31 @@ class HostStreamParserTest {
             events.map { it::class.simpleName }
         )
     }
+
+    @Test
+    fun videoCtrlAndDautKeepWireOrderInOneChunk() {
+        val parser = HostStreamParser()
+        val video = ByteBuffer.allocate(8 + 4).order(ByteOrder.BIG_ENDIAN)
+            .putInt(0x56494446).putInt(4).put(byteArrayOf(1, 2, 3, 4)).array()
+        val ctrl = ControlRecord.encode(ByteArray(TransportCrypto.NONCE_SIZE) { 1 }, ByteArray(30) { 2 })
+        val daut = AuthFrames.encode(AuthFrames.Frame(AuthFrames.Type.PERMISSION_UPDATE, byteArrayOf(1)))
+        val events = parser.append(video + ctrl + daut).events
+        assertEquals(3, events.size)
+        assertTrue(events[0] is HostStreamParser.Event.Video)
+        val record = events[1] as HostStreamParser.Event.Ctrl
+        assertEquals(TransportCrypto.NONCE_SIZE, record.nonce.size)
+        assertEquals(30, record.ciphertextAndTag.size)
+        assertTrue(events[2] is HostStreamParser.Event.Control)
+    }
+
+    @Test
+    fun ctrlSplitAcrossChunksAndOutOfRangeLengthIsSkipped() {
+        val parser = HostStreamParser()
+        val ctrl = ControlRecord.encode(ByteArray(TransportCrypto.NONCE_SIZE), ByteArray(30))
+        assertTrue(parser.append(ctrl.copyOfRange(0, 20)).events.isEmpty())
+        assertEquals(1, parser.append(ctrl.copyOfRange(20, ctrl.size)).events.size)
+        val oversized = ByteBuffer.allocate(8).order(ByteOrder.BIG_ENDIAN)
+            .putInt(ControlRecord.MAGIC).putInt(ControlRecord.MAX_BLOB + 1).array()
+        assertTrue(parser.append(oversized).events.none { it is HostStreamParser.Event.Ctrl })
+    }
 }

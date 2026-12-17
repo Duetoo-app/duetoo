@@ -15,6 +15,7 @@ class HostEventDispatcherTest {
         val uis = ArrayList<PairingUiState>()
         val configs = ArrayList<HandshakeReply.Config>()
         val videos = ArrayList<ByteArray>()
+        var flushes = 0
 
         override fun send(frames: List<ByteArray>) {
             sent.addAll(frames)
@@ -30,6 +31,10 @@ class HostEventDispatcherTest {
 
         override fun onVideoFrame(plain: ByteArray) {
             videos.add(plain)
+        }
+
+        override fun flushControl() {
+            flushes++
         }
     }
 
@@ -209,5 +214,42 @@ class HostEventDispatcherTest {
 
         assertEquals(2, sink.videos.size)
         assertEquals(1, sink.uis.last().displayMode)
+    }
+
+    @Test
+    fun ctrlRecordsAreOpenedInWireOrderAndFlushedAfterwards() {
+        val hello = com.dutoo.dutoo.HelloMessage(3, 100, 100, 160, listOf(CapabilityGate.controlEntry()))
+        val fixture = ReadyClientFixture(hello)
+        val sink = RecordingSink()
+        val dispatcher = HostEventDispatcher(fixture.machine, sink)
+        val caps = CapsMessage(listOf(CapabilityEntry.core())).encode()!!
+        val capsRecord = ControlRecord.decode(
+            fixture.ctrl(ControlMessage(ControlFlags.MUST_UNDERSTAND, 1, CoreMessageType.CAPS, 0, caps))
+        ) as ControlRecord.Decode.Record
+
+        val outcome = dispatcher.dispatch(
+            listOf(
+                HostStreamParser.Event.Handshake(config),
+                HostStreamParser.Event.Ctrl(capsRecord.nonce, capsRecord.ciphertextAndTag)
+            )
+        )
+
+        assertEquals(HostEventDispatcher.Outcome.CONTINUE, outcome)
+        assertEquals(1, sink.flushes)
+    }
+
+    @Test
+    fun tamperedCtrlAbortsTheDispatch() {
+        val hello = com.dutoo.dutoo.HelloMessage(3, 100, 100, 160, listOf(CapabilityGate.controlEntry()))
+        val fixture = ReadyClientFixture(hello)
+        val sink = RecordingSink()
+        val dispatcher = HostEventDispatcher(fixture.machine, sink)
+        dispatcher.dispatch(listOf(HostStreamParser.Event.Handshake(config)))
+        val decoded = ControlRecord.decode(fixture.ctrl(ControlMessage.ping(1))) as ControlRecord.Decode.Record
+        decoded.ciphertextAndTag[0] = (decoded.ciphertextAndTag[0].toInt() xor 1).toByte()
+        val outcome = dispatcher.dispatch(
+            listOf(HostStreamParser.Event.Ctrl(decoded.nonce, decoded.ciphertextAndTag))
+        )
+        assertEquals(HostEventDispatcher.Outcome.ABORT, outcome)
     }
 }

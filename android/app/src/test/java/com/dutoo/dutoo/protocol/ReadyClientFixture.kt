@@ -10,7 +10,10 @@ import java.io.File
  * produce wire-exact records that follow the strict Spec 015 counters.
  */
 class ReadyClientFixture(
-    hello: HelloMessage = HelloMessage(3, 100, 100, 160, emptyList())
+    hello: HelloMessage = HelloMessage(3, 100, 100, 160, emptyList()),
+    controlHandlers: List<ControlCapabilityHandler> = emptyList(),
+    controlRegistry: ControlPolicyRegistry = ControlPolicyRegistry(),
+    controlClock: () -> Long = { 0L }
 ) {
     val machine: ClientAuthMachine
     val host: TransportCrypto.SessionCryptoState
@@ -31,7 +34,10 @@ class ReadyClientFixture(
             ephemeralFactory = {
                 hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
             },
-            nonceFactory = { hex(ids.getString("nonceC")) }
+            nonceFactory = { hex(ids.getString("nonceC")) },
+            controlHandlers = controlHandlers,
+            controlRegistry = controlRegistry,
+            controlClock = controlClock
         )
         machine.start(hello)
         machine.onControlFrame(
@@ -65,6 +71,21 @@ class ReadyClientFixture(
     fun vidf(plain: ByteArray): ByteArray {
         val (nonce, sealed) = host.seal(EncryptedRecordKind.VIDEO, plain)
         return EncryptedRecord.encodeVideo(nonce, sealed)
+    }
+
+    /** Next host `CTRL` record carrying [message] (consumes one host send counter). */
+    fun ctrl(message: ControlMessage): ByteArray = ctrlPlain(message.encode())
+
+    fun ctrlPlain(plaintext: ByteArray): ByteArray {
+        val (nonce, sealed) = host.seal(EncryptedRecordKind.CTRL, plaintext)
+        return ControlRecord.encode(nonce, sealed)
+    }
+
+    /** Opens a device `CTRL` record with the host's receive counter. */
+    fun openDeviceCtrl(record: ByteArray): ControlMessage? {
+        val decoded = ControlRecord.decode(record) as? ControlRecord.Decode.Record ?: return null
+        val plain = host.open(EncryptedRecordKind.CTRL, decoded.nonce, decoded.ciphertextAndTag)
+        return (ControlMessage.decode(plain) as? ControlMessageDecode.Message)?.message
     }
 
     /** Next host sealed DAUT frame of [type] (consumes one host send counter). */
