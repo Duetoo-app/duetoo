@@ -5,9 +5,9 @@ name: ci
 on:
   pull_request:
     # Include stacked feature/fix bases so #11–#14 get Actions (not only #10→dev).
-    branches: [dev, main, "feature/**", "fix/**"]
+    branches: [dev, main, milestone-2, "feature/**", "fix/**"]
   push:
-    branches: [dev, main]
+    branches: [dev, main, milestone-2]
   workflow_dispatch:
 
 concurrency:
