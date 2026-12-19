@@ -140,7 +140,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         ) {
             return
         }
-        let stream = try makeConfiguredStream(for: display)
+        let stream = try makeConfiguredStream(for: display, content: content)
         // MatePad: release → "Screen capture stopped" then bind ~0.4–1.3s later.
         // Check generation immediately before bind log + startCapture.
         if abortSetupIfInvalidated(
@@ -171,9 +171,16 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         return display
     }
 
-    private func makeConfiguredStream(for display: SCDisplay) throws -> SCStream {
+    private func makeConfiguredStream(
+        for display: SCDisplay,
+        content: SCShareableContent
+    ) throws -> SCStream {
         let config = makeStreamConfig(for: display)
-        let filter = SCContentFilter(display: display, excludingWindows: [])
+        let excluding = CastViewerRegistry.shared.scWindows(from: content)
+        let filter = SCContentFilter(
+            display: display,
+            excludingWindows: excluding
+        )
         let stream = SCStream(filter: filter, configuration: config, delegate: self)
         try stream.addStreamOutput(
             self,

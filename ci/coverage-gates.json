@@ -112,7 +112,10 @@
             "com.dutoo.dutoo.SessionObserver*",
             "com.dutoo.dutoo.SessionTransport*",
             "com.dutoo.dutoo.SessionClock*",
-            "com.dutoo.dutoo.SessionScheduler*"
+            "com.dutoo.dutoo.SessionScheduler*",
+            "com.dutoo.dutoo.cast.*",
+            "com.dutoo.dutoo.protocol.ReverseCast*",
+            "com.dutoo.dutoo.protocol.CastFrameFragmenter*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -156,6 +159,10 @@
             "**/SessionHolder.kt",
             "**/SessionLeasePolicy.kt",
             "**/SessionModels.kt",
+            "**/cast/*.kt",
+            "**/protocol/ReverseCastMessages.kt",
+            "**/protocol/ReverseCastCapability.kt",
+            "**/protocol/CastFrameFragmenter.kt",
             "**/protocol/fixtures/**",
             "protocol/fixtures/**"
           ],

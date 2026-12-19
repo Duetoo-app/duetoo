@@ -3,6 +3,7 @@ package com.dutoo.dutoo.protocol
 import android.content.Context
 import android.os.Build
 import com.dutoo.dutoo.NetworkClient
+import com.dutoo.dutoo.castapp.ReverseCastControl
 
 /**
  * Production NetworkClient construction. Always uses Android Keystore + pinned-host prefs.
@@ -11,6 +12,9 @@ import com.dutoo.dutoo.NetworkClient
  * [KeystoreDeviceKeyStore] defers StrongBox/Keystore keygen until first use, so
  * constructing on the main thread is cheap; prefer building the client on
  * Dispatchers.IO before connect so ensureKey runs off the UI thread.
+ *
+ * Lists REVERSE_CAST (`0x0030`) in CAPS when [com.dutoo.dutoo.castapp.EncoderProbe]
+ * finds a hardware encoder on API ≥ 29.
  */
 object NetworkClients {
     data class StoreTypes(
@@ -42,12 +46,20 @@ object NetworkClients {
         require(types.hostPinStore != InMemoryHostPinStore::class.java) {
             "production path must never use InMemoryHostPinStore"
         }
+        val registry = DebugControl.registry()
+        val (handlers, wiredRegistry) = ReverseCastControl.augment(
+            handlers = DebugControl.handlers(),
+            registry = registry,
+            apiLevel = Build.VERSION.SDK_INT
+        )
         return NetworkClient(
             hostAndPort = hostAndPort,
             deviceKeys = KeystoreDeviceKeyStore(context.applicationContext),
             hostPins = PrefsHostPinStore(context.applicationContext),
             deviceName = DeviceNameSanitizer.sanitize(Build.MODEL),
-            scannedQr = scannedQr
+            scannedQr = scannedQr,
+            controlHandlers = handlers,
+            controlRegistry = wiredRegistry
         )
     }
 }

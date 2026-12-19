@@ -128,11 +128,35 @@ class NetworkServer {
         #endif
     }
 
+    private lazy var reverseCastConsentStore: CastConsentStore =
+        CastConsentKeychainStore()
+    private lazy var reverseCastCoordinator = ReverseCastCoordinator()
+
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        ReverseCastHandler.registerPolicy(in: controlRegistry)
+        let hevcBit: UInt8 = HostHevcSupport.isAvailable
+            ? ReverseCastCapability.codecHevc : 0
+        let hostParams = ReverseCastCapability.HostParams(
+            decodeCodecMask: ReverseCastCapability.codecAvc | hevcBit,
+            maxPixels: UInt32(CastQualityPlan.absolutePixelCap)
+        )
+        let reverse = ReverseCastHandler(
+            consentStore: reverseCastConsentStore,
+            hostParams: hostParams,
+            trustEpoch: { TrustEpoch(rawValue: 0) },
+            onEffects: { [weak self] deviceId, effects in
+                self?.reverseCastCoordinator.handleEffects(
+                    deviceId: deviceId,
+                    effects: effects,
+                    acceptUser: nil,
+                    declineUser: nil
+                )
+            }
+        )
         #if DEBUG
-        return [DebugSinkHandler()]
+        return [reverse, DebugSinkHandler()]
         #else
-        return []
+        return [reverse]
         #endif
     }
 

@@ -3,7 +3,9 @@ package com.dutoo.dutoo
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
+import com.dutoo.dutoo.protocol.ControlCapabilityHandler
 import com.dutoo.dutoo.protocol.ControlMessage
+import com.dutoo.dutoo.protocol.ControlPolicyRegistry
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.DebugControl
@@ -35,7 +37,9 @@ class NetworkClient(
     private val deviceKeys: DeviceKeyStore,
     private val hostPins: HostPinStore,
     private val deviceName: String,
-    private val scannedQr: QrPairingPayload? = null
+    private val scannedQr: QrPairingPayload? = null,
+    private val controlHandlers: List<ControlCapabilityHandler> = DebugControl.handlers(),
+    private val controlRegistry: ControlPolicyRegistry = DebugControl.registry()
 ) {
     /** Expose store types for production-path assertions. */
     val deviceKeyStoreType: Class<out DeviceKeyStore> get() = deviceKeys.javaClass
@@ -103,8 +107,8 @@ class NetworkClient(
             deviceName = deviceName,
             hostAddress = host,
             scannedQr = scannedQr,
-            controlHandlers = DebugControl.handlers(),
-            controlRegistry = DebugControl.registry()
+            controlHandlers = controlHandlers,
+            controlRegistry = controlRegistry
         )
         auth = machine
         val start = machine.start(hello.copy(version = 3))
