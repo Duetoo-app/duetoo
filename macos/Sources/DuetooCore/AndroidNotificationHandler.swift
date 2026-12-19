@@ -1,5 +1,6 @@
 import Foundation
 
+// swiftlint:disable type_body_length
 /// Spec 023 Mac sink for capability `0x0020 NOTIFICATIONS`.
 public final class AndroidNotificationHandler: ControlCapabilityHandler {
     public static let capabilityId = ControlCapabilityId.notifications
@@ -212,6 +213,7 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
         return .handled
     }
 
+    // swiftlint:disable:next function_body_length
     private func handlePost(
         _ message: ControlMessage,
         context: ControlHandlerContext
@@ -251,8 +253,7 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
         ) {
             // Identical content, or catch-up of an already-delivered id.
             if existing.contentHash == hash
-                || post.flags.contains(.catchUp)
-            {
+                || post.flags.contains(.catchUp) {
                 return .handled
             }
         }
@@ -482,3 +483,4 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
         ))
     }
 }
+// swiftlint:enable type_body_length

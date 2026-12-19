@@ -49,6 +49,7 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
         peerParams = ReverseCastCapability.PhoneParams.decode(capability.peerParams)
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     public func handle(
         _ message: ControlMessage,
         context: ControlHandlerContext
@@ -209,6 +210,7 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
         )
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private func apply(
         _ effects: [ReverseCastSession.Effect],
         to session: inout ReverseCastSession,

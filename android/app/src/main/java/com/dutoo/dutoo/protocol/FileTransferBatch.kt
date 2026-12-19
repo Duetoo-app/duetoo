@@ -1,3 +1,5 @@
+@file:Suppress("Filename", "MatchingDeclarationName", "ReturnCount", "ComplexCondition")
+
 package com.dutoo.dutoo.protocol
 
 /** Batch-scoped consent tracking (Spec 021 section 3.4). */

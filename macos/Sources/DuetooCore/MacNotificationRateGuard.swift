@@ -14,14 +14,14 @@ public final class MacNotificationRateGuard {
 
     /// Returns true when another delivery is allowed for `deviceId`.
     public func allow(deviceId: Data) -> Bool {
-        let t = now()
-        let floor = t - Self.windowMs
+        let timestamp = now()
+        let floor = timestamp - Self.windowMs
         var recent = (stamps[deviceId] ?? []).filter { $0 > floor }
         guard recent.count < Self.maxPerMinute else {
             stamps[deviceId] = recent
             return false
         }
-        recent.append(t)
+        recent.append(timestamp)
         stamps[deviceId] = recent
         return true
     }

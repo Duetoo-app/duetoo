@@ -1,6 +1,7 @@
+@file:Suppress("LongMethod")
+
 package com.dutoo.dutoo.protocol
 
-import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals

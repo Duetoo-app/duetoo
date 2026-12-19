@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList", "UnusedPrivateProperty", "LoopWithTooManyJumpStatements")
+
 package com.dutoo.dutoo.protocol
 
 /** Registers capability `0x0010` with the 029 dispatcher (Spec 021). */

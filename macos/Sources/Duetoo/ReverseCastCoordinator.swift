@@ -40,6 +40,7 @@ final class ReverseCastCoordinator {
     }
 
     @MainActor
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     private func handleEffectsOnMain(
         deviceId: Data,
         effects: [ReverseCastSession.Effect],

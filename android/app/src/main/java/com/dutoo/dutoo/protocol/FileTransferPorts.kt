@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList")
+
 package com.dutoo.dutoo.protocol
 
 /** Incremental SHA-256 over streaming file bytes. */
@@ -14,6 +16,7 @@ interface IncrementalHasherFactory {
 interface FileSource {
     val size: Long
     val modifiedMillis: Long
+
     @Throws(Exception::class)
     fun read(offset: Long, length: Int): ByteArray
     fun stillMatches(size: Long, modifiedMillis: Long): Boolean
@@ -22,17 +25,23 @@ interface FileSource {
 /** Writable partial + publish seam for the receiver. */
 interface FileSink {
     val durableOffset: Long
+
     @Throws(Exception::class)
     fun create(nameHint: String, transferId: ByteArray)
+
     @Throws(Exception::class)
     fun write(offset: Long, bytes: ByteArray)
+
     @Throws(Exception::class)
     fun truncate(toOffset: Long)
+
     @Throws(Exception::class)
     fun publish(finalName: String): String
     fun abort()
+
     @Throws(Exception::class)
     fun reopen(bytesDurable: Long)
+
     @Throws(Exception::class)
     fun readPrefix(length: Long): ByteArray
 }

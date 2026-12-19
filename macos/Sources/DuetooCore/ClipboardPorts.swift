@@ -43,6 +43,7 @@ public final class FakePasteboard: PasteboardPort {
     public var sourceBundleId: String?
     public var marker: Data?
     public var blocked = false
+    // swiftlint:disable:next large_tuple
     public var writes: [(Data, UInt64, Bool)] = []
 
     public init() {}

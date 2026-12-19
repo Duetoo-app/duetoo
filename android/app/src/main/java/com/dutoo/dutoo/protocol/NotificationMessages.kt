@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount", "LongParameterList")
+
 package com.dutoo.dutoo.protocol
 
 import java.nio.ByteBuffer

@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList", "ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 /**

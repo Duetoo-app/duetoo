@@ -1,3 +1,5 @@
+@file:Suppress("ComplexCondition")
+
 package com.dutoo.dutoo.cast
 
 /**

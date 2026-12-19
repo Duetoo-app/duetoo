@@ -238,9 +238,7 @@ public final class FileTransferSender {
     private func fillReadAhead(source: FileSource) {
         let maxBuffered = FileTransferLimits.readAheadChunks
         while readAhead.count < maxBuffered {
-            let offset = startOffset + bytesSent
-                + readAhead.reduce(UInt64(0)) { $0 + UInt64($1.count) }
-            // bytesSent already includes in-flight conceptually; use offset from start
+            // bytesSent already includes in-flight conceptually; read next chunk sequentially
             let already = bytesSent + readAhead.reduce(UInt64(0)) { $0 + UInt64($1.count) }
             guard already < currentSize else { return }
             let remaining = Int(min(

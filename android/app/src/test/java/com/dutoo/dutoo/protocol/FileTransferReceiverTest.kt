@@ -63,7 +63,7 @@ class FileTransferReceiverTest {
     }
 
     @Test
-  fun happyPathChunksAndCreditAfterWrite() {
+    fun happyPathChunksAndCreditAfterWrite() {
         val chunk0 = FileTransferVectors.messages.getJSONObject("dataChunk0").ftHex("bodyHex")
         val chunk1 = FileTransferVectors.messages.getJSONObject("dataChunk1").ftHex("bodyHex")
         val finishBody = FileTransferVectors.messages.getJSONObject("finish").ftHex("bodyHex")
@@ -98,9 +98,9 @@ class FileTransferReceiverTest {
         assertEquals(listOf(FileTransferReceiver.Outbound.Result(FileResult(0), 2)), done)
         assertEquals("sample.bin", sink.publishedName)
         val expected = chunk0 + chunk1
-        assertTrue(MessageDigest.getInstance("SHA-256").digest(sink.bytes).contentEquals(
-            MessageDigest.getInstance("SHA-256").digest(expected)
-        ))
+        val actualDigest = MessageDigest.getInstance("SHA-256").digest(sink.bytes)
+        val expectedDigest = MessageDigest.getInstance("SHA-256").digest(expected)
+        assertTrue(actualDigest.contentEquals(expectedDigest))
     }
 
     @Test

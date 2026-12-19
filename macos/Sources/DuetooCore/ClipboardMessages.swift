@@ -67,6 +67,7 @@ public enum ClipboardMessages {
 
     public static func decodeText(
         _ body: Data
+        // swiftlint:disable:next large_tuple
     ) -> (clipId: UInt64, flags: UInt8, text: Data)? {
         guard body.count >= 9 else { return nil }
         let bytes = [UInt8](body)

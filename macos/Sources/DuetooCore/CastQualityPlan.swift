@@ -20,6 +20,7 @@ public enum CastQualityPlan {
         }
     }
 
+    // swiftlint:disable:next function_parameter_count
     public static func target(
         screenWidth: Int,
         screenHeight: Int,
@@ -36,14 +37,14 @@ public enum CastQualityPlan {
         )
         let fps = min(maxFps, preset.fps)
         // Approximate encode size used for bitrate: scale to pixel cap.
-        let (w, h) = scaledSize(
+        let (scaledW, scaledH) = scaledSize(
             width: screenWidth,
             height: screenHeight,
             maxPixels: pixels
         )
         var bps = BitratePlan.targetBps(
-            pixelWidth: w,
-            pixelHeight: h,
+            pixelWidth: scaledW,
+            pixelHeight: scaledH,
             fps: fps,
             preset: preset,
             link: link,
@@ -85,11 +86,11 @@ public enum CastQualityPlan {
         height: Int,
         maxPixels: Int
     ) -> (Int, Int) {
-        let w = max(1, width)
-        let h = max(1, height)
-        let pixels = w * h
-        if pixels <= maxPixels { return (w, h) }
+        let clampedW = max(1, width)
+        let clampedH = max(1, height)
+        let pixels = clampedW * clampedH
+        if pixels <= maxPixels { return (clampedW, clampedH) }
         let scale = (Double(maxPixels) / Double(pixels)).squareRoot()
-        return (max(1, Int(Double(w) * scale)), max(1, Int(Double(h) * scale)))
+        return (max(1, Int(Double(clampedW) * scale)), max(1, Int(Double(clampedH) * scale)))
     }
 }

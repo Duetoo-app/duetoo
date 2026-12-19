@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 import java.util.concurrent.ThreadLocalRandom
@@ -172,10 +174,9 @@ class ClipboardSyncEngine(
                 ClipboardPolicy.checkText(textResult.utf8, peerMaxTextBytes)?.let {
                     return listOf(ClipboardCommand.Indicate(ClipboardIndicatorEvent.Skipped(it)))
                 }
-                if (config.useContentEquality &&
-                    (textResult.utf8.contentEquals(lastAppliedText) ||
-                        textResult.utf8.contentEquals(lastSentText))
-                ) {
+                val sameContent = textResult.utf8.contentEquals(lastAppliedText) ||
+                    textResult.utf8.contentEquals(lastSentText)
+                if (config.useContentEquality && sameContent) {
                     return listOf(
                         ClipboardCommand.Indicate(
                             ClipboardIndicatorEvent.Skipped(ClipboardSkipReason.CONTENT_EQUAL)

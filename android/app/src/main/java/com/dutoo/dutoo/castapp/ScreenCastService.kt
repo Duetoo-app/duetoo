@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount", "LongMethod", "LongParameterList")
+
 package com.dutoo.dutoo.castapp
 
 import android.app.Notification
@@ -21,8 +23,14 @@ import com.dutoo.dutoo.AppSessionHolder
 import com.dutoo.dutoo.R
 import com.dutoo.dutoo.SessionLease
 import com.dutoo.dutoo.SessionLeaseKind
+import com.dutoo.dutoo.cast.CastAccessUnitBuilder
 import com.dutoo.dutoo.cast.CastNotificationModel
 import com.dutoo.dutoo.cast.ReverseCastController
+import com.dutoo.dutoo.protocol.CastConfig
+import com.dutoo.dutoo.protocol.ReverseCastCodec
+import com.dutoo.dutoo.protocol.ReverseCastLiveState
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground mediaProjection service that owns projection / encoder /
@@ -39,8 +47,11 @@ class ScreenCastService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var encoder: EncoderSession? = null
     private var castLease: SessionLease? = null
-    private var macName: String = "Mac"
+    private var macName: String = "Host"
     private var paused: Boolean = false
+    private val accessUnitBuilder = CastAccessUnitBuilder()
+    private val configSeq = AtomicInteger(1)
+    private val frameSeq = AtomicLong(0)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,7 +75,7 @@ class ScreenCastService : Service() {
             }
         }
 
-        macName = intent?.getStringExtra(EXTRA_MAC_NAME)?.ifBlank { null } ?: "Mac"
+        macName = intent?.getStringExtra(EXTRA_MAC_NAME)?.ifBlank { null } ?: "Host"
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, 0) ?: 0
         val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
@@ -152,6 +163,25 @@ class ScreenCastService : Service() {
         val bitrate = intent?.getIntExtra(EXTRA_BITRATE_BPS, 6_000_000) ?: 6_000_000
         val fps = intent?.getIntExtra(EXTRA_FPS, 30) ?: 30
         val mime = intent?.getStringExtra(EXTRA_MIME) ?: MediaFormat.MIMETYPE_VIDEO_AVC
+        val codecId = if (mime == MediaFormat.MIMETYPE_VIDEO_HEVC) {
+            ReverseCastCodec.HEVC
+        } else {
+            ReverseCastCodec.AVC
+        }
+        val seq = configSeq.incrementAndGet()
+        frameSeq.set(0)
+        accessUnitBuilder.clear()
+        CastRuntime.frameListener = EncodedFrameListener { bytes, isKeyFrame, ptsUs ->
+            val au = accessUnitBuilder.build(isKeyFrame, bytes)
+            val nextSeq = frameSeq.incrementAndGet()
+            ReverseCastControl.activeHandler?.sendAccessUnit(
+                configSeq = seq,
+                frameSeq = nextSeq,
+                ptsMs = ptsUs / 1_000L,
+                isKey = isKeyFrame,
+                accessUnit = au
+            )
+        }
         val session = encoderFactory.create(
             EncoderConfig(
                 mime = mime,
@@ -178,6 +208,34 @@ class ScreenCastService : Service() {
             callback = null,
             handler = mainHandler
         )
+        if (virtualDisplay != null) {
+            ReverseCastControl.activeHandler?.sendConfig(
+                CastConfig(
+                    configSeq = seq,
+                    codec = codecId,
+                    width = width,
+                    height = height,
+                    fps = fps,
+                    rotation = 0
+                )
+            )
+            ReverseCastControl.activeHandler?.let { handler ->
+                val prev = handler.callbacks
+                handler.callbacks = prev.copy(
+                    onKeyframeRequest = { encoder?.requestSyncFrame() },
+                    onRemoteStop = { reason ->
+                        mainHandler.post {
+                            dispatch(ReverseCastController.Event.RemoteStop(reason))
+                        }
+                    },
+                    onSessionClosed = {
+                        mainHandler.post {
+                            dispatch(ReverseCastController.Event.SessionClosed)
+                        }
+                    }
+                )
+            }
+        }
         return virtualDisplay != null
     }
 
@@ -193,9 +251,26 @@ class ScreenCastService : Service() {
 
     private fun applyEffect(effect: ReverseCastController.Effect) {
         when (effect) {
-            ReverseCastController.Effect.StopFeedingFrames -> Unit
-            is ReverseCastController.Effect.SendCastStop -> Unit
+            ReverseCastController.Effect.StopFeedingFrames -> {
+                CastRuntime.frameListener = null
+            }
+            is ReverseCastController.Effect.SendCastStop -> {
+                ReverseCastControl.activeHandler?.sendStop(effect.reason)
+            }
+            ReverseCastController.Effect.SendStateLive -> {
+                ReverseCastControl.activeHandler?.sendState(ReverseCastLiveState.LIVE)
+            }
+            ReverseCastController.Effect.SendStatePaused -> {
+                ReverseCastControl.activeHandler?.sendState(ReverseCastLiveState.PAUSED_BY_USER)
+            }
+            ReverseCastController.Effect.SendStateHidden -> {
+                ReverseCastControl.activeHandler?.sendState(ReverseCastLiveState.CONTENT_HIDDEN)
+            }
+            ReverseCastController.Effect.SendStateScreenOff -> {
+                ReverseCastControl.activeHandler?.sendState(ReverseCastLiveState.SCREEN_OFF)
+            }
             ReverseCastController.Effect.ReleaseEncoder -> {
+                CastRuntime.frameListener = null
                 encoder?.release()
                 encoder = null
             }
@@ -362,5 +437,13 @@ class ScreenCastService : Service() {
 object CastRuntime {
     val controller: ReverseCastController = ReverseCastController()
     val gateway: ProjectionGateway = ProjectionGatewayImpl()
-    var encoderFactory: EncoderFactory = DefaultEncoderFactory()
+
+    @Volatile
+    var frameListener: EncodedFrameListener? = null
+
+    var encoderFactory: EncoderFactory = DefaultEncoderFactory(
+        EncodedFrameListener { bytes, isKeyFrame, ptsUs ->
+            frameListener?.onAccessUnit(bytes, isKeyFrame, ptsUs)
+        }
+    )
 }

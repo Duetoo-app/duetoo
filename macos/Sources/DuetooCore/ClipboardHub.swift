@@ -134,6 +134,7 @@ public final class ClipboardHub {
         return tag(deviceId, session.engine.handle(.peerState(bits)))
     }
 
+    // swiftlint:disable:next function_parameter_count
     public func remoteText(
         deviceId: Data,
         clipId: UInt64,

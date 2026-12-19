@@ -1,5 +1,7 @@
 package com.dutoo.dutoo.protocol
 
+import java.util.Locale
+
 data class TransferListRow(
     val title: String,
     val subtitle: String,
@@ -39,9 +41,9 @@ object TransferListPresenter {
         }
 
     private fun formatSpeed(bytesPerSec: Double): String = when {
-        bytesPerSec >= 1_000_000 -> String.format("%.1f MB/s", bytesPerSec / 1_000_000)
-        bytesPerSec >= 1_000 -> String.format("%.0f KB/s", bytesPerSec / 1_000)
-        else -> String.format("%.0f B/s", bytesPerSec)
+        bytesPerSec >= 1_000_000 -> String.format(Locale.US, "%.1f MB/s", bytesPerSec / 1_000_000)
+        bytesPerSec >= 1_000 -> String.format(Locale.US, "%.0f KB/s", bytesPerSec / 1_000)
+        else -> String.format(Locale.US, "%.0f B/s", bytesPerSec)
     }
 
     private fun failureLabel(code: Int): String = when (code) {

@@ -110,16 +110,16 @@ public enum CastViewerLayout {
     private static func clampToVisible(_ rect: Rect, screen: Rect) -> Rect {
         var x = rect.x
         var y = rect.y
-        var w = min(rect.width, screen.width)
-        var h = min(rect.height, screen.height)
+        let clampedWidth = min(rect.width, screen.width)
+        let clampedHeight = min(rect.height, screen.height)
         if x < screen.x { x = screen.x }
         if y < screen.y { y = screen.y }
-        if x + w > screen.x + screen.width {
-            x = screen.x + screen.width - w
+        if x + clampedWidth > screen.x + screen.width {
+            x = screen.x + screen.width - clampedWidth
         }
-        if y + h > screen.y + screen.height {
-            y = screen.y + screen.height - h
+        if y + clampedHeight > screen.y + screen.height {
+            y = screen.y + screen.height - clampedHeight
         }
-        return Rect(x: x, y: y, width: w, height: h)
+        return Rect(x: x, y: y, width: clampedWidth, height: clampedHeight)
     }
 }

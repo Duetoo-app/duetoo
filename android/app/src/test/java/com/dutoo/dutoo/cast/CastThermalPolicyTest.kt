@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList")
+
 package com.dutoo.dutoo.cast
 
 import org.junit.Assert.assertEquals

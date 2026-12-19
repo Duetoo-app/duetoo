@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 import java.util.concurrent.ConcurrentHashMap

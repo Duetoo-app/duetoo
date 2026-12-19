@@ -27,8 +27,11 @@ object ListenerAccessMachine {
     const val MAX_BACKOFF_MS = 30_000L
 
     fun turnOn(accessGranted: Boolean): ListenerAccessState =
-        if (accessGranted) ListenerAccessState.AccessGranted(listenerConnected = false)
-        else ListenerAccessState.NeedsAccess
+        if (accessGranted) {
+            ListenerAccessState.AccessGranted(listenerConnected = false)
+        } else {
+            ListenerAccessState.NeedsAccess
+        }
 
     fun turnOff(): ListenerAccessState = ListenerAccessState.FeatureOff
 

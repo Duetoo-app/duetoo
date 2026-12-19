@@ -1,3 +1,5 @@
+@file:Suppress("TooGenericExceptionCaught")
+
 package com.dutoo.dutoo.castapp
 
 import android.content.Context

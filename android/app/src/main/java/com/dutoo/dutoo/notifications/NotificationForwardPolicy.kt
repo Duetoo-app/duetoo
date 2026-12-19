@@ -1,3 +1,5 @@
+@file:Suppress("CyclomaticComplexMethod", "ReturnCount")
+
 package com.dutoo.dutoo.notifications
 
 import com.dutoo.dutoo.protocol.NotificationCategory

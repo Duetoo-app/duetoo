@@ -1,3 +1,12 @@
+@file:Suppress(
+    "LongParameterList",
+    "UnusedParameter",
+    "CyclomaticComplexMethod",
+    "ReturnCount",
+    "ComplexCondition",
+    "UnusedPrivateProperty"
+)
+
 package com.dutoo.dutoo.protocol
 
 /** Pure receiver pipeline for one peer (Spec 021 section 4.2). */
@@ -154,10 +163,11 @@ class FileTransferReceiver(
             }
         }
 
-        if ((batch.isAccepted(deviceId, offer.batchId) &&
-                !batch.needsPrompt(deviceId, offer.batchId)) ||
-            (batch.openBatch(deviceId, offer.batchId)?.accepted == true && offer.batchIndex > 0)
-        ) {
+        val batchAlreadyAccepted = batch.isAccepted(deviceId, offer.batchId) &&
+            !batch.needsPrompt(deviceId, offer.batchId)
+        val openBatchContinuation = batch.openBatch(deviceId, offer.batchId)?.accepted == true &&
+            offer.batchIndex > 0
+        if (batchAlreadyAccepted || openBatchContinuation) {
             return acceptNow(entry, resumeOffset = 0, prefixHash = null, now)
         }
 

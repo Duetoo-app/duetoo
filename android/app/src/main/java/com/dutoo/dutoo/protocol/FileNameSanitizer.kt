@@ -1,3 +1,5 @@
+@file:Suppress("CyclomaticComplexMethod", "LoopWithTooManyJumpStatements")
+
 package com.dutoo.dutoo.protocol
 
 import java.text.Normalizer

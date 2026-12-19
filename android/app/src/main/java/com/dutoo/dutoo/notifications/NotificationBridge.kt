@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList", "UnusedPrivateProperty", "ReturnCount")
+
 package com.dutoo.dutoo.notifications
 
 import com.dutoo.dutoo.protocol.ControlFlags
@@ -282,8 +284,11 @@ class NotificationBridge(
         NotificationParamsSource.encode(NotificationParamFlags.SOURCE or NotificationParamFlags.ICONS)
 
     private fun settings(): NotificationHostSettings =
-        if (deviceId.isEmpty()) NotificationHostSettings()
-        else settingsStore.settings(deviceId)
+        if (deviceId.isEmpty()) {
+            NotificationHostSettings()
+        } else {
+            settingsStore.settings(deviceId)
+        }
 
     private fun emitSourceState() {
         val out = sink ?: return

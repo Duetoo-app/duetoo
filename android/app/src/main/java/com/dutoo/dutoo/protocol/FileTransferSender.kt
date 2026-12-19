@@ -1,3 +1,5 @@
+@file:Suppress("ComplexCondition", "ReturnCount", "UnusedParameter")
+
 package com.dutoo.dutoo.protocol
 
 import kotlin.random.Random

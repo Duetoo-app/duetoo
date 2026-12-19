@@ -1,3 +1,5 @@
+@file:Suppress("LoopWithTooManyJumpStatements", "ComplexCondition", "ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 import java.io.ByteArrayOutputStream

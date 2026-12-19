@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount")
+
 package com.dutoo.dutoo
 
 import com.dutoo.dutoo.castapp.ReverseCastControl
@@ -17,9 +19,9 @@ import com.dutoo.dutoo.protocol.ControlPolicyRegistry
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.DeviceKeyStore
+import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.FileSource
 import com.dutoo.dutoo.protocol.FileTransferControl
-import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostEventDispatcher
 import com.dutoo.dutoo.protocol.HostEventSink
 import com.dutoo.dutoo.protocol.HostPinStore
@@ -146,13 +148,15 @@ class NetworkClient(
         )
         auth = machine
         linkWatchdog.reset()
-        FileTransferControl.pendingFlusher = {
+        val flusher: () -> Unit = {
             try {
                 writer.writeFrames { machine.sealPendingControl() }
             } catch (_: java.io.IOException) {
                 // Reader loop observes the broken socket.
             }
         }
+        FileTransferControl.pendingFlusher = flusher
+        ReverseCastControl.pendingFlusher = flusher
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
@@ -329,6 +333,9 @@ class NetworkClient(
         isConnected = false
         if (FileTransferControl.pendingFlusher != null) {
             FileTransferControl.pendingFlusher = null
+        }
+        if (ReverseCastControl.pendingFlusher != null) {
+            ReverseCastControl.pendingFlusher = null
         }
 
         try {

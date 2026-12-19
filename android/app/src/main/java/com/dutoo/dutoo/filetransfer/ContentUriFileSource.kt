@@ -1,3 +1,5 @@
+@file:Suppress("NestedBlockDepth")
+
 package com.dutoo.dutoo.filetransfer
 
 import android.content.ContentResolver

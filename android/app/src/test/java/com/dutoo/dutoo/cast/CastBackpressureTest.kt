@@ -25,14 +25,10 @@ class CastBackpressureTest {
     fun dropsWholeQueueToNextKeyWhenOverCount() {
         val bp = CastBackpressure(maxQueuedFrames = 2)
         // Without credit, frames fill the queue instead of sending.
-        assertTrue(
-            bp.offer(frame(false, 0L), 0L, false)
-                is CastBackpressure.Decision.Enqueue
-        )
-        assertTrue(
-            bp.offer(frame(false, 10L), 10L, false)
-                is CastBackpressure.Decision.Enqueue
-        )
+        val first = bp.offer(frame(false, 0L), 0L, false)
+        assertTrue(first is CastBackpressure.Decision.Enqueue)
+        val second = bp.offer(frame(false, 10L), 10L, false)
+        assertTrue(second is CastBackpressure.Decision.Enqueue)
         val third = bp.offer(frame(false, 20L), 20L, false)
         assertTrue(third is CastBackpressure.Decision.DropToKey)
         val drop = third as CastBackpressure.Decision.DropToKey
@@ -73,10 +69,8 @@ class CastBackpressureTest {
     @Test
     fun creditStarveThreeSecondsDropsToKey() {
         val bp = CastBackpressure()
-        assertTrue(
-            bp.offer(frame(false, 0L), 0L, false)
-                is CastBackpressure.Decision.Enqueue
-        )
+        val first = bp.offer(frame(false, 0L), 0L, false)
+        assertTrue(first is CastBackpressure.Decision.Enqueue)
         val starved = bp.offer(frame(false, 3_000L), 3_000L, false)
         assertTrue(starved is CastBackpressure.Decision.DropToKey)
     }

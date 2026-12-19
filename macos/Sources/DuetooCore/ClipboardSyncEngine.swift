@@ -108,6 +108,7 @@ public final class ClipboardSyncEngine {
     }
 
     @discardableResult
+    // swiftlint:disable:next cyclomatic_complexity
     public func handle(_ input: ClipboardEngineInput) -> [ClipboardCommand] {
         guard !closed else { return [] }
         switch input {

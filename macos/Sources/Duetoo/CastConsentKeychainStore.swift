@@ -10,8 +10,8 @@ final class CastConsentKeychainStore: CastConsentStore {
         let key = storageKey(deviceId)
         guard let data = read(key: key), data.count >= 9 else { return .unset }
         var storedEpoch: UInt64 = 0
-        for i in 0..<8 {
-            storedEpoch = (storedEpoch << 8) | UInt64(data[i])
+        for idx in 0..<8 {
+            storedEpoch = (storedEpoch << 8) | UInt64(data[idx])
         }
         guard storedEpoch == epoch.rawValue else { return .unset }
         switch data[8] {

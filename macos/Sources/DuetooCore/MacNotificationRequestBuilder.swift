@@ -70,6 +70,7 @@ public enum MacNotificationRequestBuilder {
     public static let redactedBody = "Notification"
     public static let categoryId = "duetoo.android"
 
+    // swiftlint:disable:next function_parameter_count
     public static func build(
         notifId: UInt64,
         flags: AndroidNotificationPostFlags,

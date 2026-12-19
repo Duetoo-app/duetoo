@@ -1,3 +1,5 @@
+@file:Suppress("NestedBlockDepth", "LoopWithTooManyJumpStatements", "TooGenericExceptionCaught")
+
 package com.dutoo.dutoo.castapp
 
 import android.media.MediaCodec

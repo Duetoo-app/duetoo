@@ -1,6 +1,5 @@
 package com.dutoo.dutoo.protocol
 
-import org.json.JSONArray
 import org.json.JSONObject
 
 /** Loads `protocol/fixtures/file-transfer-v1.json` (Spec 021). */

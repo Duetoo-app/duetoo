@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Foundation
 
 /// Message types for capability `0x0030` (Spec 024 §3.3).

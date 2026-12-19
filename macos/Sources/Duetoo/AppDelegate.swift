@@ -739,7 +739,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return UserDefaults.standard.bool(forKey: "duetoo.debugAutoAcceptIncoming")
     }
 
-    // swiftlint:disable:next cyclomatic_complexity
+    // swiftlint:disable:next cyclomatic_complexity function_body_length
     @objc private func deviceMenuAction(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? DeviceMenuCommand else {
             return

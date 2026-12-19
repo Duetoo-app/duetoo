@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount", "ComplexCondition")
+
 package com.dutoo.dutoo.protocol
 
 import java.nio.ByteBuffer

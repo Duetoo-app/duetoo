@@ -1,3 +1,5 @@
+@file:Suppress("LongParameterList")
+
 package com.dutoo.dutoo.notifications
 
 import com.dutoo.dutoo.protocol.NotificationContentMode

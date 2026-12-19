@@ -25,12 +25,15 @@ import com.dutoo.dutoo.cast.CastEncodePlan
 import com.dutoo.dutoo.cast.ReverseCastController
 import com.dutoo.dutoo.castapp.CastRuntime
 import com.dutoo.dutoo.castapp.EncoderProbe
+import com.dutoo.dutoo.castapp.ReverseCastControl
+import com.dutoo.dutoo.castapp.ReverseCastHandler
 import com.dutoo.dutoo.castapp.ScreenCastService
 import com.dutoo.dutoo.filetransfer.AndroidFileTransferBootstrap
 import com.dutoo.dutoo.filetransfer.ContentUriFileSource
 import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.CapabilityGate
+import com.dutoo.dutoo.protocol.CastRequest
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.PairingUiState
@@ -124,7 +127,7 @@ class DisplayActivity : AppCompatActivity() {
             context = this,
             resultCode = result.resultCode,
             data = result.data!!,
-            macName = host.ifBlank { "Mac" },
+            macName = host.ifBlank { "Host" },
             width = plan.size.width,
             height = plan.size.height,
             densityDpi = metrics.densityDpi
@@ -465,8 +468,75 @@ class DisplayActivity : AppCompatActivity() {
             updateShareCastChip()
             return
         }
-        // Minimal overlay: system MediaProjection consent, then ScreenCastService.
-        // Full CAST_REQUEST → Mac accept → OS consent order lands with handler wiring.
+        val handler = ReverseCastControl.activeHandler
+        if (handler != null && handler.negotiated != null) {
+            handler.callbacks = ReverseCastHandler.Callbacks(
+                onAccept = { accept ->
+                    runOnUiThread {
+                        val step = CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.CastAcceptReceived(accept)
+                        )
+                        if (step.effects.contains(ReverseCastController.Effect.LaunchOsConsent)) {
+                            screenCaptureLauncher.launch(
+                                CastRuntime.gateway.createCaptureIntent(this)
+                            )
+                        }
+                    }
+                },
+                onDecline = { reason ->
+                    runOnUiThread {
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.CastDeclineReceived(reason)
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                },
+                onRemoteStop = { reason ->
+                    runOnUiThread {
+                        ScreenCastService.stop(this)
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.RemoteStop(reason)
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                },
+                onSessionClosed = {
+                    runOnUiThread {
+                        ScreenCastService.stop(this)
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.SessionClosed
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                }
+            )
+            val metrics = resources.displayMetrics
+            val probe = EncoderProbe.probe()
+            val phoneParams = probe.toPhoneParams()
+            val step = CastRuntime.controller.onEvent(
+                ReverseCastController.Event.UserTapsShare(
+                    capabilityNegotiated = true,
+                    apiOk = Build.VERSION.SDK_INT >= ReverseCastCapability.MIN_API_LEVEL
+                )
+            )
+            if (step.effects.contains(ReverseCastController.Effect.SendCastRequest)) {
+                val request = CastRequest(
+                    codecMask = phoneParams?.codecMask ?: ReverseCastCapability.CODEC_AVC,
+                    screenWidth = metrics.widthPixels,
+                    screenHeight = metrics.heightPixels,
+                    densityDpi = metrics.densityDpi,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    flags = phoneParams?.flags ?: 0
+                )
+                lifecycleScope.launch(Dispatchers.IO) {
+                    handler.sendRequest(request)
+                }
+            }
+            return
+        }
         screenCaptureLauncher.launch(CastRuntime.gateway.createCaptureIntent(this))
     }
 

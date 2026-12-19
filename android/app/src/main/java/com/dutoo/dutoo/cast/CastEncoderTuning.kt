@@ -1,3 +1,5 @@
+@file:Suppress("FunctionOnlyReturningConstant")
+
 package com.dutoo.dutoo.cast
 
 /**

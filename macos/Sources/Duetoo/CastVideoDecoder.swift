@@ -82,63 +82,76 @@ final class CastVideoDecoder {
         sets: AnnexB.ParameterSets,
         codec: ReverseCastCodec
     ) -> CMFormatDescription? {
-        var format: CMFormatDescription?
         switch codec {
         case .avc:
-            let status = sets.sps.withUnsafeBytes { spsPtr in
+            return makeAvcFormatDescription(sets: sets)
+        case .hevc:
+            return makeHevcFormatDescription(sets: sets)
+        }
+    }
+
+    private func makeAvcFormatDescription(
+        sets: AnnexB.ParameterSets
+    ) -> CMFormatDescription? {
+        var format: CMFormatDescription?
+        let status = sets.sps.withUnsafeBytes { spsPtr in
+            sets.pps.withUnsafeBytes { ppsPtr in
+                let sps = spsPtr.bindMemory(to: UInt8.self).baseAddress!
+                let pps = ppsPtr.bindMemory(to: UInt8.self).baseAddress!
+                let sizes = [sets.sps.count, sets.pps.count]
+                return sizes.withUnsafeBufferPointer { sizeBuf in
+                    var pointers = [sps, pps]
+                    return pointers.withUnsafeMutableBufferPointer { ptrBuf in
+                        CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                            allocator: kCFAllocatorDefault,
+                            parameterSetCount: 2,
+                            parameterSetPointers: ptrBuf.baseAddress!,
+                            parameterSetSizes: sizeBuf.baseAddress!,
+                            nalUnitHeaderLength: 4,
+                            formatDescriptionOut: &format
+                        )
+                    }
+                }
+            }
+        }
+        return status == noErr ? format : nil
+    }
+
+    private func makeHevcFormatDescription(
+        sets: AnnexB.ParameterSets
+    ) -> CMFormatDescription? {
+        guard let vps = sets.vps else { return nil }
+        var format: CMFormatDescription?
+        let status = vps.withUnsafeBytes { vpsPtr in
+            sets.sps.withUnsafeBytes { spsPtr in
                 sets.pps.withUnsafeBytes { ppsPtr in
-                    let sps = spsPtr.bindMemory(to: UInt8.self).baseAddress!
-                    let pps = ppsPtr.bindMemory(to: UInt8.self).baseAddress!
-                    let sizes = [sets.sps.count, sets.pps.count]
+                    let vpsBase = vpsPtr.bindMemory(to: UInt8.self).baseAddress!
+                    let spsBase = spsPtr.bindMemory(to: UInt8.self).baseAddress!
+                    let ppsBase = ppsPtr.bindMemory(to: UInt8.self).baseAddress!
+                    let sizes = [vps.count, sets.sps.count, sets.pps.count]
                     return sizes.withUnsafeBufferPointer { sizeBuf in
-                        var pointers = [sps, pps]
+                        var pointers = [vpsBase, spsBase, ppsBase]
                         return pointers.withUnsafeMutableBufferPointer { ptrBuf in
-                            CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                            CMVideoFormatDescriptionCreateFromHEVCParameterSets(
                                 allocator: kCFAllocatorDefault,
-                                parameterSetCount: 2,
+                                parameterSetCount: 3,
                                 parameterSetPointers: ptrBuf.baseAddress!,
                                 parameterSetSizes: sizeBuf.baseAddress!,
                                 nalUnitHeaderLength: 4,
+                                extensions: nil,
                                 formatDescriptionOut: &format
                             )
                         }
                     }
                 }
             }
-            return status == noErr ? format : nil
-        case .hevc:
-            guard let vps = sets.vps else { return nil }
-            let status = vps.withUnsafeBytes { vpsPtr in
-                sets.sps.withUnsafeBytes { spsPtr in
-                    sets.pps.withUnsafeBytes { ppsPtr in
-                        let v = vpsPtr.bindMemory(to: UInt8.self).baseAddress!
-                        let s = spsPtr.bindMemory(to: UInt8.self).baseAddress!
-                        let p = ppsPtr.bindMemory(to: UInt8.self).baseAddress!
-                        let sizes = [vps.count, sets.sps.count, sets.pps.count]
-                        return sizes.withUnsafeBufferPointer { sizeBuf in
-                            var pointers = [v, s, p]
-                            return pointers.withUnsafeMutableBufferPointer { ptrBuf in
-                                CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-                                    allocator: kCFAllocatorDefault,
-                                    parameterSetCount: 3,
-                                    parameterSetPointers: ptrBuf.baseAddress!,
-                                    parameterSetSizes: sizeBuf.baseAddress!,
-                                    nalUnitHeaderLength: 4,
-                                    extensions: nil,
-                                    formatDescriptionOut: &format
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            return status == noErr ? format : nil
         }
+        return status == noErr ? format : nil
     }
 
     private func makeBlockBuffer(_ data: Data) -> CMBlockBuffer? {
         var block: CMBlockBuffer?
-        let status = data.withUnsafeBytes { raw in
+        let status = data.withUnsafeBytes { _ in
             CMBlockBufferCreateWithMemoryBlock(
                 allocator: kCFAllocatorDefault,
                 memoryBlock: nil,

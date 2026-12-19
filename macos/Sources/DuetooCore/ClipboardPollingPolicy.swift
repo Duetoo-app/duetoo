@@ -5,6 +5,7 @@ public enum ClipboardPollingPolicy {
     /// Timer runs only while ≥ 1 connected device qualifies for Mac→device send.
     public static func shouldRunTimer(
         paused: Bool,
+        // swiftlint:disable:next large_tuple
         devices: [(mode: ClipboardMode, peerAccepting: Bool, blocked: Bool)]
     ) -> Bool {
         guard !paused else { return false }

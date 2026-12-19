@@ -55,41 +55,42 @@ public enum AnnexB {
     ) -> Sample? {
         let nals = splitNals(annexB)
         guard !nals.isEmpty else { return nil }
-        var vps: Data?
-        var sps: Data?
-        var pps: Data?
-        var sampleNals: [Data] = []
-        for nal in nals {
-            guard let type = nalType(nal, codec: codec) else { continue }
-            switch (codec, type) {
-            case (.avc, 7):
-                sps = nal
-            case (.avc, 8):
-                pps = nal
-            case (.hevc, 32):
-                vps = nal
-            case (.hevc, 33):
-                sps = nal
-            case (.hevc, 34):
-                pps = nal
-            default:
-                sampleNals.append(nal)
-            }
+        let extracted = extractParameterSets(nals, codec: codec)
+        let pref = lengthPrefixed(extracted.samples)
+        guard let sps = extracted.sps, let pps = extracted.pps else {
+            return Sample(parameterSets: nil, lengthPrefixedNals: pref)
         }
-        guard let sps, let pps else {
-            // Non-key frames may omit parameter sets.
-            return Sample(
-                parameterSets: nil,
-                lengthPrefixedNals: lengthPrefixed(sampleNals)
-            )
-        }
-        if codec == .hevc, vps == nil {
+        if codec == .hevc, extracted.vps == nil {
             return nil
         }
         return Sample(
-            parameterSets: ParameterSets(vps: vps, sps: sps, pps: pps),
-            lengthPrefixedNals: lengthPrefixed(sampleNals)
+            parameterSets: ParameterSets(vps: extracted.vps, sps: sps, pps: pps),
+            lengthPrefixedNals: pref
         )
+    }
+
+    private struct ExtractedNals {
+        var vps: Data?
+        var sps: Data?
+        var pps: Data?
+        var samples: [Data] = []
+    }
+
+    private static func extractParameterSets(
+        _ nals: [Data],
+        codec: ReverseCastCodec
+    ) -> ExtractedNals {
+        var out = ExtractedNals()
+        for nal in nals {
+            guard let type = nalType(nal, codec: codec) else { continue }
+            switch (codec, type) {
+            case (.avc, 7), (.hevc, 33): out.sps = nal
+            case (.avc, 8), (.hevc, 34): out.pps = nal
+            case (.hevc, 32): out.vps = nal
+            default: out.samples.append(nal)
+            }
+        }
+        return out
     }
 
     public static func lengthPrefixed(_ nals: [Data]) -> Data {
@@ -115,17 +116,17 @@ public enum AnnexB {
         _ bytes: [UInt8],
         from: Int
     ) -> (start: Int, end: Int)? {
-        var i = from
-        while i + 2 < bytes.count {
-            if bytes[i] == 0, bytes[i + 1] == 0 {
-                if bytes[i + 2] == 1 {
-                    return (i, i + 3)
+        var index = from
+        while index + 2 < bytes.count {
+            if bytes[index] == 0, bytes[index + 1] == 0 {
+                if bytes[index + 2] == 1 {
+                    return (index, index + 3)
                 }
-                if i + 3 < bytes.count, bytes[i + 2] == 0, bytes[i + 3] == 1 {
-                    return (i, i + 4)
+                if index + 3 < bytes.count, bytes[index + 2] == 0, bytes[index + 3] == 1 {
+                    return (index, index + 4)
                 }
             }
-            i += 1
+            index += 1
         }
         return nil
     }

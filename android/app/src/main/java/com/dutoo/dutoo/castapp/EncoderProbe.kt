@@ -1,3 +1,5 @@
+@file:Suppress("NestedBlockDepth", "LoopWithTooManyJumpStatements")
+
 package com.dutoo.dutoo.castapp
 
 import android.media.MediaCodecInfo
@@ -60,8 +62,9 @@ object EncoderProbe {
                 return if (a <= 0) 16 else a
             }
 
-        fun toPhoneParams(singleAppCapable: Boolean = Build.VERSION.SDK_INT >= 34):
-            ReverseCastCapability.PhoneParams? {
+        fun toPhoneParams(
+            singleAppCapable: Boolean = Build.VERSION.SDK_INT >= 34
+        ): ReverseCastCapability.PhoneParams? {
             if (!hasHardwareEncoder) return null
             val flags = if (singleAppCapable) {
                 ReverseCastCapability.PHONE_SINGLE_APP_CAPABLE

@@ -18,8 +18,7 @@ public enum NotificationAvailability {
         // XCTest / swiftpm tool bundles are not the Mac app.
         if bundleIdentifier.hasPrefix("com.apple.")
             || bundleIdentifier.contains("xctest")
-            || bundleIdentifier.hasSuffix(".xctest")
-        {
+            || bundleIdentifier.hasSuffix(".xctest") {
             return .unusable
         }
         return .usable

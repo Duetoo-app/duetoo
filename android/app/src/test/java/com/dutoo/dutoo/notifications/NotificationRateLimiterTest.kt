@@ -45,10 +45,8 @@ class NotificationRateLimiterTest {
 
     @Test
     fun crossKeyRepost_dropped() {
-        assertTrue(
-            limiter.evaluatePost(1L, payload(key = "a", title = "same", text = "body"))
-                is NotificationRateLimiter.LimitDecision.Allow
-        )
+        val first = limiter.evaluatePost(1L, payload(key = "a", title = "same", text = "body"))
+        assertTrue(first is NotificationRateLimiter.LimitDecision.Allow)
         nowMs += 500
         val other = limiter.evaluatePost(
             2L,

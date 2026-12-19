@@ -67,16 +67,16 @@ public struct AndroidNotificationParams: Equatable, Sendable {
         guard params.count <= maxParamsBytes else { return nil }
         var flags: AndroidNotificationParamFlags = []
         var maxIcon: UInt16?
-        var i = 0
+        var index = 0
         let bytes = [UInt8](params)
-        while i < bytes.count {
-            guard i + 2 <= bytes.count else { return nil }
-            let tag = bytes[i]
-            let len = Int(bytes[i + 1])
-            i += 2
-            guard i + len <= bytes.count else { return nil }
-            let value = Array(bytes[i..<(i + len)])
-            i += len
+        while index < bytes.count {
+            guard index + 2 <= bytes.count else { return nil }
+            let tag = bytes[index]
+            let len = Int(bytes[index + 1])
+            index += 2
+            guard index + len <= bytes.count else { return nil }
+            let value = Array(bytes[index..<(index + len)])
+            index += len
             switch tag {
             case 0x01:
                 guard len == 1 else { return nil }
@@ -165,6 +165,7 @@ public enum AndroidNotificationMessages {
         Data([state.rawValue, contentMode.rawValue, flags])
     }
 
+    // swiftlint:disable:next large_tuple
     public static func decodeSourceState(_ body: Data) -> (
         AndroidNotificationSourceState,
         AndroidNotificationContentMode,
@@ -218,6 +219,7 @@ public enum AndroidNotificationMessages {
         return data
     }
 
+    // swiftlint:disable:next large_tuple
     public static func decodeAppInfo(_ body: Data) -> (
         appId: UInt16,
         iconHash: Data,
@@ -274,6 +276,7 @@ public enum AndroidNotificationMessages {
     public static func decodeIconData(
         _ body: Data,
         maxIconBytes: UInt16 = AndroidNotificationParams.defaultMaxIconBytes
+        // swiftlint:disable:next large_tuple
     ) -> (appId: UInt16, iconHash: Data, format: UInt8, png: Data)? {
         var cursor = ByteCursor(body)
         guard let appId = cursor.readU16(), appId != 0,
@@ -287,6 +290,7 @@ public enum AndroidNotificationMessages {
 
     // MARK: POST
 
+    // swiftlint:disable:next function_parameter_count
     public static func encodePost(
         notifId: UInt64,
         appId: UInt16,
@@ -313,6 +317,7 @@ public enum AndroidNotificationMessages {
         return data
     }
 
+    // swiftlint:disable:next large_tuple
     public static func decodePost(_ body: Data) -> (
         notifId: UInt64,
         appId: UInt16,
