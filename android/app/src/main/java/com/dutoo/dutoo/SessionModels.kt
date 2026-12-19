@@ -1,5 +1,6 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.PairingUiState
 
 /**
@@ -20,7 +21,8 @@ enum class SessionLeaseKind {
 /** Where a session connects. [qrUri] is set when pairing from a scanned QR. */
 data class SessionEndpoint(
     val hostAndPort: String,
-    val qrUri: String? = null
+    val qrUri: String? = null,
+    val authIntent: AuthIntent = AuthIntent.Manual
 )
 
 /** Why a session ended. Delivered to the observer and kept in [SessionState.Ended]. */

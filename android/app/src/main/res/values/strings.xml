@@ -44,4 +44,15 @@
     <string name="saved_host_reconnect">Reconnect</string>
     <string name="saved_host_forget_confirm">Forget %1$s? You\'ll need to pair again next time.</string>
     <string name="saved_host_forgot">Forgot %1$s</string>
+    <string name="auto_connect_global">Auto-connect</string>
+    <string name="auto_connect_host">Connect automatically</string>
+    <string name="auto_connect_looking">Looking for %1$s…</string>
+    <string name="auto_connect_connecting">Connecting to %1$s…</string>
+    <string name="auto_connect_not_nearby">%1$s is not nearby</string>
+    <string name="auto_connect_paused">Paused. Tap Connect to resume.</string>
+    <string name="auto_connect_needs_pairing">%1$s needs to be paired again</string>
+    <string name="auto_connect_identity_mismatch">This is not the host you paired with</string>
+    <string name="auto_connect_reconnecting">Reconnecting…</string>
+    <string name="auto_connect_first_notice">This tablet will connect to %1$s automatically. You can turn this off in Saved hosts.</string>
+    <string name="auto_connect_cancel">Cancel</string>
 </resources>
