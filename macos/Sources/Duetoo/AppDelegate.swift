@@ -695,6 +695,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 self.applyDisplayMode(deviceId: command.deviceId, mode: .extend)
             }
+        case .setNotificationsOn,
+             .setNotificationsOff,
+             .setNotificationPreview,
+             .showMutedApps:
+            // Wired when AppDelegate notification prefs land (Spec 023).
+            break
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()

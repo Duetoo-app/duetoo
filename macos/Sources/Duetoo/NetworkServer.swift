@@ -39,6 +39,10 @@ class NetworkServer {
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private let bulkArbiter = BulkArbiter()
     private let controlRegistry = ControlPolicyRegistry()
+    private let notificationPreferences = InMemoryNotificationPreferences()
+    private let notificationCenter: MacNotificationCenter =
+        NullMacNotificationCenter()
+    private var notificationHandler: AndroidNotificationHandler?
     private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
@@ -123,17 +127,53 @@ class NetworkServer {
         self.identity = loaded.0
         self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
         queue.setSpecific(key: queueKey, value: 1)
+        let handler = AndroidNotificationHandler(
+            preferences: notificationPreferences,
+            center: notificationCenter,
+            rateGuard: MacNotificationRateGuard(
+                now: { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+            ),
+            deviceName: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }?.name
+                    ?? "Device"
+            },
+            trustRecord: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }
+            },
+            availability: { NotificationAvailability.status() }
+        )
+        self.notificationHandler = handler
+        AndroidNotificationHandler.registerPolicy(
+            in: controlRegistry,
+            preferences: notificationPreferences,
+            trustRecord: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }
+            },
+            osUsable: {
+                NotificationAvailability.isUsable()
+                    && handler.center.authorizationStatus() != .denied
+            }
+        )
+        trustChanges.register(
+            NotificationForgetObserver(
+                preferences: notificationPreferences
+            ),
+            name: "notifications"
+        )
         #if DEBUG
         DebugSinkHandler.registerPolicy(in: controlRegistry)
         #endif
     }
 
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        var handlers: [ControlCapabilityHandler] = []
+        if let notificationHandler {
+            handlers.append(notificationHandler)
+        }
         #if DEBUG
-        return [DebugSinkHandler()]
-        #else
-        return []
+        handlers.append(DebugSinkHandler())
         #endif
+        return handlers
     }
 
     deinit { stop() }

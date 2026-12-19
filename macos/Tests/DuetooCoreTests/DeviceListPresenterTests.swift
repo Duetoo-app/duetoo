@@ -123,5 +123,57 @@ final class DeviceListPresenterTests: XCTestCase {
         XCTAssertEqual(rows[0].subtitle, "Trusted · Offline · Control · Mirror")
         XCTAssertEqual(rows[1].subtitle, "Trusted · Offline · View only · Mirror")
     }
+
+    /// T-23-17: notification actions for trusted/connected, not pending.
+    func test_notificationActionsForTrustedAndConnectedNotPending() {
+        let connected = [
+            ConnectedDeviceSnapshot(
+                deviceId: Data([1]),
+                name: "Live",
+                address: "1.1.1.1",
+                transport: .wifi,
+                permission: .control,
+                isPending: false
+            ),
+            ConnectedDeviceSnapshot(
+                deviceId: Data([2]),
+                name: "Pending",
+                address: "2.2.2.2",
+                transport: .usbCable,
+                permission: .viewOnly,
+                isPending: true
+            ),
+        ]
+        let trusted = [
+            TrustRecord(
+                deviceId: Data([3]),
+                devicePub: Data(repeating: 1, count: 65),
+                name: "Offline",
+                permission: .viewOnly,
+                createdAt: 0
+            )
+        ]
+        let rows = DeviceListPresenter.rows(
+            connected: connected,
+            trusted: trusted
+        )
+        let live = rows.first { $0.name == "Live" }!
+        let pending = rows.first { $0.name == "Pending" }!
+        let offline = rows.first { $0.name == "Offline" }!
+
+        XCTAssertTrue(live.actions.contains(.setNotificationsOn))
+        XCTAssertTrue(live.actions.contains(.setNotificationsOff))
+        XCTAssertTrue(
+            live.actions.contains(.setNotificationPreview(.hideContent))
+        )
+        XCTAssertTrue(live.actions.contains(.showMutedApps))
+
+        XCTAssertTrue(offline.actions.contains(.setNotificationsOn))
+        XCTAssertTrue(offline.actions.contains(.showMutedApps))
+
+        XCTAssertFalse(pending.actions.contains(.setNotificationsOn))
+        XCTAssertFalse(pending.actions.contains(.showMutedApps))
+        XCTAssertEqual(pending.actions, [.enterCode, .reject])
+    }
 }
 

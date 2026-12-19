@@ -244,6 +244,17 @@ enum StatusMenuBuilder {
             case .setControl: title = "Allow control"
             case .setMirror: title = "Mirror"
             case .setExtend: title = "Extend"
+            case .setNotificationsOn:
+                title = "Show notifications from this device"
+            case .setNotificationsOff:
+                title = "Hide notifications from this device"
+            case .setNotificationPreview(let mode):
+                switch mode {
+                case .always: title = "Preview: Always"
+                case .hideContent: title = "Preview: Hide content"
+                case .appNameOnly: title = "Preview: App name only"
+                }
+            case .showMutedApps: title = "Muted apps…"
             case .disconnect: title = "Disconnect"
             case .forget: title = "Forget Device…"
             case .enterCode: title = "Enter Code…"
