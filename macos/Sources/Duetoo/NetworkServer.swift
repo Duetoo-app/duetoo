@@ -39,9 +39,10 @@ class NetworkServer {
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private let bulkArbiter = BulkArbiter()
     private let controlRegistry = ControlPolicyRegistry()
-    private let notificationPreferences = InMemoryNotificationPreferences()
-    private let notificationCenter: MacNotificationCenter =
-        NullMacNotificationCenter()
+    private let notificationPreferences: NotificationPreferences =
+        UserDefaultsNotificationPreferences()
+    private let notificationCenter: MacNotificationCenter
+    private let userNotificationAdapter: UserNotificationCenterAdapter?
     private var notificationHandler: AndroidNotificationHandler?
     private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
@@ -126,6 +127,14 @@ class NetworkServer {
         let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
         self.identity = loaded.0
         self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
+        if NotificationAvailability.isUsable() {
+            let adapter = UserNotificationCenterAdapter()
+            self.userNotificationAdapter = adapter
+            self.notificationCenter = adapter
+        } else {
+            self.userNotificationAdapter = nil
+            self.notificationCenter = NullMacNotificationCenter()
+        }
         queue.setSpecific(key: queueKey, value: 1)
         let handler = AndroidNotificationHandler(
             preferences: notificationPreferences,
@@ -140,7 +149,10 @@ class NetworkServer {
             trustRecord: { [weak self] id in
                 self?.trustedCache.first { $0.deviceId == id }
             },
-            availability: { NotificationAvailability.status() }
+            availability: { NotificationAvailability.status() },
+            onIconValidated: { [weak self] hash, png in
+                self?.userNotificationAdapter?.cacheIcon(hash: hash, png: png)
+            }
         )
         self.notificationHandler = handler
         AndroidNotificationHandler.registerPolicy(
@@ -156,7 +168,18 @@ class NetworkServer {
         )
         trustChanges.register(
             NotificationForgetObserver(
-                preferences: notificationPreferences
+                preferences: notificationPreferences,
+                onForgotten: { [weak self] deviceId in
+                    guard let self else { return }
+                    let prefix = "duetoo.android."
+                        + deviceId.map { String(format: "%02x", $0) }.joined()
+                        + "."
+                    let ids = self.notificationCenter.deliveredIds()
+                        .filter { $0.hasPrefix(prefix) }
+                    if !ids.isEmpty {
+                        self.notificationCenter.removeDelivered(ids: ids)
+                    }
+                }
             ),
             name: "notifications"
         )
@@ -174,6 +197,42 @@ class NetworkServer {
         handlers.append(DebugSinkHandler())
         #endif
         return handlers
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool, deviceId: Data) {
+        queue.async { [weak self] in
+            guard let self,
+                  let handler = self.notificationHandler,
+                  let record = self.trustedCache.first(
+                    where: { $0.deviceId == deviceId }
+                  )
+            else { return }
+            if enabled {
+                handler.setConsentOn(
+                    deviceId: deviceId,
+                    epoch: record.epoch,
+                    context: nil
+                )
+            } else {
+                handler.setConsentOff(
+                    deviceId: deviceId,
+                    epoch: record.epoch,
+                    context: nil
+                )
+            }
+        }
+    }
+
+    func setNotificationPreview(
+        _ mode: NotificationPreviewMode,
+        deviceId: Data
+    ) {
+        queue.async { [weak self] in
+            self?.notificationPreferences.setPreviewMode(
+                mode,
+                for: deviceId
+            )
+        }
     }
 
     deinit { stop() }

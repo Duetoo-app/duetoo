@@ -695,11 +695,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 self.applyDisplayMode(deviceId: command.deviceId, mode: .extend)
             }
-        case .setNotificationsOn,
-             .setNotificationsOff,
-             .setNotificationPreview,
-             .showMutedApps:
-            // Wired when AppDelegate notification prefs land (Spec 023).
+        case .setNotificationsOn:
+            networkServer?.setNotificationsEnabled(
+                true,
+                deviceId: command.deviceId
+            )
+        case .setNotificationsOff:
+            networkServer?.setNotificationsEnabled(
+                false,
+                deviceId: command.deviceId
+            )
+        case .setNotificationPreview(let mode):
+            networkServer?.setNotificationPreview(
+                mode,
+                deviceId: command.deviceId
+            )
+        case .showMutedApps:
             break
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)

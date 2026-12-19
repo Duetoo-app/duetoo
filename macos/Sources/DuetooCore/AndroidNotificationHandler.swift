@@ -17,6 +17,7 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
     private let trustRecord: (Data) -> TrustRecord?
     private let availability: () -> NotificationAvailabilityStatus
     private let onAskConsent: ((Data) -> Void)?
+    private let onIconValidated: ((Data, Data) -> Void)?
 
     private var apps: [UInt16: NotificationAppInfo] = [:]
     private var knownIcons: Set<Data> = []
@@ -53,7 +54,8 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
         availability: @escaping () -> NotificationAvailabilityStatus = {
             NotificationAvailability.status()
         },
-        onAskConsent: ((Data) -> Void)? = nil
+        onAskConsent: ((Data) -> Void)? = nil,
+        onIconValidated: ((Data, Data) -> Void)? = nil
     ) {
         self.preferences = preferences
         self.center = center
@@ -63,6 +65,7 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
         self.trustRecord = trustRecord
         self.availability = availability
         self.onAskConsent = onAskConsent
+        self.onIconValidated = onIconValidated
     }
 
     public static func registerPolicy(
@@ -351,9 +354,10 @@ public final class AndroidNotificationHandler: ControlCapabilityHandler {
             maxIconBytes: Self.maxIconBytes
         )
         switch result {
-        case .success:
+        case .success(let png):
             knownIcons.insert(decoded.iconHash)
             pendingIcons.remove(decoded.iconHash)
+            onIconValidated?(decoded.iconHash, png)
             context.consumed(
                 streamId: message.streamId,
                 bytes: UInt32(message.body.count)
