@@ -19,6 +19,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import com.dutoo.dutoo.protocol.AuthFrames
+import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.CapabilityGate
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
@@ -62,6 +63,7 @@ class DisplayActivity : AppCompatActivity() {
 
     private var host: String = ""
     private var qrUri: String? = null
+    private var authIntent: AuthIntent = AuthIntent.Manual
     private var videoWidth = 0
     private var videoHeight = 0
 
@@ -94,6 +96,9 @@ class DisplayActivity : AppCompatActivity() {
             ?: intent.getStringExtra("host")
             ?: ""
         qrUri = intent.getStringExtra(EXTRA_QR_URI)?.takeIf { it.isNotBlank() }
+        authIntent = intent.getStringExtra(EXTRA_AUTH_INTENT)
+            ?.let { runCatching { AuthIntent.valueOf(it) }.getOrNull() }
+            ?: AuthIntent.Manual
 
         initViews()
         // A recreated Activity (rotation, system kill) re-attaches to the
@@ -172,7 +177,7 @@ class DisplayActivity : AppCompatActivity() {
     private fun startStreaming() {
         lifecycleScope.launch {
             val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
-            sessionHolder.connect(SessionEndpoint(host, qrUri), hello)
+            sessionHolder.connect(SessionEndpoint(host, qrUri, authIntent), hello)
             sessionRequested = true
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) attachObserver()
         }
@@ -569,5 +574,6 @@ class DisplayActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_HOST = "host"
         const val EXTRA_QR_URI = "qr_uri"
+        const val EXTRA_AUTH_INTENT = "auth_intent"
     }
 }

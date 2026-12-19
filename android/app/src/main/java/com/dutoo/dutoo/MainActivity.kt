@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.DiscoveredHost
 import com.dutoo.dutoo.protocol.DiscoverySavedMatch
 import com.dutoo.dutoo.protocol.NetworkClients
@@ -48,6 +49,8 @@ class MainActivity : AppCompatActivity() {
 
     private val discovery by lazy { DiscoveryService(this) }
     private val hostPinStore by lazy { PrefsHostPinStore(this) }
+    private val autoConnectSettings by lazy { PrefsAutoConnectSettings(this) }
+    private var autoConnect: AutoConnectCoordinator? = null
     private lateinit var savedHostsAdapter: SavedHostsAdapter
 
     private val qrScannerLauncher = registerForActivityResult(
@@ -87,6 +90,23 @@ class MainActivity : AppCompatActivity() {
 
         initViews()
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
+        AppHostTrust.broadcaster.register(
+            { event ->
+                when (event) {
+                    is HostTrustEvent.Paired -> {
+                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                        autoConnectSettings.markPaired(hex)
+                        autoConnectSettings.setNeedsPairing(hex, false)
+                    }
+                    is HostTrustEvent.Revoked -> {
+                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                        autoConnectSettings.setNeedsPairing(hex, true)
+                    }
+                    is HostTrustEvent.Forgotten -> Unit
+                }
+            },
+            "auto-connect-settings"
+        )
         handleIntent(intent)
     }
 
@@ -248,6 +268,30 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
+        if (autoConnect == null && ::statusLine.isInitialized) {
+            autoConnect = AutoConnectCoordinator(
+                AutoConnectCoordinator.Deps(
+                    context = this,
+                    scope = lifecycleScope,
+                    pins = hostPinStore,
+                    settings = autoConnectSettings,
+                    discovery = { timeout -> discovery.discoverHosts(timeout) },
+                    onStatus = { message ->
+                        if (!message.isNullOrBlank()) statusLine.text = message
+                    },
+                    openDisplay = { endpoint ->
+                        val intent = Intent(this, DisplayActivity::class.java)
+                        intent.putExtra(DisplayActivity.EXTRA_HOST, endpoint)
+                        intent.putExtra(
+                            DisplayActivity.EXTRA_AUTH_INTENT,
+                            AuthIntent.AutoReconnect.name
+                        )
+                        startActivity(intent)
+                    }
+                )
+            )
+        }
+        autoConnect?.start()
         val filter = IntentFilter(CableLink.ACTION)
         val sticky = when (CableLink.receiverMode(Build.VERSION.SDK_INT)) {
             CableReceiverMode.EXPORTED ->
@@ -259,6 +303,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        autoConnect?.stop()
         unregisterReceiver(cableReceiver)
         super.onStop()
     }
@@ -419,6 +464,8 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.saved_host_forget) { _, _ ->
                 val id = row.hostIdHex.decodeHexBytes() ?: return@setPositiveButton
                 hostPinStore.forget(id)
+                AppHostTrust.broadcaster.notify(HostTrustEvent.Forgotten(id))
+                PrefsAutoConnectSettings(this).setNeedsPairing(row.hostIdHex, false)
                 Toast.makeText(
                     this,
                     getString(R.string.saved_host_forgot, row.displayName),

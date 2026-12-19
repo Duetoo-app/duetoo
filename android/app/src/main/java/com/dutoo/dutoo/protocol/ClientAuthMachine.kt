@@ -3,6 +3,7 @@ package com.dutoo.dutoo.protocol
 import com.dutoo.dutoo.Handshake
 import com.dutoo.dutoo.HandshakeReply
 import com.dutoo.dutoo.HelloMessage
+import com.dutoo.dutoo.HostTrustEvent
 
 interface DeviceKeyStore {
     fun deviceId(): ByteArray
@@ -74,19 +75,22 @@ data class ClientAuthOutput(
     val framesToSend: List<ByteArray> = emptyList(),
     val ui: PairingUiState? = null,
     val configured: HandshakeReply.Config? = null,
-    val abort: Boolean = false
+    val abort: Boolean = false,
+    /** Spec 020 FR-020-94 — raised on new pin / re-pair and SESSION_END revoke. */
+    val hostTrust: HostTrustEvent? = null
 )
 
 /**
  * Tablet-side pairing / trusted-reconnect state machine (pure).
  */
-@Suppress("LongParameterList", "CyclomaticComplexMethod")
+@Suppress("LongParameterList", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
 class ClientAuthMachine(
     private val keys: DeviceKeyStore,
     private val pins: HostPinStore,
     private val deviceName: String,
     private val hostAddress: String,
     private val scannedQr: QrPairingPayload? = null,
+    private val authIntent: AuthIntent = AuthIntent.Manual,
     private val ephemeralFactory: () -> Pair<ByteArray, ByteArray> = {
         PairingCrypto.generateEphemeral()
     },
@@ -203,8 +207,14 @@ class ClientAuthMachine(
                 val plain = openControlPayload(frame.type, frame.payload)
                     ?: return fail("bad sealed DISPLAY_MODE")
                 val notify = AuthFrames.DisplayModeNotify.decode(plain)
+                val previousMode = displayMode
                 if (notify != null) {
                     displayMode = notify.mode
+                }
+                // Keepalive reuses DISPLAY_MODE (FR-020-22): only emit UI when
+                // the mode actually changes so the waiting overlay does not restart.
+                if (displayMode == previousMode) {
+                    return ClientAuthOutput()
                 }
                 ClientAuthOutput(
                     ui = PairingUiState(
@@ -241,12 +251,18 @@ class ClientAuthMachine(
                 sessionCrypto?.zeroize()
                 sessionCrypto = null
                 transportReady = false
+                val revokedId = offer?.hostId ?: reconnectHostId
                 ClientAuthOutput(
                     ui = PairingUiState(
                         state = ClientAuthState.Failed,
                         message = message
                     ),
-                    abort = true
+                    abort = true,
+                    hostTrust = if (reason == SESSION_END_REVOKED && revokedId != null) {
+                        HostTrustEvent.Revoked(revokedId)
+                    } else {
+                        null
+                    }
                 )
             }
             else -> ClientAuthOutput()
@@ -363,6 +379,25 @@ class ClientAuthMachine(
         synchronized(controlLock) { controlDispatcher?.sessionDidClose() }
     }
 
+    /** Auto-reconnect abort when the host sends OFFER (FR-020-16). */
+    private fun abortNeedsPairing(hostName: String): ClientAuthOutput {
+        state = ClientAuthState.Failed
+        return ClientAuthOutput(
+            framesToSend = listOf(
+                AuthFrames.encode(
+                    AuthFrames.Frame(AuthFrames.Type.ABORT, byteArrayOf(1))
+                )
+            ),
+            abort = true,
+            ui = PairingUiState(
+                state = ClientAuthState.Failed,
+                hostName = hostName,
+                hostAddress = hostAddress,
+                message = "$hostName needs to be paired again"
+            )
+        )
+    }
+
     fun sealTouchPacket(plaintext13: ByteArray): ByteArray? {
         val crypto = sessionCrypto ?: return null
         if (!transportReady) return null
@@ -388,6 +423,15 @@ class ClientAuthMachine(
 
     val currentPermission: Int get() = permission
     val currentState: ClientAuthState get() = state
+    val intent: AuthIntent get() = authIntent
+
+    /** Host id for the live offer / challenge, if any. */
+    fun currentHostId(): ByteArray? =
+        offer?.hostId ?: reconnectHostId
+
+    /** True when a DISPLAY_MODE frame should arm the link watchdog. */
+    fun isStreamingApproved(): Boolean =
+        state == ClientAuthState.Approved && transportReady
 
     private fun onOffer(payload: ByteArray): ClientAuthOutput {
         if (state != ClientAuthState.WaitingForMac) {
@@ -397,6 +441,9 @@ class ClientAuthMachine(
         val existing = pins.lookup(offer.hostId)
         if (existing != null && !existing.first.contentEquals(offer.hostPub)) {
             return fail(PairingClientCopy.NOT_PINNED_HOST)
+        }
+        if (authIntent == AuthIntent.AutoReconnect) {
+            return abortNeedsPairing(offer.hostName)
         }
         val qr = scannedQr
         if (qr != null) {
@@ -521,15 +568,18 @@ class ClientAuthMachine(
             return fail("bad host signature")
         }
         permission = accept.permission
+        var pairedEvent: HostTrustEvent? = null
         if (accept.trusted) {
             val existing = pins.lookup(offer.hostId)
             if (existing != null) {
                 if (!existing.first.contentEquals(offer.hostPub)) {
                     return fail(PairingClientCopy.NOT_PINNED_HOST)
                 }
-                // Never overwrite an existing pin.
+                // Never overwrite an existing pin; re-pair still raises Paired.
+                pairedEvent = HostTrustEvent.Paired(offer.hostId)
             } else {
                 pins.pin(offer.hostId, offer.hostPub, offer.hostName)
+                pairedEvent = HostTrustEvent.Paired(offer.hostId)
             }
         }
         macAuthenticated = true
@@ -549,7 +599,8 @@ class ClientAuthMachine(
                 permission = permission,
                 showViewOnlyChip = permission == DevicePermission.VIEW_ONLY,
                 message = "Securing connection…"
-            )
+            ),
+            hostTrust = pairedEvent
         )
     }
 

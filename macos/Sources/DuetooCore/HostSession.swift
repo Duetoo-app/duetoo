@@ -160,6 +160,8 @@ public final class HostSession {
     public let linkAccounting = SendAccountingLedger()
     /// Spec 029: present only when the client's HELLO carried the control sentinel.
     public private(set) var controlDispatcher: ControlDispatcher?
+    /// Spec 020 S3: last time this session produced outbound bytes (monotonic).
+    private var lastOutboundNanos: UInt64?
 
     private enum NextDaut: Equatable {
         case frame(AuthFrames.Frame)
@@ -549,10 +551,27 @@ public final class HostSession {
 
     public func tick(now: UInt64) -> HostSessionOutput {
         var output = tickTimeout(now: now)
-        guard state == .streaming, let controlDispatcher else { return output }
-        controlDispatcher.tick()
-        output.merge(pumpControl())
+        if state == .streaming, controlDispatcher != nil {
+            controlDispatcher?.tick()
+            output.merge(pumpControl())
+        }
+        if HostKeepAlivePolicy.shouldSend(
+            streaming: state == .streaming,
+            cryptoReady: sessionCrypto != nil,
+            lastOutboundNanos: lastOutboundNanos,
+            now: now
+        ), let keepalive = sealedDisplayModeNotify() {
+            output.framesToSend.append(keepalive)
+        }
+        if !output.framesToSend.isEmpty {
+            noteOutbound(now: now)
+        }
         return output
+    }
+
+    /// Records that bytes left this session (video, control, or keepalive).
+    public func noteOutbound(now: UInt64) {
+        lastOutboundNanos = now
     }
 
     /// Queues a feature message and seals whatever the channel releases (Spec 029).
@@ -1267,11 +1286,12 @@ public final class HostSession {
     }
 
     private func finishCryptoAndStream(now: UInt64) -> HostSessionOutput {
-        _ = now
         guard let hello, let reply = hackReply ?? negotiatedReply else {
             return fail(.authFailed, log: "missing hack reply", now: 0)
         }
         state = .streaming
+        // HACK (and optional CAPS) count as outbound for keepalive idle (FR-020-20).
+        noteOutbound(now: now)
         let trigger: AutoStartTrigger = fromTrustedReconnect
             ? .trustedReconnect
             : .codeOrQrApproved
@@ -1500,7 +1520,9 @@ public final class HostSession {
 
     /// Records a sealed video packet handed to the socket; pair with `sendDidComplete`.
     public func trackVideoSend(bytes: Int) -> UInt64 {
-        linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
+        // controlClock is ms; convert to ns for keepalive idle tracking.
+        noteOutbound(now: UInt64(controlClock()) &* 1_000_000)
+        return linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
     }
 
     private func encodeControlFrame(

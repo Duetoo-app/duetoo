@@ -34,7 +34,8 @@ object AppSessionHolder {
                     NetworkClients.production(
                         endpoint.hostAndPort,
                         appContext,
-                        scannedQr = endpoint.qrUri?.let { QrPairingPayload.parse(it).getOrNull() }
+                        scannedQr = endpoint.qrUri?.let { QrPairingPayload.parse(it).getOrNull() },
+                        authIntent = endpoint.authIntent
                     )
                 )
             },

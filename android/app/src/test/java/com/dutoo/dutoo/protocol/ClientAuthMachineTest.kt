@@ -796,6 +796,43 @@ class ClientAuthMachineTest {
     }
 
     @Test
+    fun autoReconnectOfferAbortsNeedsPairingWithoutSas() {
+        val pins = InMemoryHostPinStore()
+        val v = load()
+        val keys = v.getJSONObject("keys")
+        val ids = v.getJSONObject("ids")
+        pins.pin(
+            hex(ids.getString("hostId")),
+            hex(keys.getString("hostPub")),
+            ids.getString("hostName")
+        )
+        val machine = ClientAuthMachine(
+            keys = vectorKeys(),
+            pins = pins,
+            deviceName = ids.getString("name"),
+            hostAddress = "10.0.0.5",
+            authIntent = AuthIntent.AutoReconnect,
+            ephemeralFactory = {
+                hex(keys.getString("ephCPriv")) to hex(keys.getString("ephCPub"))
+            },
+            nonceFactory = { hex(ids.getString("nonceC")) }
+        )
+        machine.start(HelloMessage(3, 100, 100, 160, emptyList()))
+        val out = machine.onControlFrame(
+            AuthFrames.Frame(
+                AuthFrames.Type.OFFER,
+                hex(v.getJSONObject("payloads").getString("OFFER"))
+            )
+        )
+        assertTrue(out.abort)
+        assertEquals(ClientAuthState.Failed, out.ui?.state)
+        assertTrue(out.ui?.message?.contains("paired again") == true)
+        assertTrue(out.ui?.sasFormatted.isNullOrEmpty())
+        // Pin untouched.
+        assertNotNull(pins.lookup(hex(ids.getString("hostId"))))
+    }
+
+    @Test
     fun waitingForStreamOverlayTimingConstant() {
         assertEquals(700L, PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
     }
