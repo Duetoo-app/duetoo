@@ -56,6 +56,8 @@ class NetworkServer {
     let incomingPolicy: IncomingRequestPolicy
     let qrSessions: QrPairingSessionStore
     private let denylist: DeviceDenylist
+    private let trustChanges: TrustChangeBroadcaster
+    private let trustLifecycle: TrustLifecycle
     private let budget: ConnectionBudget
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
@@ -97,6 +99,7 @@ class NetworkServer {
         policy: PairingPolicy = PairingPolicy(),
         incomingPolicy: IncomingRequestPolicy = IncomingRequestPolicy(),
         denylist: DeviceDenylist = DeviceDenylist(),
+        trustChanges: TrustChangeBroadcaster = TrustChangeBroadcaster(),
         hostName: String = HostSupport.computerName()
     ) {
         self.port = port
@@ -109,6 +112,12 @@ class NetworkServer {
         self.incomingPolicy = incomingPolicy
         self.qrSessions = QrPairingSessionStore(crypto: crypto)
         self.denylist = denylist
+        self.trustChanges = trustChanges
+        self.trustLifecycle = TrustLifecycle(
+            store: keychainStore,
+            denylist: denylist,
+            broadcaster: trustChanges
+        )
         self.budget = ConnectionBudget()
         let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
         self.identity = loaded.0
@@ -418,13 +427,21 @@ class NetworkServer {
 
     func setPermission(deviceId: Data, permission: DevicePermission) {
         onQueue {
+            var livePermission: DevicePermission?
             for (key, session) in self.sessions where session.deviceId == deviceId {
+                if session.state == .streaming {
+                    livePermission = livePermission ?? session.permission
+                }
                 if let connection = self.connections[key] {
                     let out = session.setPermission(permission)
                     self.applyOutput(out, key: key, connection: connection)
                 }
             }
-            try? self.store.updatePermission(deviceId: deviceId, permission: permission)
+            self.trustLifecycle.setPermission(
+                deviceId: deviceId,
+                to: permission,
+                livePermission: livePermission
+            )
             self.refreshTrustedCache()
             self.notifyDeviceList()
         }
@@ -519,16 +536,7 @@ class NetworkServer {
 
     func forgetDevice(deviceId: Data) {
         onQueue {
-            self.denylist.deny(deviceId)
-            var deleted = false
-            do {
-                try self.store.delete(deviceId: deviceId)
-                if try self.store.get(deviceId: deviceId) == nil {
-                    deleted = true
-                }
-            } catch {
-                deleted = false
-            }
+            let deleted = self.trustLifecycle.forget(deviceId: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)
@@ -684,6 +692,7 @@ class NetworkServer {
                     incoming: self.incomingPolicy,
                     qrSessions: self.qrSessions,
                     denylist: self.denylist,
+                    trustChanges: self.trustChanges,
                     now: self.monotonic(),
                     releaseUnauth: { [weak self] addr in
                         self?.budget.release(address: addr)
