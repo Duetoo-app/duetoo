@@ -336,7 +336,9 @@ class NetworkServer {
             let events = self.clipboardHub.setMode(mode, deviceId: deviceId, epoch: epoch)
             self.dispatchClipboardEvents(events)
             self.clipboardPoller?.sync()
-            self.onDeviceListChanged?()
+            // Must hop to main — sync notify → updateMenu → readyClientHellos
+            // re-enters this queue and traps (Wave 2 Spec 022 menu crash).
+            self.notifyDeviceList()
         }
     }
 
@@ -463,15 +465,11 @@ class NetworkServer {
 
     /// HELLO sizes for sessions that can already receive video (multi-client plan).
     func readyClientHellos() -> [HelloMessage] {
-        var result: [HelloMessage] = []
-        queue.sync {
-            for session in sessions.values where session.canReceiveVideo {
-                if let hello = session.hello {
-                    result.append(hello)
-                }
+        ReentrantDispatch.sync(on: queue, key: queueKey) {
+            sessions.values.compactMap { session in
+                session.canReceiveVideo ? session.hello : nil
             }
         }
-        return result
     }
 
     func invalidateQrSession() {
@@ -1021,11 +1019,7 @@ class NetworkServer {
     // MARK: - Queue helpers
 
     private func onQueue(_ work: @escaping () -> Void) {
-        if DispatchQueue.getSpecific(key: queueKey) != nil {
-            work()
-        } else {
-            queue.sync(execute: work)
-        }
+        ReentrantDispatch.sync(on: queue, key: queueKey, execute: work)
     }
 
     private func startOnQueue() {
@@ -1459,8 +1453,7 @@ class NetworkServer {
     }
 
     private func notifyDeviceList() {
-        let callback = onDeviceListChanged
-        DispatchQueue.main.async { callback?() }
+        ReentrantDispatch.asyncNotify(onDeviceListChanged)
     }
 
     private func endpointAddress(_ endpoint: NWEndpoint) -> String {
