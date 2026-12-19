@@ -15,6 +15,7 @@ import com.dutoo.dutoo.protocol.ClipboardControl
 import com.dutoo.dutoo.protocol.ClipboardIndicatorEvent
 import com.dutoo.dutoo.protocol.ControlCapabilityHandler
 import com.dutoo.dutoo.protocol.ControlPolicyRegistry
+import com.dutoo.dutoo.protocol.FileTransferControl
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostEventDispatcher
@@ -143,6 +144,13 @@ class NetworkClient(
         )
         auth = machine
         linkWatchdog.reset()
+        FileTransferControl.pendingFlusher = {
+            try {
+                writer.writeFrames { machine.sealPendingControl() }
+            } catch (_: java.io.IOException) {
+                // Reader loop observes the broken socket.
+            }
+        }
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
@@ -262,6 +270,23 @@ class NetworkClient(
         return result
     }
 
+    /**
+     * Offers local files over the negotiated file-transfer capability.
+     * Each triple is (source, display name, mime type).
+     */
+    fun offerFiles(files: List<Triple<FileSource, String, String>>): Boolean {
+        val machine = auth ?: return false
+        val dispatcher = machine.controlDispatcher ?: return false
+        val handler = FileTransferControl.handler ?: return false
+        handler.offerFiles(files, dispatcher)
+        try {
+            writer.writeFrames { machine.sealPendingControl() }
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        return true
+    }
+
     private fun writeAll(frames: List<ByteArray>) = writer.writeAll(frames)
 
     fun writeTouch(event: TouchEvent) {
@@ -300,6 +325,9 @@ class NetworkClient(
     fun disconnect() {
         closed = true
         isConnected = false
+        if (FileTransferControl.pendingFlusher != null) {
+            FileTransferControl.pendingFlusher = null
+        }
 
         try {
             inputStream?.close()
@@ -339,7 +367,9 @@ class NetworkClient(
             ).also { NotificationControl.setBridge(it) }
         val notificationHandlers =
             NotificationControl.install(registry, notificationBridge)
-        return clipboardHandlers + notificationHandlers to registry
+        FileTransferControl.registerPolicy(registry)
+        val fileHandlers = FileTransferControl.handlers()
+        return clipboardHandlers + notificationHandlers + fileHandlers to registry
     }
 
     private fun parseHostPort(): Pair<String, Int> {

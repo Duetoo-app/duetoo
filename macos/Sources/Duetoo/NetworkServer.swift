@@ -195,6 +195,13 @@ class NetworkServer {
             ),
             name: "notifications"
         )
+        let fileSettings = FileTransferSettings(
+            store: UserDefaultsFileTransferSettingsStore()
+        ) { [weak self] deviceId in
+            try? self?.store.get(deviceId: deviceId)
+        }
+        self.fileTransferSettings = fileSettings
+        FileTransferPolicy.register(in: controlRegistry, settings: fileSettings)
         #if DEBUG
         DebugSinkHandler.registerPolicy(in: controlRegistry)
         #endif
@@ -203,14 +210,54 @@ class NetworkServer {
         }
     }
 
+    private var fileTransferSettings: FileTransferSettings!
+    private let fileConsentPrompter = PendingConsentPrompter()
+    private lazy var fileJournalStore: JournalStore = {
+        let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("Duetoo", isDirectory: true)
+            .appendingPathComponent("file-transfer", isDirectory: true)
+        return FileJournalFileStore(directory: support)
+    }()
+    /// AppDelegate wires the Accept/Decline panel here.
+    var onFileOfferPrompt: (
+        (
+            _ deviceLabel: String,
+            _ names: [String],
+            _ count: Int,
+            _ total: UInt64,
+            _ risky: Bool,
+            _ respond: @escaping (ConsentDecision) -> Void
+        ) -> Void
+    )? {
+        didSet { wireFileConsentPrompter() }
+    }
+
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        let downloads = FileManager.default.urls(
+            for: .downloadsDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("Duetoo", isDirectory: true)
+        let fileHandler = FileTransferHandler(
+            settings: fileTransferSettings,
+            sinkFactory: { PosixFileSink(folder: downloads) },
+            hasherFactory: CryptoKitHasherFactory(),
+            freeSpace: VolumeFreeSpaceProbe(url: downloads),
+            prompter: fileConsentPrompter,
+            journal: fileJournalStore,
+            videoHealth: LinkHealthVideoSource()
+        )
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
                 trustRecord: { [store] deviceId in
                     try? store.get(deviceId: deviceId)
                 }
-            )
+            ),
+            fileHandler
         ]
         if let notificationHandler {
             handlers.append(notificationHandler)
@@ -614,6 +661,119 @@ class NetworkServer {
         }
     }
 
+    /// Spec 021 — per-device Files On/Off (own consent store).
+    func setFilesEnabled(_ enabled: Bool, deviceId: Data) {
+        onQueue {
+            guard let record = try? self.store.get(deviceId: deviceId)
+                ?? self.trustedCache.first(where: { $0.deviceId == deviceId })
+            else { return }
+            self.fileTransferSettings.setEnabled(
+                enabled,
+                deviceId: deviceId,
+                epoch: record.epoch
+            )
+            for session in self.sessions.values where session.deviceId == deviceId {
+                session.controlDispatcher?.reevaluatePolicy(
+                    capabilityId: ControlCapabilityId.fileTransfer
+                )
+            }
+            self.notifyDeviceList()
+        }
+    }
+
+    func isFilesEnabled(deviceId: Data) -> Bool {
+        var enabled = true
+        onQueue { enabled = self.fileTransferSettings.isEnabled(deviceId: deviceId) }
+        return enabled
+    }
+
+    /// Drop-panel targets for connected ready sessions.
+    func fileDropDeviceInputs() -> [FileDropDeviceInput] {
+        var inputs: [FileDropDeviceInput] = []
+        onQueue {
+            for session in self.sessions.values {
+                guard let deviceId = session.deviceId,
+                      session.isReady,
+                      !session.isPendingApproval
+                else { continue }
+                let hasCapability = self.fileTransferNegotiated(on: session)
+                inputs.append(
+                    FileDropDeviceInput(
+                        id: deviceId,
+                        name: session.deviceName,
+                        hasCapability: hasCapability,
+                        filesEnabled: self.fileTransferSettings.isEnabled(
+                            deviceId: deviceId
+                        )
+                    )
+                )
+            }
+        }
+        return inputs
+    }
+
+    func transferSnapshots() -> [TransferSnapshot] {
+        var snaps: [TransferSnapshot] = []
+        onQueue {
+            for session in self.sessions.values {
+                guard let dispatcher = session.controlDispatcher,
+                      let handler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.fileTransfer
+                      ) as? FileTransferHandler
+                else { continue }
+                snaps.append(contentsOf: handler.transferSnapshots())
+            }
+        }
+        return snaps
+    }
+
+    /// Offer local file URLs to one device, or every capable device when `deviceId` is empty.
+    func offerFileURLs(_ urls: [URL], toDeviceId deviceId: Data) {
+        onQueue {
+            let targets: [HostSession]
+            if deviceId.isEmpty {
+                targets = self.sessions.values.filter {
+                    $0.isReady
+                        && !$0.isPendingApproval
+                        && self.fileTransferNegotiated(on: $0)
+                        && ($0.deviceId.map {
+                            self.fileTransferSettings.isEnabled(deviceId: $0)
+                        } ?? false)
+                }
+            } else {
+                targets = self.sessions.values.filter {
+                    $0.deviceId == deviceId && $0.isReady
+                }
+            }
+            for session in targets {
+                self.offerFilesOnQueue(urls, session: session)
+            }
+        }
+    }
+
+    func cancelFileTransfers(forDeviceId deviceId: Data?) {
+        onQueue {
+            for (key, session) in self.sessions {
+                if let deviceId, session.deviceId != deviceId { continue }
+                guard let dispatcher = session.controlDispatcher,
+                      let handler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.fileTransfer
+                      ) as? FileTransferHandler
+                else { continue }
+                handler.cancelActive(context: dispatcher)
+                if let connection = self.connections[key] {
+                    let out = session.pumpFileTransfer()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+            }
+        }
+    }
+
+    /// Drop-panel rows for connected sessions that may receive files.
+    func fileDropTargets() -> [FileDropTargetRow] {
+        FileDropTargetsPresenter.rows(devices: fileDropDeviceInputs())
+    }
+
     func setDisplayMode(deviceId: Data, mode: DisplayMode) {
         onQueue {
             var touchedLive = false
@@ -706,6 +866,7 @@ class NetworkServer {
             self.clipboardHub.forget(deviceId: deviceId)
             self.clipboardPoller?.sync()
             let deleted = self.trustLifecycle.forget(deviceId: deviceId)
+            self.fileTransferSettings.forget(deviceId: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)
@@ -741,14 +902,95 @@ class NetworkServer {
                 )
             }
             let extendCap = self.extendCapReachedProvider?() ?? false
+            let settings = self.fileTransferSettings!
             // Cache only — Keychain I/O must not run on the 1 Hz menu / SIGTERM path.
             rows = DeviceListPresenter.rows(
                 connected: connected,
                 trusted: self.trustedCache,
-                extendCapReached: extendCap
+                extendCapReached: extendCap,
+                filesEnabled: { settings.isEnabled(deviceId: $0) }
             )
         }
         return rows
+    }
+
+    private func wireFileConsentPrompter() {
+        let callback = onFileOfferPrompt
+        fileConsentPrompter.onPrompt = { [weak self] label, names, count, total, risky, respond in
+            guard let callback else {
+                respond(.decline)
+                return
+            }
+            // AppDelegate typically hops to main; wrap respond onto the network queue
+            // so pending consent outbound is flushed via pump.
+            callback(label, names, count, total, risky) { decision in
+                self?.queue.async {
+                    respond(decision)
+                    self?.pumpAllFileTransfersOnQueue()
+                }
+            }
+        }
+        fileConsentPrompter.onCancelPrompt = { [weak self] in
+            DispatchQueue.main.async {
+                self?.onFileOfferCancelled?()
+            }
+        }
+    }
+
+    /// Dismiss the file-consent panel when the offer is cancelled/expired.
+    var onFileOfferCancelled: (() -> Void)?
+
+    private func pumpAllFileTransfersOnQueue() {
+        for (key, session) in sessions {
+            guard let connection = connections[key] else { continue }
+            let out = session.pumpFileTransfer()
+            if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
+                applyOutput(out, key: key, connection: connection)
+            }
+        }
+    }
+
+    private func fileTransferNegotiated(on session: HostSession) -> Bool {
+        guard let dispatcher = session.controlDispatcher,
+              let handler = dispatcher.capabilityHandler(
+                id: ControlCapabilityId.fileTransfer
+              ) as? FileTransferHandler
+        else { return false }
+        return handler.negotiated?.canSend == true
+    }
+
+    private func offerFilesOnQueue(_ urls: [URL], session: HostSession) {
+        guard let dispatcher = session.controlDispatcher,
+              let handler = dispatcher.capabilityHandler(
+                id: ControlCapabilityId.fileTransfer
+              ) as? FileTransferHandler,
+              handler.negotiated?.canSend == true,
+              let deviceId = session.deviceId,
+              fileTransferSettings.isEnabled(deviceId: deviceId)
+        else { return }
+        var locals: [FileTransferSender.LocalFile] = []
+        for url in urls {
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir),
+                  !isDir.boolValue,
+                  let source = try? UrlFileSource(url: url)
+            else { continue }
+            locals.append(
+                FileTransferSender.LocalFile(
+                    source: source,
+                    name: url.lastPathComponent,
+                    mime: "application/octet-stream"
+                )
+            )
+        }
+        guard !locals.isEmpty else { return }
+        handler.deviceLabel = session.deviceName
+        handler.offerFiles(locals, context: dispatcher)
+        if let entry = sessions.first(where: { $0.value === session }),
+           let connection = connections[entry.key] {
+            let out = session.pumpFileTransfer()
+            applyOutput(out, key: entry.key, connection: connection)
+        }
     }
 
     // MARK: - Queue helpers
@@ -1152,7 +1394,8 @@ class NetworkServer {
     private func startTickTimer() {
         tickTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 1, repeating: 1)
+        // 50 ms keeps Spec 021 DATA/credit pumping responsive; pairing uses absolute deadlines.
+        timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
         timer.setEventHandler { [weak self] in
             guard let self else { return }
             let now = self.monotonic()
