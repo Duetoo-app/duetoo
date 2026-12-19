@@ -7,6 +7,7 @@ import com.dutoo.dutoo.protocol.ControlMessage
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.DebugControl
+import com.dutoo.dutoo.protocol.FileSource
 import com.dutoo.dutoo.protocol.FileTransferControl
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
@@ -108,6 +109,13 @@ class NetworkClient(
             controlRegistry = DebugControl.registry().also { FileTransferControl.registerPolicy(it) }
         )
         auth = machine
+        FileTransferControl.pendingFlusher = {
+            try {
+                writer.writeFrames { machine.sealPendingControl() }
+            } catch (_: java.io.IOException) {
+                // Reader loop observes the broken socket.
+            }
+        }
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
@@ -196,6 +204,23 @@ class NetworkClient(
         return result
     }
 
+    /**
+     * Offers local files over the negotiated file-transfer capability.
+     * Each triple is (source, display name, mime type).
+     */
+    fun offerFiles(files: List<Triple<FileSource, String, String>>): Boolean {
+        val machine = auth ?: return false
+        val dispatcher = machine.controlDispatcher ?: return false
+        val handler = FileTransferControl.handler ?: return false
+        handler.offerFiles(files, dispatcher)
+        try {
+            writer.writeFrames { machine.sealPendingControl() }
+        } catch (_: java.io.IOException) {
+            return false
+        }
+        return true
+    }
+
     private fun writeAll(frames: List<ByteArray>) = writer.writeAll(frames)
 
     fun writeTouch(event: TouchEvent) {
@@ -234,6 +259,9 @@ class NetworkClient(
     fun disconnect() {
         closed = true
         isConnected = false
+        if (FileTransferControl.pendingFlusher != null) {
+            FileTransferControl.pendingFlusher = null
+        }
 
         try {
             inputStream?.close()

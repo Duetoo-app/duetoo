@@ -13,6 +13,9 @@ class FileTransferReceiver(
     private val journal: JournalStore,
     private val deviceLabel: String = "Device"
 ) {
+    /** Invoked when an async consent decision produces outbound control messages. */
+    var onPromptOutbound: ((List<Outbound>) -> Unit)? = null
+
     data class Active(
         val offer: FileOffer,
         val streamId: Long,
@@ -171,7 +174,8 @@ class FileTransferReceiver(
                 risky = risky,
                 now = now
             ) { decision ->
-                resolvePrompt(decision, message.streamId, now)
+                val outbound = resolvePrompt(decision, message.streamId, now)
+                onPromptOutbound?.invoke(outbound)
             }
             return emptyList()
         }

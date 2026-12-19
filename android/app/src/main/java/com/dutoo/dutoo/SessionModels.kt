@@ -88,6 +88,11 @@ interface SessionTransport {
     fun disconnect()
 
     fun writeTouch(event: TouchEvent)
+
+    /** Spec 021 — offer local files when file-transfer is negotiated. Default: unsupported. */
+    fun offerFiles(
+        files: List<Triple<com.dutoo.dutoo.protocol.FileSource, String, String>>
+    ): Boolean = false
 }
 
 /** Creates the transport for an endpoint. Runs on the holder's IO scope. */

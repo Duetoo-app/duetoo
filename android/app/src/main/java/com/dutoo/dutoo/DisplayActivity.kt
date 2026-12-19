@@ -15,9 +15,12 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.dutoo.dutoo.filetransfer.AndroidFileTransferBootstrap
+import com.dutoo.dutoo.filetransfer.ContentUriFileSource
 import com.dutoo.dutoo.protocol.AuthFrames
 import com.dutoo.dutoo.protocol.CapabilityGate
 import com.dutoo.dutoo.protocol.ClientAuthState
@@ -38,6 +41,7 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var statusOverlay: View
     private lateinit var statusText: TextView
     private lateinit var disconnectButton: MaterialButton
+    private lateinit var sendFileButton: MaterialButton
     private lateinit var loadingProgress: ProgressBar
     private lateinit var waitingGroup: View
     private lateinit var viewOnlyChip: TextView
@@ -83,6 +87,34 @@ class DisplayActivity : AppCompatActivity() {
     private var receivedVideoFrame = false
     private var waitingOverlayJob: Job? = null
 
+    private val openDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch(Dispatchers.IO) {
+            val offered = try {
+                val source = ContentUriFileSource.open(contentResolver, uri)
+                sessionHolder.offerFiles(
+                    listOf(Triple(source, source.displayName, source.mimeType))
+                )
+            } catch (_: Exception) {
+                false
+            }
+            withContext(Dispatchers.Main) {
+                if (offered) {
+                    Toast.makeText(this@DisplayActivity, R.string.file_send_waiting, Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    Toast.makeText(
+                        this@DisplayActivity,
+                        R.string.file_send_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -95,6 +127,8 @@ class DisplayActivity : AppCompatActivity() {
             ?: ""
         qrUri = intent.getStringExtra(EXTRA_QR_URI)?.takeIf { it.isNotBlank() }
 
+        // Handler must be registered before connect so CAPS includes 0x0010.
+        AndroidFileTransferBootstrap.start(this)
         initViews()
         // A recreated Activity (rotation, system kill) re-attaches to the
         // session the holder already owns; only a fresh launch connects.
@@ -112,6 +146,7 @@ class DisplayActivity : AppCompatActivity() {
         statusOverlay = findViewById(R.id.statusOverlay)
         statusText = findViewById(R.id.statusText)
         disconnectButton = findViewById(R.id.disconnectButton)
+        sendFileButton = findViewById(R.id.sendFileButton)
         loadingProgress = findViewById(R.id.loadingProgress)
         waitingGroup = findViewById(R.id.waitingGroup)
         viewOnlyChip = findViewById(R.id.viewOnlyChip)
@@ -128,6 +163,9 @@ class DisplayActivity : AppCompatActivity() {
         disconnectButton.setOnClickListener {
             sessionHolder.disconnect()
             finish()
+        }
+        sendFileButton.setOnClickListener {
+            openDocumentLauncher.launch(arrayOf("*/*"))
         }
         pairingCancelButton.setOnClickListener {
             sessionHolder.disconnect()
@@ -546,6 +584,9 @@ class DisplayActivity : AppCompatActivity() {
         super.onDestroy()
         detachObserver()
         videoDecoder?.release()
+        if (isFinishing) {
+            AndroidFileTransferBootstrap.stop()
+        }
     }
 
     private fun detachObserver() {

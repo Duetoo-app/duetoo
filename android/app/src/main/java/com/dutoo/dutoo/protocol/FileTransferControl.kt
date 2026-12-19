@@ -10,9 +10,17 @@ object FileTransferControl {
 
     var handler: FileTransferHandler? = null
 
+    /** Seals and writes pending control frames after async consent / offer mutations. */
+    @Volatile
+    var pendingFlusher: (() -> Unit)? = null
+
     fun registerPolicy(registry: ControlPolicyRegistry) {
         FileTransferPolicy.register(registry, settings)
     }
 
     fun handlers(): List<ControlCapabilityHandler> = listOfNotNull(handler)
+
+    fun flushPending() {
+        pendingFlusher?.invoke()
+    }
 }

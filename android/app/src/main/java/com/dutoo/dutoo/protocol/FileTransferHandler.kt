@@ -30,8 +30,10 @@ class FileTransferHandler(
         private set
 
     private var resumeNegotiated = false
+    private var activeContext: ControlHandlerContext? = null
 
     override fun sessionDidNegotiate(capability: NegotiatedCapability, context: ControlHandlerContext) {
+        activeContext = context
         negotiated = capability
         peerParams = FileTransferParams.decode(capability.peerParams)
         resumeNegotiated = FileTransferParams.defaults.resumeSupported && peerParams.resumeSupported
@@ -45,13 +47,22 @@ class FileTransferHandler(
             prompter = prompter,
             journal = journal,
             deviceLabel = deviceLabel
-        )
+        ).also { recv ->
+            recv.onPromptOutbound = { outbound ->
+                val ctx = activeContext
+                if (ctx != null) {
+                    applyReceiver(outbound, ctx)
+                    FileTransferControl.flushPending()
+                }
+            }
+        }
     }
 
     override fun handle(
         message: ControlMessage,
         context: ControlHandlerContext
     ): ControlHandleOutcome {
+        activeContext = context
         return when (message.messageType) {
             FileTransferMessageType.offer,
             FileTransferMessageType.start,
@@ -110,6 +121,7 @@ class FileTransferHandler(
     }
 
     fun offerFiles(files: List<Triple<FileSource, String, String>>, context: ControlHandlerContext) {
+        activeContext = context
         if (negotiated?.canSend != true) return
         val snd = FileTransferSender(
             files = files,
