@@ -4,66 +4,56 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/**
+ * Spec 011 receiver-exit cases, now routed through the Spec 020 session
+ * lease: the Activity only reports whether the user dismissed the screen; the
+ * [SessionHolder] decides whether the socket closes.
+ */
 class ReceiverExitPolicyTest {
 
     @Test
-    fun finishingClosesSocket() {
+    fun finishingDismissesTheDisplay() {
+        assertTrue(ReceiverExitPolicy.uiDismissed(isFinishing = true, isTaskRemoved = false))
+    }
+
+    @Test
+    fun taskRemovedDismissesTheDisplay() {
+        assertTrue(ReceiverExitPolicy.uiDismissed(isFinishing = false, isTaskRemoved = true))
+    }
+
+    @Test
+    fun destroyWithoutFinishingIsATransientDetachSoRecreateKeepsTheSession() {
+        // Rotation, uiMode, density, locale or a system kill destroy the
+        // Activity without finishing it. The holder owns the socket now, so
+        // the session survives for the detached grace instead of closing.
+        assertFalse(ReceiverExitPolicy.uiDismissed(isFinishing = false, isTaskRemoved = false))
+    }
+
+    @Test
+    fun idleLifecycleKeepsTheSession() {
+        assertFalse(ReceiverExitPolicy.uiDismissed(isFinishing = false, isTaskRemoved = false))
+    }
+
+    @Test
+    fun dismissedDisplayWithNoLeaseClosesTheSessionLikeToday() {
+        val dismissed = ReceiverExitPolicy.uiDismissed(isFinishing = true, isTaskRemoved = false)
         assertTrue(
-            ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = true,
-                isDestroyed = false,
-                isTaskRemoved = false,
-                isChangingConfigurations = false
+            SessionLeasePolicy.shouldClose(
+                leases = emptySet(),
+                observerAttached = false,
+                uiDismissed = dismissed
             )
         )
     }
 
     @Test
-    fun destroyedClosesSocket() {
-        assertTrue(
-            ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = false,
-                isDestroyed = true,
-                isTaskRemoved = false,
-                isChangingConfigurations = false
-            )
-        )
-    }
-
-    @Test
-    fun taskRemovedClosesSocket() {
-        assertTrue(
-            ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = false,
-                isDestroyed = false,
-                isTaskRemoved = true,
-                isChangingConfigurations = false
-            )
-        )
-    }
-
-    @Test
-    fun destroyDuringConfigurationChangeStillClosesSocket() {
-        // DisplayActivity only declares a subset of configChanges; uiMode /
-        // density / locale recreations must not leak the old socket.
-        assertTrue(
-            ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = false,
-                isDestroyed = true,
-                isTaskRemoved = false,
-                isChangingConfigurations = true
-            )
-        )
-    }
-
-    @Test
-    fun idleLifecycleKeepsSocket() {
+    fun dismissedDisplayWithALeaseKeepsTheSession() {
+        val dismissed = ReceiverExitPolicy.uiDismissed(isFinishing = true, isTaskRemoved = false)
         assertFalse(
-            ReceiverExitPolicy.shouldCloseSocket(
-                isFinishing = false,
-                isDestroyed = false,
-                isTaskRemoved = false,
-                isChangingConfigurations = false
+            SessionLeasePolicy.shouldClose(
+                leases = setOf(SessionLeaseKind.CAST),
+                observerAttached = false,
+                uiDismissed = dismissed
             )
         )
     }

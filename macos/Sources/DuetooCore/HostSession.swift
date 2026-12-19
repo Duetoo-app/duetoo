@@ -49,6 +49,9 @@ public enum HostSessionEvent: Equatable, Sendable {
     case closed(reason: String)
     case securityLog(String)
     case shouldReleaseMouse
+    /// Spec 029: the control channel reached `Ready` or `Failed`. Per-message traffic
+    /// goes to registered handlers, so features never add event cases.
+    case controlStateChanged(ControlChannelState)
 }
 
 public struct HostSessionOutput: Equatable {
@@ -56,6 +59,9 @@ public struct HostSessionOutput: Equatable {
     public var events: [HostSessionEvent]
     public var touches: [TouchEvent]
     public var closeConnection: Bool
+    /// Spec 029: frame index in `framesToSend` to the accounting token that the owner must
+    /// pass to `HostSession.sendDidComplete(token:)` once that frame is confirmed sent.
+    public var completions: [Int: UInt64] = [:]
 
     public init(
         framesToSend: [Data] = [],
@@ -79,6 +85,9 @@ public struct HostSessionOutput: Equatable {
     public static var empty: HostSessionOutput { HostSessionOutput() }
 
     mutating func merge(_ other: HostSessionOutput) {
+        for (index, token) in other.completions {
+            completions[framesToSend.count + index] = token
+        }
         framesToSend.append(contentsOf: other.framesToSend)
         events.append(contentsOf: other.events)
         touches.append(contentsOf: other.touches)
@@ -109,6 +118,7 @@ public final class HostSession {
     private let incoming: IncomingRequestPolicy
     private let qrSessions: QrPairingSessionStore?
     private let denylist: DeviceDenylist
+    private let trustChanges: TrustChangeBroadcaster
     private let identity: HostIdentity
     private var buffer = Data()
     private var preAuthBytes = 0
@@ -137,6 +147,19 @@ public final class HostSession {
     public var qrApprovalRemember: Bool = true
     public var startStreamingImmediately: Bool = true
     private let releaseUnauth: (String) -> Void
+    private let controlHandlers: [ControlCapabilityHandler]
+    private let controlRegistry: ControlPolicyRegistry
+    private let controlClock: () -> Int
+    private var lastControlState: ControlChannelState = .off
+    private let controlScheduler = SendScheduler()
+    private var nextScheduledId = 0
+    private var bulkTokens: Set<UInt64> = []
+    private let bulkArbiter: BulkArbiter?
+    private let arbiterSession: Int?
+    /// Bytes handed to the socket and not yet confirmed; the owner feeds completions back.
+    public let linkAccounting = SendAccountingLedger()
+    /// Spec 029: present only when the client's HELLO carried the control sentinel.
+    public private(set) var controlDispatcher: ControlDispatcher?
 
     private enum NextDaut: Equatable {
         case frame(AuthFrames.Frame)
@@ -181,9 +204,16 @@ public final class HostSession {
         incoming: IncomingRequestPolicy = IncomingRequestPolicy(),
         qrSessions: QrPairingSessionStore? = nil,
         denylist: DeviceDenylist = DeviceDenylist(),
+        trustChanges: TrustChangeBroadcaster = TrustChangeBroadcaster(),
         limits: PairingLimits = .default,
         now: UInt64,
-        releaseUnauth: @escaping (String) -> Void = { _ in }
+        releaseUnauth: @escaping (String) -> Void = { _ in },
+        controlHandlers: [ControlCapabilityHandler] = [],
+        controlRegistry: ControlPolicyRegistry = ControlPolicyRegistry(),
+        controlClock: @escaping () -> Int = {
+            Int(ProcessInfo.processInfo.systemUptime * 1_000)
+        },
+        bulkArbiter: BulkArbiter? = nil
     ) {
         self.remoteAddress = remoteAddress
         self.transport = transport
@@ -196,10 +226,16 @@ public final class HostSession {
         self.incoming = incoming
         self.qrSessions = qrSessions
         self.denylist = denylist
+        self.trustChanges = trustChanges
         self.limits = limits
         self.startedAt = now
         self.attemptsLeft = limits.maxCodeAttempts
         self.releaseUnauth = releaseUnauth
+        self.controlHandlers = controlHandlers
+        self.controlRegistry = controlRegistry
+        self.controlClock = controlClock
+        self.bulkArbiter = bulkArbiter
+        self.arbiterSession = bulkArbiter?.register()
     }
 
     deinit {
@@ -419,11 +455,15 @@ public final class HostSession {
         ) else {
             return failCrypto(log: "permission seal failed")
         }
-        return HostSessionOutput(framesToSend: [frame], events: events)
+        var output = HostSessionOutput(framesToSend: [frame], events: events)
+        controlDispatcher?.permissionDidChange(old: previous, new: permission)
+        output.merge(pumpControl())
+        return output
     }
 
     public func disconnect(reason: AuthFrames.SessionEndReason) -> HostSessionOutput {
         guard state != .closed else { return .empty }
+        controlDispatcher?.sessionWillClose(reason.controlCloseReason)
         var frames: [Data] = []
         if state == .streaming || state == .authenticated || state == .acceptSent
             || state == .awaitingCryptoAck || state == .awaitingKeyConfirm {
@@ -491,19 +531,13 @@ public final class HostSession {
 
     public func forgetAndDisconnect(now: UInt64) -> ForgetOutcome {
         _ = now
-        var deleted = false
+        var deleted = true
         if let deviceId {
-            denylist.deny(deviceId)
-            do {
-                try store.delete(deviceId: deviceId)
-                if try store.get(deviceId: deviceId) == nil {
-                    deleted = true
-                }
-            } catch {
-                deleted = false
-            }
-        } else {
-            deleted = true
+            deleted = TrustLifecycle(
+                store: store,
+                denylist: denylist,
+                broadcaster: trustChanges
+            ).forget(deviceId: deviceId)
         }
         var output = disconnect(reason: .trustRevoked)
         output.events.insert(
@@ -514,7 +548,27 @@ public final class HostSession {
     }
 
     public func tick(now: UInt64) -> HostSessionOutput {
-        tickTimeout(now: now)
+        var output = tickTimeout(now: now)
+        guard state == .streaming, let controlDispatcher else { return output }
+        controlDispatcher.tick()
+        output.merge(pumpControl())
+        return output
+    }
+
+    /// Queues a feature message and seals whatever the channel releases (Spec 029).
+    public func sendControl(
+        _ message: ControlMessage
+    ) -> (result: ControlSendResult, output: HostSessionOutput) {
+        guard state == .streaming, let controlDispatcher else {
+            return (.unavailable(.notReady), .empty)
+        }
+        let result = controlDispatcher.send(message)
+        return (result, pumpControl())
+    }
+
+    /// The transport ended without a typed reason (I/O error or watchdog).
+    public func transportDidClose() {
+        controlDispatcher?.sessionDidClose()
     }
 
     // MARK: - Internals
@@ -943,8 +997,8 @@ public final class HostSession {
         var effectiveTrusted = trusted
         if trusted {
             do {
-                let priorMode = (try? store.get(deviceId: deviceId))?.displayMode
-                    ?? DisplayModePolicy.defaultMode
+                let prior = try? store.get(deviceId: deviceId)
+                let priorMode = prior?.displayMode ?? DisplayModePolicy.defaultMode
                 try store.upsert(TrustRecord(
                     deviceId: deviceId,
                     devicePub: devicePub,
@@ -954,6 +1008,13 @@ public final class HostSession {
                     displayMode: priorMode
                 ))
                 displayMode = priorMode
+                if let prior, prior.permission != permission {
+                    trustChanges.notify(.permissionChanged(
+                        deviceId: deviceId,
+                        from: prior.permission,
+                        to: permission
+                    ))
+                }
             } catch TrustedStoreError.capacityReached {
                 effectiveTrusted = false
             } catch {
@@ -1214,8 +1275,9 @@ public final class HostSession {
         let trigger: AutoStartTrigger = fromTrustedReconnect
             ? .trustedReconnect
             : .codeOrQrApproved
+        let controlOutput = startControlChannel(hello: hello)
         return HostSessionOutput(
-            framesToSend: [Handshake.encodeReply(reply)],
+            framesToSend: [Handshake.encodeReply(reply)] + controlOutput.framesToSend,
             events: [
                 .authenticated(
                     hello: hello,
@@ -1288,6 +1350,31 @@ public final class HostSession {
                         continue
                     }
                 }
+                if magic == ControlRecord.magic {
+                    guard let controlDispatcher else {
+                        return failCrypto(log: "CTRL without control gate")
+                    }
+                    switch ControlRecord.decode(buffer) {
+                    case .needMore:
+                        return output
+                    case .reject:
+                        return failCrypto(log: "bad CTRL")
+                    case .record(let nonce, let ct, let consumed):
+                        buffer.removeFirst(consumed)
+                        guard let plain = try? sessionCrypto.open(
+                            kind: .ctrl,
+                            nonce: nonce,
+                            ciphertextAndTag: ct
+                        ) else {
+                            return failCrypto(log: "ctrl open failed")
+                        }
+                        controlDispatcher.receive(plain)
+                        let sealed = pumpControl()
+                        output.merge(sealed)
+                        if sealed.closeConnection { return output }
+                        continue
+                    }
+                }
                 if magic == EncryptedRecord.etchMagic {
                     switch EncryptedRecord.decode(buffer) {
                     case .needMore:
@@ -1326,6 +1413,96 @@ public final class HostSession {
         return output
     }
 
+    private func startControlChannel(hello: HelloMessage) -> HostSessionOutput {
+        guard CapabilityGate.helloControlRevision(hello) != nil else { return .empty }
+        let dispatcher = ControlDispatcher(
+            side: .host,
+            deviceId: deviceId ?? Data(),
+            permission: permission,
+            registry: controlRegistry,
+            handlers: controlHandlers,
+            clock: controlClock
+        )
+        controlDispatcher = dispatcher
+        let accounting = linkAccounting
+        let clock = controlClock
+        dispatcher.linkHealthProvider = { ControlLinkHealth(accounting: accounting, now: clock()) }
+        dispatcher.start()
+        lastControlState = dispatcher.channelState
+        return pumpControl()
+    }
+
+    /// Seal at dequeue: the single place `CTRL` records take a send counter.
+    private func pumpControl() -> HostSessionOutput {
+        guard let controlDispatcher, let sessionCrypto else { return .empty }
+        var output = HostSessionOutput()
+        let now = controlClock()
+        enqueueControl(controlDispatcher.drainOutbound(), now: now)
+        let turn = bulkTurn(now: now)
+        while let next = controlScheduler.dequeue(
+            now: now,
+            health: ControlLinkHealth(accounting: linkAccounting, now: now),
+            bulkTurn: turn
+        ) {
+            guard let sealed = try? sessionCrypto.seal(kind: .ctrl, plaintext: next.payload) else {
+                return failCrypto(log: "ctrl seal failed")
+            }
+            let frame = ControlRecord.encode(
+                nonce: sealed.nonce,
+                ciphertextAndTag: sealed.ciphertextAndTag
+            )
+            let isBulk = next.sendClass == .bulk
+            let token = linkAccounting.didHandOff(bytes: frame.count, kind: isBulk ? .bulk : .other, now: now)
+            if isBulk { bulkTokens.insert(token) }
+            output.completions[output.framesToSend.count] = token
+            output.framesToSend.append(frame)
+        }
+        let current = controlDispatcher.channelState
+        if current != lastControlState {
+            lastControlState = current
+            switch current {
+            case .ready, .failed: output.events.append(.controlStateChanged(current))
+            case .off, .awaitPeerCaps: break
+            }
+        }
+        return output
+    }
+
+    private func enqueueControl(_ messages: [ControlMessage], now: Int) {
+        guard let controlDispatcher else { return }
+        for message in messages {
+            let payload = message.encode()
+            nextScheduledId += 1
+            controlScheduler.enqueue(ScheduledSend(
+                id: nextScheduledId,
+                sendClass: controlDispatcher.sendClass(for: message),
+                byteCount: payload.count + TransportCrypto.overhead + 8,
+                enqueuedAt: now,
+                payload: payload
+            ))
+        }
+    }
+
+    private func bulkTurn(now: Int) -> (() -> Bool)? {
+        guard let bulkArbiter, let arbiterSession else { return nil }
+        return { bulkArbiter.acquire(session: arbiterSession, now: now) }
+    }
+
+    /// A tracked send (from `completions` or `trackVideoSend`) was confirmed by the socket.
+    public func sendDidComplete(token: UInt64) -> HostSessionOutput {
+        linkAccounting.didConfirm(token)
+        if bulkTokens.remove(token) != nil, let arbiterSession {
+            bulkArbiter?.release(session: arbiterSession)
+        }
+        guard state == .streaming else { return .empty }
+        return pumpControl()
+    }
+
+    /// Records a sealed video packet handed to the socket; pair with `sendDidComplete`.
+    public func trackVideoSend(bytes: Int) -> UInt64 {
+        linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
+    }
+
     private func encodeControlFrame(
         type: AuthFrames.FrameType,
         plaintext: Data
@@ -1350,6 +1527,7 @@ public final class HostSession {
     }
 
     private func failCrypto(log: String) -> HostSessionOutput {
+        controlDispatcher?.sessionWillClose(.cryptoFailure)
         sessionCrypto?.zeroize()
         sessionCrypto = nil
         return failCloseHerr(code: AuthFrames.HerrCode.authFailed.rawValue, log: log, now: 0)
@@ -1563,6 +1741,8 @@ public final class HostSession {
         sessionCrypto?.zeroize()
         sessionCrypto = nil
         state = .closed
+        controlDispatcher?.sessionDidClose()
+        if let arbiterSession { bulkArbiter?.unregister(arbiterSession) }
     }
 
     /// Spec 015 — sealed DISPLAY_MODE notify for NetworkServer after crypto on.
@@ -1595,6 +1775,15 @@ public final class HostSession {
             | (UInt32(bytes[1]) << 16)
             | (UInt32(bytes[2]) << 8)
             | UInt32(bytes[3])
+    }
+}
+
+private extension AuthFrames.SessionEndReason {
+    var controlCloseReason: ControlCloseReason {
+        switch self {
+        case .trustRevoked: return .revoked
+        case .disconnectedByMac, .macQuitting: return .userDisconnect
+        }
     }
 }
 // swiftlint:enable file_length type_body_length function_body_length cyclomatic_complexity

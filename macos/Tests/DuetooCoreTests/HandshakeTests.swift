@@ -112,4 +112,42 @@ final class HandshakeTests: XCTestCase {
             ))
         )
     }
+
+    func testNegotiateGivesSameAckWithAndWithoutSentinel() {
+        let base = HelloMessage(
+            version: 3, widthPx: 1280, heightPx: 800, densityDpi: 240,
+            profiles: [AvcProfile(profile: 100, level: 31)]
+        )
+        let expected = Handshake.negotiate(base, preset: .sharp, hostSupportsHevc: true)
+        let sentinelSets: [[UInt8]] = [
+            [0x81], [0x82], [0x83], [0xFF], [0x81, 0x82], [0x81, 0x82, 0xFF]
+        ]
+        for sentinels in sentinelSets {
+            var hello = base
+            hello.profiles += sentinels.map { AvcProfile(profile: $0, level: 1) }
+            XCTAssertEqual(
+                Handshake.negotiate(hello, preset: .sharp, hostSupportsHevc: true),
+                expected,
+                "sentinels \(sentinels)"
+            )
+        }
+    }
+
+    func testHevcSentinelAckIsUnchangedByControlSentinels() {
+        var hevc = HelloMessage(
+            version: 3, widthPx: 1280, heightPx: 800, densityDpi: 240,
+            profiles: [
+                AvcProfile(profile: 100, level: 31),
+                AvcProfile(profile: 0x80, level: 1)
+            ]
+        )
+        let expected = Handshake.negotiate(hevc, preset: .sharp, hostSupportsHevc: true)
+        hevc.profiles += [
+            AvcProfile(profile: 0x81, level: 1), AvcProfile(profile: 0x82, level: 1)
+        ]
+        XCTAssertEqual(
+            Handshake.negotiate(hevc, preset: .sharp, hostSupportsHevc: true),
+            expected
+        )
+    }
 }

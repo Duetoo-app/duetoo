@@ -58,6 +58,7 @@ public enum TransportCrypto {
     public static let aadVidf = Data("VIDF".utf8)
     public static let aadEtch = Data("ETCH".utf8)
     public static let aadDaut = Data("DAUT".utf8)
+    public static let aadCtrl = Data("CTRL".utf8)
 
     public static let maxFramePlaintext = 2_000_000
     public static let nonceSize = 12
@@ -207,6 +208,8 @@ public enum TransportCrypto {
             return aadVidf + Data([direction.rawValue])
         case .touch:
             return aadEtch + Data([direction.rawValue])
+        case .ctrl:
+            return aadCtrl + Data([direction.rawValue])
         case .control:
             var data = aadDaut
             data.append(dautType ?? 0)
@@ -277,6 +280,7 @@ public enum EncryptedRecordKind: Equatable, Sendable {
     case video
     case touch
     case control
+    case ctrl
 }
 
 /// Monotonic directional counters + seal/open helpers for one TCP session.

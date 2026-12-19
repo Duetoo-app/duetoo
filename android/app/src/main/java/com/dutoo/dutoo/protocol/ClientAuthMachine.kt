@@ -90,7 +90,10 @@ class ClientAuthMachine(
     private val ephemeralFactory: () -> Pair<ByteArray, ByteArray> = {
         PairingCrypto.generateEphemeral()
     },
-    private val nonceFactory: () -> ByteArray = { PairingCrypto.randomBytes(32) }
+    private val nonceFactory: () -> ByteArray = { PairingCrypto.randomBytes(32) },
+    private val controlHandlers: List<ControlCapabilityHandler> = emptyList(),
+    private val controlRegistry: ControlPolicyRegistry = ControlPolicyRegistry(),
+    private val controlClock: () -> Long = { System.nanoTime() / NANOS_PER_MILLI }
 ) {
     private var state = ClientAuthState.Connecting
     private var ephPriv: ByteArray? = null
@@ -118,7 +121,19 @@ class ClientAuthMachine(
 
     val isTransportReady: Boolean get() = transportReady
 
+    private var controlRequested = false
+    private val controlScheduler = SendScheduler()
+    private val linkAccounting = SendAccountingLedger()
+    private var nextScheduledId = 0
+    private val controlLock = Any()
+
+    /** Spec 029: null unless the HELLO carried the control sentinel and HACK arrived. */
+    @Volatile
+    var controlDispatcher: ControlDispatcher? = null
+        private set
+
     fun start(hello: HelloMessage): ClientAuthOutput {
+        controlRequested = CapabilityGate.helloControlRevision(hello) != null
         val helloBytes = Handshake.encodeHello(hello.copy(version = 3))
         // Build IDENT with commitment to ephC.
         val (ephPriv, ephPub) = ephemeralFactory()
@@ -169,8 +184,10 @@ class ClientAuthMachine(
             AuthFrames.Type.PERMISSION_UPDATE -> {
                 val plain = openControlPayload(frame.type, frame.payload)
                     ?: return fail("bad sealed PERMISSION_UPDATE")
+                val previous = permission
                 permission = plain.firstOrNull()?.toInt()?.and(0xFF)
                     ?: DevicePermission.VIEW_ONLY
+                synchronized(controlLock) { controlDispatcher?.permissionDidChange(previous, permission) }
                 ClientAuthOutput(
                     ui = PairingUiState(
                         state = ClientAuthState.Approved,
@@ -212,6 +229,9 @@ class ClientAuthMachine(
                     frame.payload
                 }
                 val reason = plain.firstOrNull()?.toInt()?.and(0xFF) ?: 0
+                closeControl(
+                    if (reason == SESSION_END_REVOKED) ControlCloseReason.Revoked else ControlCloseReason.PeerEnded
+                )
                 val message = when (reason) {
                     2 -> "Removed from the host's trusted devices"
                     1 -> "Disconnected by the host"
@@ -257,6 +277,7 @@ class ClientAuthMachine(
             return fail("HACK before transport crypto")
         }
         state = ClientAuthState.Approved
+        startControlChannel()
         return ClientAuthOutput(
             configured = config,
             ui = PairingUiState(
@@ -279,6 +300,67 @@ class ClientAuthMachine(
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Opens one inbound `CTRL` record in wire order; a record that does not open ends the session. */
+    fun onControlRecord(nonce: ByteArray, ciphertextAndTag: ByteArray): ClientAuthOutput {
+        val dispatcher = controlDispatcher ?: return fail("CTRL without control gate")
+        val plain = try {
+            sessionCrypto?.open(EncryptedRecordKind.CTRL, nonce, ciphertextAndTag)
+        } catch (_: Exception) {
+            null
+        }
+        if (plain == null) {
+            closeControl(ControlCloseReason.CryptoFailure)
+            return fail("ctrl open failed")
+        }
+        synchronized(controlLock) { dispatcher.receive(plain) }
+        return ClientAuthOutput()
+    }
+
+    /** Queues a feature message; sealing happens in [sealPendingControl] under the writer lock. */
+    fun sendControl(message: ControlMessage): ControlSendResult {
+        val dispatcher = controlDispatcher ?: return ControlSendResult.Unavailable(ControlUnavailable.NOT_READY)
+        return synchronized(controlLock) { dispatcher.send(message) }
+    }
+
+    /**
+     * Seals queued `CTRL` messages in scheduler order (seal at dequeue). Call only inside the
+     * serialized record writer so the counter order is the wire order.
+     */
+    fun sealPendingControl(): List<ByteArray> {
+        val dispatcher = controlDispatcher ?: return emptyList()
+        val crypto = sessionCrypto ?: return emptyList()
+        val now = controlClock()
+        synchronized(controlLock) {
+            dispatcher.drainOutbound().forEach { enqueueControl(dispatcher, it, now) }
+        }
+        return controlScheduler.drain(now, ControlLinkHealth.from(linkAccounting, now)) { send ->
+            try {
+                val (nonce, sealed) = crypto.seal(EncryptedRecordKind.CTRL, send.payload)
+                ControlRecord.encode(nonce, sealed)
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun enqueueControl(dispatcher: ControlDispatcher, message: ControlMessage, now: Long) {
+        val payload = message.encode()
+        controlScheduler.enqueue(
+            ScheduledSend(
+                nextScheduledId++,
+                dispatcher.sendClass(message),
+                payload.size + TransportCrypto.OVERHEAD + CTRL_RECORD_PREFIX,
+                now,
+                payload = payload
+            )
+        )
+    }
+
+    /** The socket ended without a typed reason; handlers hear `ConnectionLost` once. */
+    fun onTransportClosed() {
+        synchronized(controlLock) { controlDispatcher?.sessionDidClose() }
     }
 
     fun sealTouchPacket(plaintext13: ByteArray): ByteArray? {
@@ -625,6 +707,29 @@ class ClientAuthMachine(
         }
     }
 
+    private fun startControlChannel() {
+        if (!controlRequested || controlDispatcher != null) return
+        val dispatcher = ControlDispatcher(
+            side = ControlSide.DEVICE,
+            deviceId = keys.deviceId(),
+            permission = permission,
+            registry = controlRegistry,
+            handlers = controlHandlers,
+            clock = controlClock
+        )
+        controlDispatcher = dispatcher
+        dispatcher.linkHealthProvider = { ControlLinkHealth.from(linkAccounting, controlClock()) }
+        synchronized(controlLock) { dispatcher.start() }
+    }
+
+    private fun closeControl(reason: ControlCloseReason) {
+        val dispatcher = controlDispatcher ?: return
+        synchronized(controlLock) {
+            dispatcher.sessionWillClose(reason)
+            dispatcher.sessionDidClose()
+        }
+    }
+
     private fun fail(message: String): ClientAuthOutput {
         state = ClientAuthState.Failed
         sessionCrypto?.zeroize()
@@ -638,5 +743,11 @@ class ClientAuthMachine(
                 hostAddress = hostAddress
             )
         )
+    }
+
+    private companion object {
+        const val NANOS_PER_MILLI = 1_000_000L
+        const val SESSION_END_REVOKED = 2
+        const val CTRL_RECORD_PREFIX = 8
     }
 }
