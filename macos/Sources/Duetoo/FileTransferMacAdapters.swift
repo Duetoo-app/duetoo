@@ -320,7 +320,11 @@ final class PendingConsentPrompter: ConsentPrompter {
         }
     }
 
-    func cancelPrompt() {}
+    var onCancelPrompt: (() -> Void)?
+
+    func cancelPrompt() {
+        onCancelPrompt?()
+    }
 }
 
 final class LinkHealthVideoSource: VideoHealthSource {

@@ -37,6 +37,8 @@ public struct DeviceRow: Equatable, Sendable {
     public var status: DeviceRowStatus
     public var permission: DevicePermission
     public var displayMode: DisplayMode
+    /// Spec 021 — per-device Files On/Off (default On).
+    public var filesEnabled: Bool
     public var actions: [DeviceRowAction]
 
     public init(
@@ -47,6 +49,7 @@ public struct DeviceRow: Equatable, Sendable {
         status: DeviceRowStatus,
         permission: DevicePermission,
         displayMode: DisplayMode = .mirror,
+        filesEnabled: Bool = true,
         actions: [DeviceRowAction]
     ) {
         self.deviceId = deviceId
@@ -56,6 +59,7 @@ public struct DeviceRow: Equatable, Sendable {
         self.status = status
         self.permission = permission
         self.displayMode = displayMode
+        self.filesEnabled = filesEnabled
         self.actions = actions
     }
 
@@ -121,6 +125,7 @@ public enum DeviceListPresenter {
             ))
         }
         for record in trusted where !connectedIds.contains(record.deviceId) {
+            let filesOn = filesEnabled(record.deviceId)
             rows.append(DeviceRow(
                 deviceId: record.deviceId,
                 name: record.name,
@@ -129,11 +134,12 @@ public enum DeviceListPresenter {
                 status: .trusted,
                 permission: record.permission,
                 displayMode: record.displayMode,
+                filesEnabled: filesOn,
                 actions: trustedActions(
                     permission: record.permission,
                     mode: record.displayMode,
                     extendCapReached: extendCapReached,
-                    filesEnabled: filesEnabled(record.deviceId)
+                    filesEnabled: filesOn
                 )
             ))
         }
@@ -154,6 +160,7 @@ public enum DeviceListPresenter {
                 status: .pendingApproval,
                 permission: device.permission,
                 displayMode: device.displayMode,
+                filesEnabled: filesEnabled,
                 actions: [.enterCode, .reject]
             )
         }
@@ -165,6 +172,7 @@ public enum DeviceListPresenter {
             status: .connected,
             permission: device.permission,
             displayMode: device.displayMode,
+            filesEnabled: filesEnabled,
             actions: connectedActions(
                 permission: device.permission,
                 mode: device.displayMode,

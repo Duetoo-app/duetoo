@@ -21,6 +21,8 @@ public final class FileTransferReceiver {
     public var batch = FileBatchTracker()
     public var lastResultCode: UInt16?
     public var snapshots: [TransferSnapshot] = []
+    /// Outbound produced by async consent (`ConsentPrompter.respond`) awaiting `tick`/`pump`.
+    private var pendingOutbound: [Outbound] = []
 
     let deviceId: Data
     let peerParams: FileTransferParams
@@ -86,18 +88,21 @@ public final class FileTransferReceiver {
     }
 
     public func tick(now: Int) -> [Outbound] {
+        var outbound = pendingOutbound
+        pendingOutbound.removeAll()
         guard let deadline = promptDeadlineMs,
               let current = active ?? pendingOffers.first,
               current.state == .awaitingConsent,
               now >= deadline
-        else { return [] }
+        else { return outbound }
         promptDeadlineMs = nil
-        return decline(
+        outbound.append(contentsOf: decline(
             streamId: current.streamId,
             code: FileTransferErrorCode.declinedByUser,
             now: now,
             recordDecline: true
-        )
+        ))
+        return outbound
     }
 
     public func cancel(now: Int) -> [Outbound] {
@@ -225,7 +230,13 @@ public final class FileTransferReceiver {
                 risky: risky,
                 now: now
             ) { [weak self] decision in
-                _ = self?.resolvePrompt(decision, streamId: message.streamId, now: now)
+                guard let self else { return }
+                let outbound = self.resolvePrompt(
+                    decision,
+                    streamId: message.streamId,
+                    now: now
+                )
+                self.pendingOutbound.append(contentsOf: outbound)
             }
             return []
         }
@@ -250,7 +261,7 @@ public final class FileTransferReceiver {
         promptDeadlineMs = nil
         switch decision {
         case .accept:
-            guard var entry = active ?? pendingOffers.first(where: {
+            guard let entry = active ?? pendingOffers.first(where: {
                 $0.streamId == streamId
             }) else { return [] }
             batch.markAccepted(

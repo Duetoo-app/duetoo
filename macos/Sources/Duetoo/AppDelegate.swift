@@ -39,6 +39,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var displayReconcileTrailingWork: DispatchWorkItem?
     private var pairingPanel: PairingPanelController?
     private var incomingPrompt: IncomingRequestPromptController?
+    private var incomingFilePrompt: IncomingFilePromptController?
+    private var fileDropPanel: FileDropPanelController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
     private var incomingRequestsPaused: Bool {
@@ -191,8 +193,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func showFileDrop() {
-        // Spec 021: floating File Drop panel (drop tiles + recent transfers).
-        // Handler is registered on each HostSession; panel chrome is the next UX slice.
+        guard let server = networkServer else { return }
+        if fileDropPanel == nil {
+            fileDropPanel = FileDropPanelController(server: server) { [weak self] deviceId, urls in
+                self?.networkServer?.offerFileURLs(urls, toDeviceId: deviceId)
+            }
+        }
+        fileDropPanel?.showWindow(nil)
+        fileDropPanel?.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Live countdown while the status menu stays open (no full rebuild).
@@ -220,6 +229,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         networkServer = server
     }
 
+    // swiftlint:disable:next function_body_length
     private func wireNetworkServer(_ server: NetworkServer) {
         if !server.keychainAvailable {
             keychainNotice = "Can't save trusted devices (Keychain unavailable)"
@@ -254,6 +264,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
         server.onIncomingPrompt = { [weak self] request in
             self?.presentIncomingPrompt(request)
+        }
+        server.onFileOfferPrompt = { [weak self] label, names, count, total, risky, respond in
+            DispatchQueue.main.async {
+                self?.presentIncomingFilePrompt(
+                    deviceLabel: label,
+                    names: names,
+                    fileCount: count,
+                    totalSize: total,
+                    risky: risky,
+                    respond: respond
+                )
+            }
+        }
+        server.onFileOfferCancelled = { [weak self] in
+            self?.incomingFilePrompt?.markResolved()
+            self?.incomingFilePrompt?.close()
+            self?.incomingFilePrompt = nil
         }
         server.onAutoStart = { [weak self] trigger, startStreaming in
             self?.pendingStartStreamingImmediately = startStreaming
@@ -666,6 +693,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
         incomingPrompt = panel
         panel.showWindow(nil)
+    }
+
+    // swiftlint:disable:next function_parameter_count
+    private func presentIncomingFilePrompt(
+        deviceLabel: String,
+        names: [String],
+        fileCount: Int,
+        totalSize: UInt64,
+        risky: Bool,
+        respond: @escaping (ConsentDecision) -> Void
+    ) {
+        incomingFilePrompt?.markResolved()
+        incomingFilePrompt?.close()
+        let panel = IncomingFilePromptController(
+            deviceLabel: deviceLabel,
+            names: names,
+            fileCount: fileCount,
+            totalSize: totalSize,
+            risky: risky,
+            onAccept: { [weak self] in
+                UserDefaults.standard.set(
+                    true,
+                    forKey: "duetoo.files.downloadsHintShown"
+                )
+                respond(.accept)
+                self?.incomingFilePrompt = nil
+            },
+            onDecline: { [weak self] in
+                respond(.decline)
+                self?.incomingFilePrompt = nil
+            }
+        )
+        incomingFilePrompt = panel
+        panel.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Explicit lab opt-in only: `defaults write com.dutoo.dutoo duetoo.debugAutoAcceptIncoming -bool YES`

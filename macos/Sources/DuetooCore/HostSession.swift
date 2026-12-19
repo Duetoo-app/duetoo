@@ -551,8 +551,30 @@ public final class HostSession {
         var output = tickTimeout(now: now)
         guard state == .streaming, let controlDispatcher else { return output }
         controlDispatcher.tick()
+        output.merge(pumpFileTransfer(dispatcher: controlDispatcher))
         output.merge(pumpControl())
         return output
+    }
+
+    /// Drive Spec 021 sender/receiver clocks (consent flush, DATA, timeouts).
+    public func pumpFileTransfer() -> HostSessionOutput {
+        guard state == .streaming, let controlDispatcher else { return .empty }
+        var output = pumpFileTransfer(dispatcher: controlDispatcher)
+        output.merge(pumpControl())
+        return output
+    }
+
+    private func pumpFileTransfer(
+        dispatcher: ControlDispatcher
+    ) -> HostSessionOutput {
+        guard let handler = dispatcher.capabilityHandler(
+            id: ControlCapabilityId.fileTransfer
+        ) as? FileTransferHandler else {
+            return .empty
+        }
+        handler.deviceLabel = deviceName
+        handler.pump(context: dispatcher)
+        return .empty
     }
 
     /// Queues a feature message and seals whatever the channel releases (Spec 029).
@@ -1415,6 +1437,11 @@ public final class HostSession {
 
     private func startControlChannel(hello: HelloMessage) -> HostSessionOutput {
         guard CapabilityGate.helloControlRevision(hello) != nil else { return .empty }
+        for handler in controlHandlers {
+            if let fileHandler = handler as? FileTransferHandler {
+                fileHandler.deviceLabel = deviceName
+            }
+        }
         let dispatcher = ControlDispatcher(
             side: .host,
             deviceId: deviceId ?? Data(),

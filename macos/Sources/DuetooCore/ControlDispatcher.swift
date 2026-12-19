@@ -80,6 +80,16 @@ public final class ControlDispatcher: ControlHandlerContext {
         return outbox
     }
 
+    /// Look up a registered capability handler (Spec 021 File Drop send path).
+    public func capabilityHandler(id: UInt16) -> ControlCapabilityHandler? {
+        handlers[id]
+    }
+
+    /// Send-side credit still available on `streamId` (0 when unknown).
+    public func sendCreditAvailable(streamId: UInt32) -> UInt32 {
+        channel.streams[streamId]?.sendWindow.available ?? 0
+    }
+
     /// Re-asks the policy (one capability, or all) and resets streams that lost access.
     public func reevaluatePolicy(capabilityId: UInt16? = nil) {
         let ids = capabilityId.map { [$0] } ?? handlers.keys.sorted()

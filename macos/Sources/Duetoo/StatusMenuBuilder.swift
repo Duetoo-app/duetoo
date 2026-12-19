@@ -257,7 +257,8 @@ enum StatusMenuBuilder {
             case .setControl: title = "Allow control"
             case .setMirror: title = "Mirror"
             case .setExtend: title = "Extend"
-            case .setFilesOn, .setFilesOff: title = "Files"
+            case .setFilesOn: title = "Files: On"
+            case .setFilesOff: title = "Files: Off"
             case .disconnect: title = "Disconnect"
             case .forget: title = "Forget Device…"
             case .enterCode: title = "Enter Code…"
@@ -275,8 +276,7 @@ enum StatusMenuBuilder {
             if (action == .setViewOnly && row.permission == .viewOnly)
                 || (action == .setControl && row.permission == .control)
                 || (action == .setMirror && row.displayMode == .mirror)
-                || (action == .setExtend && row.displayMode == .extend)
-                || action == .setFilesOff {
+                || (action == .setExtend && row.displayMode == .extend) {
                 item.state = .on
             }
             submenu.addItem(item)

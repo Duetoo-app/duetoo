@@ -15,7 +15,8 @@ public final class FileTransferHandler: ControlCapabilityHandler {
     private let prompter: ConsentPrompter
     private let journal: JournalStore
     private let videoHealth: VideoHealthSource
-    private let deviceLabel: String
+    /// Shown on the receiver consent prompt; set before CAPS negotiate when known.
+    public var deviceLabel: String
     private var resumeNegotiated = false
 
     public init(
@@ -159,11 +160,76 @@ public final class FileTransferHandler: ControlCapabilityHandler {
             apply(receiver.tick(now: context.now), context: context)
         }
         if let sender {
+            syncSenderCredit(sender, context: context)
             let unhealthy = videoHealth.isUnhealthy(now: context.now)
             applySender(
                 sender.tick(now: context.now, videoUnhealthy: unhealthy),
                 context: context
             )
+        }
+    }
+
+    /// Recent transfer rows for the Mac File Drop panel.
+    public func transferSnapshots() -> [TransferSnapshot] {
+        var rows: [TransferSnapshot] = []
+        if let active = receiver?.active {
+            rows.append(
+                TransferSnapshot(
+                    transferId: active.offer.transferId,
+                    streamId: active.streamId,
+                    sanitizedName: active.sanitizedName,
+                    fileSize: active.offer.fileSize,
+                    bytesTransferred: active.received,
+                    state: active.state,
+                    direction: .inbound,
+                    batchIndex: active.offer.batchIndex,
+                    batchCount: active.offer.batchCount
+                )
+            )
+        }
+        if let sender,
+           let transferId = sender.transferId,
+           let streamId = sender.streamId,
+           sender.batchIndex < sender.batchFiles.count {
+            let file = sender.batchFiles[sender.batchIndex]
+            rows.append(
+                TransferSnapshot(
+                    transferId: transferId,
+                    streamId: streamId,
+                    sanitizedName: FileNameSanitizer.sanitize(file.name),
+                    fileSize: file.source.source.size,
+                    bytesTransferred: sender.bytesSent,
+                    state: sender.state,
+                    direction: .outbound,
+                    batchIndex: UInt16(sender.batchIndex),
+                    batchCount: UInt16(sender.batchFiles.count)
+                )
+            )
+        }
+        return rows
+    }
+
+    /// Cancel the active outbound and/or inbound transfer for this peer.
+    public func cancelActive(context: ControlHandlerContext) {
+        if let sender {
+            applySender(sender.cancel(), context: context)
+            self.sender = nil
+        }
+        if let receiver {
+            apply(receiver.cancel(now: context.now), context: context)
+        }
+    }
+
+    private func syncSenderCredit(
+        _ sender: FileTransferSender,
+        context: ControlHandlerContext
+    ) {
+        guard let streamId = sender.streamId,
+              let dispatcher = context as? ControlDispatcher
+        else { return }
+        let available = dispatcher.sendCreditAvailable(streamId: streamId)
+        if available > sender.creditAvailable {
+            sender.onCredit(bytes: available &- sender.creditAvailable)
         }
     }
 
