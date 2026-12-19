@@ -335,6 +335,7 @@ final class FileDropPanelController: NSWindowController, NSWindowDelegate {
 
     func refresh() {
         viewModel.refresh()
+        startRefresh()
     }
 
     private func positionNearStatusItem(_ panel: NSPanel) {

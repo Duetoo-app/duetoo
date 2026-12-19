@@ -220,7 +220,7 @@ class FileTransferSender(
             val already = bytesSent + readAhead.fold(0L) { acc, buf -> acc + buf.size }
             if (already >= currentSize) return
             val remaining = minOf(
-                FileTransferLimits.chunkSize.toLong(),
+                FileTransferLimits.senderChunkSize.toLong(),
                 currentSize - already
             ).toInt()
             if (remaining <= 0) return

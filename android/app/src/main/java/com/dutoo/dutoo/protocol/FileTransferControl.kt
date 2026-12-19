@@ -14,11 +14,24 @@ object FileTransferControl {
     @Volatile
     var pendingFlusher: (() -> Unit)? = null
 
+    /** Serializes async control mutations with the session's controlLock. */
+    @Volatile
+    var controlGuard: ((() -> Unit) -> Unit)? = null
+
     fun registerPolicy(registry: ControlPolicyRegistry) {
         FileTransferPolicy.register(registry, settings)
     }
 
     fun handlers(): List<ControlCapabilityHandler> = listOfNotNull(handler)
+
+    fun withControlGuard(block: () -> Unit) {
+        val guard = controlGuard
+        if (guard != null) {
+            guard(block)
+        } else {
+            block()
+        }
+    }
 
     fun flushPending() {
         pendingFlusher?.invoke()

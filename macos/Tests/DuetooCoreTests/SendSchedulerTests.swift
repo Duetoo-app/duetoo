@@ -231,6 +231,13 @@ final class SendSchedulerTests: XCTestCase {
         XCTAssertEqual(classify(credit, priority: nil, realtimeStreamOpen: false), .interactive)
     }
 
+    func test_endStreamOnBulkCapabilityStaysBulkSoFinishNeverOvertakesData() {
+        let finish = ControlMessage(flags: [.endStream], capabilityId: 0x10, messageType: 6, streamId: 2)
+        XCTAssertEqual(classify(finish, priority: .bulk), .bulk)
+        XCTAssertEqual(classify(finish, priority: nil, streamClass: .bulk), .bulk)
+        XCTAssertEqual(classify(finish, priority: .interactive), .interactive)
+    }
+
     func test_pingPongCapsAndStreamlessErrorsAreInteractive() {
         XCTAssertEqual(classify(.ping(token: 1), priority: nil), .interactive)
         XCTAssertEqual(classify(.pong(token: 1), priority: nil), .interactive)

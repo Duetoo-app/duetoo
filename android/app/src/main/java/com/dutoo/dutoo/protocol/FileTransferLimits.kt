@@ -16,6 +16,13 @@ object FileTransferLimits {
     const val freeSpaceReservePercent = 5
     const val journalTtlMs = 86_400_000
     const val chunkSize = 32_768
+
+    /**
+     * Largest chunk a sender reads per DATA record. A full [chunkSize] chunk plus the control
+     * header, AEAD overhead and record prefix exceeds the scheduler's 32 KiB bulk record cap
+     * and would be refused at enqueue. Receivers still accept [chunkSize].
+     */
+    const val senderChunkSize = 32_000
     const val readAheadChunks = 2
     const val streamWindowTopUp: Long = 512L * 1024
     const val connectionWindowTopUp: Long = 1024L * 1024

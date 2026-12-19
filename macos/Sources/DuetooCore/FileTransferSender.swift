@@ -242,7 +242,7 @@ public final class FileTransferSender {
             let already = bytesSent + readAhead.reduce(UInt64(0)) { $0 + UInt64($1.count) }
             guard already < currentSize else { return }
             let remaining = Int(min(
-                UInt64(FileTransferLimits.chunkSize),
+                UInt64(FileTransferLimits.senderChunkSize),
                 currentSize - already
             ))
             guard remaining > 0 else { return }

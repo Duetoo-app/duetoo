@@ -16,6 +16,10 @@ public enum FileTransferLimits {
     public static let freeSpaceReservePercent = 5
     public static let journalTtlMs = 86_400_000
     public static let chunkSize = 32_768
+    /// Largest chunk a sender reads per DATA record. A full `chunkSize` chunk plus the
+    /// control header, AEAD overhead and record prefix exceeds the scheduler's 32 KiB
+    /// bulk record cap and would be refused at enqueue. Receivers still accept `chunkSize`.
+    public static let senderChunkSize = 32_000
     public static let readAheadChunks = 2
     public static let streamWindowTopUp: UInt32 = 512 * 1024
     public static let connectionWindowTopUp: UInt32 = 1024 * 1024

@@ -340,6 +340,11 @@ class ClientAuthMachine(
         return synchronized(controlLock) { dispatcher.send(message) }
     }
 
+    /** Runs an async control-dispatcher mutation under [controlLock]. */
+    fun withControlLock(block: () -> Unit) {
+        synchronized(controlLock) { block() }
+    }
+
     /**
      * Seals queued `CTRL` messages in scheduler order (seal at dequeue). Call only inside the
      * serialized record writer so the counter order is the wire order.

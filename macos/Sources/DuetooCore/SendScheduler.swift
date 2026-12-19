@@ -161,7 +161,12 @@ public enum SendClassifier {
             return classifyCore(message, streamClass: streamClass, realtimeStreamOpen: realtimeStreamOpen)
         }
         if message.flags.contains(.realtime), priority == .realtime { return .realtime }
-        return message.flags.contains(.flowControlled) ? .bulk : .interactive
+        if message.flags.contains(.flowControlled) { return .bulk }
+        if message.flags.contains(.endStream),
+           priority == .bulk || streamClass == .bulk {
+            return .bulk
+        }
+        return .interactive
     }
 
     private static func classifyCore(

@@ -199,6 +199,14 @@ class SendSchedulerTest {
     }
 
     @Test
+    fun endStreamOnBulkCapabilityStaysBulkSoFinishNeverOvertakesData() {
+        val finish = ControlMessage(ControlFlags.END_STREAM, 0x10, 6, 2)
+        assertEquals(SendClass.BULK, classify(finish, ControlPriority.BULK))
+        assertEquals(SendClass.BULK, classify(finish, null, SendClass.BULK))
+        assertEquals(SendClass.INTERACTIVE, classify(finish, ControlPriority.INTERACTIVE))
+    }
+
+    @Test
     fun connectionCreditIsRealtimeOnlyWhileARealtimeStreamIsOpen() {
         val credit = ControlMessage.credit(0, 10)
         assertEquals(SendClass.REALTIME, classify(credit, null, realtimeStreamOpen = true))

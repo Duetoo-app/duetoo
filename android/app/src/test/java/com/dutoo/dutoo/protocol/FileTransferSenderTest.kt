@@ -54,6 +54,41 @@ class FileTransferSenderTest {
     }
 
     @Test
+    fun everyDataRecordFitsTheBulkRecordCap() {
+        val payload = ByteArray(100_000) { 0x42 }
+        val sender = FileTransferSender(
+            files = listOf(Triple(MemoryFileSource(payload), "a.bin", "")),
+            batchId = ByteArray(8) { 3 },
+            hasherFactory = FakeHasherFactory()
+        )
+        val offer = sender.startNext(2, 0)!!.first() as FileTransferSender.Outbound.Offer
+        sender.handle(
+            ControlMessage(
+                0,
+                ControlCapabilityId.FILE_TRANSFER,
+                FileTransferMessageType.accept,
+                2,
+                FileAccept(offer.offer.transferId, 0, null).encode()!!
+            ),
+            1
+        )
+        var chunks = 0
+        repeat(20) {
+            sender.onCredit(FileTransferLimits.chunkSize * 2L)
+            sender.tick(2, false).forEach { item ->
+                if (item is FileTransferSender.Outbound.Data) {
+                    val message = FileTransferCodec.dataMessage(item.streamId, item.chunk)!!
+                    // A bulk record over the scheduler cap is silently refused at enqueue.
+                    val recordBytes = message.encode().size + TransportCrypto.OVERHEAD + 8
+                    assertTrue("record $recordBytes > cap", recordBytes <= 32 * 1024)
+                    chunks++
+                }
+            }
+        }
+        assertTrue(chunks > 0)
+    }
+
+    @Test
     fun neverSendsBeyondCredit() {
         val payload = ByteArray(100) { 1 }
         val source = MemoryFileSource(payload)

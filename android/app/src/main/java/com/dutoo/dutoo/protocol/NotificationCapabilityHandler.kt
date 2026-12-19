@@ -125,8 +125,23 @@ class NotificationCapabilityHandler(
     }
 
     private class ContextSink(private val context: ControlHandlerContext) : NotificationSink {
-        override fun send(message: ControlMessage): ControlSendResult = context.send(message)
-        override fun requestStream(): Long = context.requestStream()
+        override fun send(message: ControlMessage): ControlSendResult {
+            var result: ControlSendResult = ControlSendResult.Unavailable(ControlUnavailable.NOT_READY)
+            FileTransferControl.withControlGuard {
+                result = context.send(message)
+            }
+            if (result == ControlSendResult.Queued) {
+                FileTransferControl.flushPending()
+            }
+            return result
+        }
+        override fun requestStream(): Long {
+            var streamId = 0L
+            FileTransferControl.withControlGuard {
+                streamId = context.requestStream()
+            }
+            return streamId
+        }
     }
 
     companion object {
@@ -171,6 +186,50 @@ object NotificationControl {
 
     fun registerPolicies(registry: ControlPolicyRegistry) {
         NotificationCapabilityHandler.registerPolicy(registry)
+    }
+
+    fun getOrCreateBridge(): NotificationBridge {
+        sharedBridge?.let { return it }
+        val store = com.dutoo.dutoo.notifications.InMemorySettingsStore()
+        val bridge = NotificationBridge(
+            settingsStore = DefaultEnabledSettingsStore(store),
+            rateLimiter = com.dutoo.dutoo.notifications.NotificationRateLimiter(
+                now = { System.currentTimeMillis() }
+            )
+        )
+        sharedBridge = bridge
+        return bridge
+    }
+
+    private class DefaultEnabledSettingsStore(
+        private val delegate: com.dutoo.dutoo.notifications.InMemorySettingsStore
+    ) : com.dutoo.dutoo.notifications.SettingsStore {
+        private val hasExplicit = HashSet<String>()
+
+        override fun settings(deviceId: ByteArray): com.dutoo.dutoo.notifications.NotificationHostSettings {
+            val k = deviceId.joinToString("") { b -> "%02x".format(b) }
+            if (k in hasExplicit) return delegate.settings(deviceId)
+            return com.dutoo.dutoo.notifications.NotificationHostSettings(
+                featureEnabled = true,
+                filter = com.dutoo.dutoo.notifications.AppFilterSettings(
+                    mode = com.dutoo.dutoo.notifications.AppFilterMode.ALL_EXCEPT,
+                    packages = emptySet()
+                )
+            )
+        }
+
+        override fun setSettings(
+            deviceId: ByteArray,
+            settings: com.dutoo.dutoo.notifications.NotificationHostSettings
+        ) {
+            hasExplicit.add(deviceId.joinToString("") { b -> "%02x".format(b) })
+            delegate.setSettings(deviceId, settings)
+        }
+
+        override fun remove(deviceId: ByteArray) {
+            hasExplicit.remove(deviceId.joinToString("") { b -> "%02x".format(b) })
+            delegate.remove(deviceId)
+        }
     }
 
     fun install(registry: ControlPolicyRegistry, bridge: NotificationBridge): List<ControlCapabilityHandler> {

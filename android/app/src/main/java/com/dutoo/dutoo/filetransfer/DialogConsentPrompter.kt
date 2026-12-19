@@ -87,7 +87,8 @@ class DialogConsentPrompter(
     private fun deliver(decision: ConsentDecision, respond: (ConsentDecision) -> Unit) {
         if (!responded.compareAndSet(false, true)) return
         dialog = null
-        respond(decision)
+        // Run sink creation and socket flush off the UI thread to avoid NetworkOnMainThreadException.
+        Thread({ respond(decision) }, "file-consent-respond").start()
     }
 
     private fun formatSize(activity: Activity, bytes: Long): String {

@@ -264,6 +264,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshSavedHosts()
+        com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
     }
 
     override fun onStart() {

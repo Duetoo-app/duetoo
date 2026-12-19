@@ -3,9 +3,6 @@
 package com.dutoo.dutoo
 
 import com.dutoo.dutoo.castapp.ReverseCastControl
-import com.dutoo.dutoo.notifications.InMemorySettingsStore
-import com.dutoo.dutoo.notifications.NotificationBridge
-import com.dutoo.dutoo.notifications.NotificationRateLimiter
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
@@ -75,6 +72,7 @@ class NetworkClient(
     private var outputStream: DataOutputStream? = null
     private var auth: ClientAuthMachine? = null
     private val writer = SerializedRecordWriter { outputStream }
+    private var controlFlushExecutor: java.util.concurrent.ExecutorService? = null
 
     @Volatile
     private var isConnected = false
@@ -148,14 +146,25 @@ class NetworkClient(
         )
         auth = machine
         linkWatchdog.reset()
+        val flushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "duetoo-ctrl-flush").apply { isDaemon = true }
+        }
+        controlFlushExecutor?.shutdownNow()
+        controlFlushExecutor = flushExecutor
         val flusher: () -> Unit = {
-            try {
-                writer.writeFrames { machine.sealPendingControl() }
-            } catch (_: java.io.IOException) {
-                // Reader loop observes the broken socket.
+            if (!flushExecutor.isShutdown) {
+                flushExecutor.execute {
+                    if (closed) return@execute
+                    try {
+                        writer.writeFrames { machine.sealPendingControl() }
+                    } catch (e: Exception) {
+                        android.util.Log.w("NetworkClient", "control flush failed", e)
+                    }
+                }
             }
         }
         FileTransferControl.pendingFlusher = flusher
+        FileTransferControl.controlGuard = { block -> machine.withControlLock(block) }
         ReverseCastControl.pendingFlusher = flusher
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
@@ -220,6 +229,20 @@ class NetworkClient(
         )
         while (!closed) {
             try {
+                ClipboardFocusBridge.takePending()?.let { pending ->
+                    val clipHandler = ClipboardControl.sharedHandler
+                    val clipDisp = machine.controlDispatcher
+                    if (clipHandler != null && clipDisp != null) {
+                        clipHandler.onFocusRead(
+                            hostId = clipDisp.deviceId,
+                            info = pending.info,
+                            text = pending.text,
+                            nowMs = pending.nowMs,
+                            context = clipDisp
+                        )
+                        writer.writeFrames { machine.sealPendingControl() }
+                    }
+                }
                 val count = inputStream!!.read(chunk)
                 if (count < 0) break
                 linkWatchdog.onByteReceived(clockMs(), isKeepalive = false)
@@ -334,6 +357,9 @@ class NetworkClient(
         if (FileTransferControl.pendingFlusher != null) {
             FileTransferControl.pendingFlusher = null
         }
+        FileTransferControl.controlGuard = null
+        controlFlushExecutor?.shutdownNow()
+        controlFlushExecutor = null
         if (ReverseCastControl.pendingFlusher != null) {
             ReverseCastControl.pendingFlusher = null
         }
@@ -369,11 +395,7 @@ class NetworkClient(
                 )
             }
         )
-        val notificationBridge = NotificationControl.bridge()
-            ?: NotificationBridge(
-                InMemorySettingsStore(),
-                NotificationRateLimiter(now = { System.currentTimeMillis() })
-            ).also { NotificationControl.setBridge(it) }
+        val notificationBridge = NotificationControl.getOrCreateBridge()
         val notificationHandlers =
             NotificationControl.install(registry, notificationBridge)
         FileTransferControl.registerPolicy(registry)

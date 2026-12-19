@@ -1,5 +1,6 @@
 import Foundation
 
+// swiftlint:disable type_body_length
 /// Registers capability `0x0010` with the 029 dispatcher (Spec 021).
 public final class FileTransferHandler: ControlCapabilityHandler {
     public let descriptor: CapabilityDescriptor
@@ -85,6 +86,7 @@ public final class FileTransferHandler: ControlCapabilityHandler {
              FileTransferMessageType.result:
             guard let sender else { return .handled }
             applySender(sender.handle(message, now: context.now), context: context)
+            syncSenderCredit(sender, context: context)
             return .handled
         default:
             return .unsupportedType
@@ -321,6 +323,7 @@ public final class FileTransferHandler: ControlCapabilityHandler {
         }
     }
 }
+// swiftlint:enable type_body_length
 
 public struct AlwaysHealthyVideo: VideoHealthSource {
     public init() {}

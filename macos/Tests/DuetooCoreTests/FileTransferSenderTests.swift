@@ -56,6 +56,40 @@ final class FileTransferSenderTests: XCTestCase {
         XCTAssertEqual(finished?.totalSize, UInt64(payload.count))
     }
 
+    func test_everyDataRecordFitsTheBulkRecordCap() {
+        let payload = Data(repeating: 0x42, count: 100_000)
+        let sender = FileTransferSender(
+            files: [.init(source: MemoryFileSource(payload: payload), name: "a.bin", mime: "")],
+            batchId: Data(repeating: 3, count: 8),
+            hasherFactory: FakeHasherFactory()
+        )
+        guard case .offer(let offer, 2) = sender.startNext(streamId: 2, now: 0)!.first! else {
+            return XCTFail("expected offer")
+        }
+        _ = sender.handle(
+            ControlMessage(
+                capabilityId: ControlCapabilityId.fileTransfer,
+                messageType: FileTransferMessageType.accept,
+                streamId: 2,
+                body: FileAccept(transferId: offer.transferId, resumeOffset: 0, prefixHash: nil).encode()!
+            ),
+            now: 1
+        )
+        var chunks = 0
+        for _ in 0..<20 {
+            sender.onCredit(bytes: UInt32(FileTransferLimits.chunkSize * 2))
+            for item in sender.tick(now: 2, videoUnhealthy: false) {
+                guard case .data(let chunk, let streamId) = item else { continue }
+                let message = FileTransferCodec.dataMessage(streamId: streamId, chunk: chunk)!
+                let recordBytes = message.encode().count + TransportCrypto.overhead + 8
+                // A bulk record over the scheduler cap is silently refused at enqueue.
+                XCTAssertLessThanOrEqual(recordBytes, 32 * 1024)
+                chunks += 1
+            }
+        }
+        XCTAssertGreaterThan(chunks, 0)
+    }
+
     func test_neverSendsBeyondCredit() {
         let payload = Data(repeating: 1, count: 100)
         let source = MemoryFileSource(payload: payload)

@@ -53,7 +53,9 @@ class FileTransferHandler(
             recv.onPromptOutbound = { outbound ->
                 val ctx = activeContext
                 if (ctx != null) {
-                    applyReceiver(outbound, ctx)
+                    FileTransferControl.withControlGuard {
+                        applyReceiver(outbound, ctx)
+                    }
                     FileTransferControl.flushPending()
                 }
             }

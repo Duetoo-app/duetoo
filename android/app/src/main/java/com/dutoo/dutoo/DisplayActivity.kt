@@ -182,6 +182,7 @@ class DisplayActivity : AppCompatActivity() {
 
         // Handler must be registered before connect so CAPS includes 0x0010.
         AndroidFileTransferBootstrap.start(this)
+        com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         initViews()
         // A recreated Activity (rotation, system kill) re-attaches to the
         // session the holder already owns; only a fresh launch connects.

@@ -199,6 +199,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.networkServer?.offerFileURLs(urls, toDeviceId: deviceId)
             }
         }
+        fileDropPanel?.refresh()
         fileDropPanel?.showWindow(nil)
         fileDropPanel?.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

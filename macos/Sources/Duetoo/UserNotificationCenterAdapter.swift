@@ -75,7 +75,11 @@ final class UserNotificationCenterAdapter: NSObject, MacNotificationCenter {
             content: content,
             trigger: nil
         )
-        center.add(unRequest, withCompletionHandler: nil)
+        center.add(unRequest) { error in
+            if let error {
+                DuetooLog.log("UNUserNotificationCenter add failed: \(error.localizedDescription)")
+            }
+        }
     }
 
     func removeDelivered(ids: [String]) {

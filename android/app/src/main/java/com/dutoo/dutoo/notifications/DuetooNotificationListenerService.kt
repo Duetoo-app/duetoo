@@ -10,7 +10,7 @@ import com.dutoo.dutoo.protocol.NotificationControl
  */
 class DuetooNotificationListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
-        NotificationControl.bridge()?.updateAccess(ListenerAccessState.Active)
+        NotificationControl.getOrCreateBridge().updateAccess(ListenerAccessState.Active)
     }
 
     override fun onListenerDisconnected() {

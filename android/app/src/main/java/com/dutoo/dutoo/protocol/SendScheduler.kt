@@ -138,6 +138,8 @@ object SendClassifier {
         message.capabilityId == ControlCapabilityId.CORE -> classifyCore(message, streamClass, realtimeStreamOpen)
         message.flags and ControlFlags.REALTIME != 0 && priority == ControlPriority.REALTIME -> SendClass.REALTIME
         message.flags and ControlFlags.FLOW_CONTROLLED != 0 -> SendClass.BULK
+        message.flags and ControlFlags.END_STREAM != 0 &&
+            (priority == ControlPriority.BULK || streamClass == SendClass.BULK) -> SendClass.BULK
         else -> SendClass.INTERACTIVE
     }
 
