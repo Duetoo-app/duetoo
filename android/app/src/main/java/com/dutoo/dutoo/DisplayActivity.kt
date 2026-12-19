@@ -568,6 +568,8 @@ class DisplayActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemUI()
+            // Spec 022: Android→Mac clipboard read on focus gained.
+            ClipboardFocusBridge.onFocusGained(this)
         }
     }
 

@@ -39,6 +39,9 @@ class NetworkServer {
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
     private let bulkArbiter = BulkArbiter()
     private let controlRegistry = ControlPolicyRegistry()
+    private let clipboardConsent: ClipboardConsentStore
+    private let clipboardHub: ClipboardHub
+    private var clipboardPoller: ClipboardPoller?
     private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
@@ -122,18 +125,82 @@ class NetworkServer {
         let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
         self.identity = loaded.0
         self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
+        let consent = UserDefaultsClipboardConsentStore()
+        self.clipboardConsent = consent
+        self.clipboardHub = ClipboardHub(
+            pasteboard: SystemPasteboard(),
+            consent: consent
+        )
         queue.setSpecific(key: queueKey, value: 1)
+        ClipboardHandler.registerPolicy(in: controlRegistry) { [store = keychainStore] deviceId in
+            (try? store.get(deviceId: deviceId)) != nil
+        }
         #if DEBUG
         DebugSinkHandler.registerPolicy(in: controlRegistry)
         #endif
+        self.clipboardPoller = ClipboardPoller(hub: clipboardHub) { [weak self] events in
+            self?.dispatchClipboardEvents(events)
+        }
     }
 
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        let clipboard = ClipboardHandler(
+            hub: clipboardHub,
+            trustRecord: { [store] deviceId in
+                try? store.get(deviceId: deviceId)
+            }
+        )
         #if DEBUG
-        return [DebugSinkHandler()]
+        return [clipboard, DebugSinkHandler()]
         #else
-        return []
+        return [clipboard]
         #endif
+    }
+
+    func setClipboardMode(deviceId: Data, mode: ClipboardMode) {
+        onQueue {
+            let record = try? self.store.get(deviceId: deviceId)
+            let epoch = record?.epoch ?? TrustEpoch(rawValue: 0)
+            let events = self.clipboardHub.setMode(mode, deviceId: deviceId, epoch: epoch)
+            self.dispatchClipboardEvents(events)
+            self.clipboardPoller?.sync()
+            self.onDeviceListChanged?()
+        }
+    }
+
+    func setClipboardPaused(_ paused: Bool) {
+        onQueue {
+            _ = self.clipboardHub.setPaused(paused)
+            self.clipboardPoller?.sync()
+        }
+    }
+
+    private func dispatchClipboardEvents(_ events: [ClipboardHubEvent]) {
+        for event in events {
+            guard case .command(let deviceId, let command) = event else { continue }
+            guard case .sendText(let clipId, let flags, let text) = command else { continue }
+            for (key, session) in self.sessions {
+                guard session.deviceId == deviceId,
+                      let connection = self.connections[key]
+                else { continue }
+                let streamNeeded = ClipboardMessages.requiresStream(
+                    textByteCount: text.count
+                )
+                // Prefer dispatcher send when channel is ready.
+                if let dispatcher = session.controlDispatcher {
+                    let streamId: UInt32 = streamNeeded ? dispatcher.requestStream() : 0
+                    let message = ClipboardMessages.controlText(
+                        clipId: clipId,
+                        flags: flags,
+                        text: text,
+                        streamId: streamId
+                    )
+                    _ = dispatcher.send(message)
+                    if streamId != 0 { dispatcher.closeStream(streamId) }
+                }
+                _ = connection
+            }
+        }
     }
 
     deinit { stop() }
@@ -536,6 +603,8 @@ class NetworkServer {
 
     func forgetDevice(deviceId: Data) {
         onQueue {
+            self.clipboardHub.forget(deviceId: deviceId)
+            self.clipboardPoller?.sync()
             let deleted = self.trustLifecycle.forget(deviceId: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {

@@ -2,6 +2,7 @@ package com.dutoo.dutoo.protocol
 
 import android.content.Context
 import android.os.Build
+import com.dutoo.dutoo.AndroidClipboardPort
 import com.dutoo.dutoo.AppHostTrust
 import com.dutoo.dutoo.NetworkClient
 
@@ -44,14 +45,17 @@ object NetworkClients {
         require(types.hostPinStore != InMemoryHostPinStore::class.java) {
             "production path must never use InMemoryHostPinStore"
         }
+        val app = context.applicationContext
         return NetworkClient(
             hostAndPort = hostAndPort,
-            deviceKeys = KeystoreDeviceKeyStore(context.applicationContext),
-            hostPins = PrefsHostPinStore(context.applicationContext),
+            deviceKeys = KeystoreDeviceKeyStore(app),
+            hostPins = PrefsHostPinStore(app),
             deviceName = DeviceNameSanitizer.sanitize(Build.MODEL),
             scannedQr = scannedQr,
             authIntent = authIntent,
-            hostTrust = AppHostTrust.broadcaster
+            hostTrust = AppHostTrust.broadcaster,
+            clipboardConsent = PrefsClipboardConsentStore(app),
+            clipboardPort = AndroidClipboardPort(app)
         )
     }
 }

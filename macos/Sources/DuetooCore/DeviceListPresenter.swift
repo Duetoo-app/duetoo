@@ -19,6 +19,7 @@ public enum DeviceRowAction: Equatable, Sendable {
     case setControl
     case setMirror
     case setExtend
+    case setClipboardMode(ClipboardMode)
     case disconnect
     case forget
     case enterCode
@@ -168,6 +169,7 @@ public enum DeviceListPresenter {
             permission == .control ? .setViewOnly : .setControl
         ]
         actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(contentsOf: clipboardActions())
         actions.append(contentsOf: [.disconnect, .forget])
         return actions
     }
@@ -181,8 +183,13 @@ public enum DeviceListPresenter {
             permission == .control ? .setViewOnly : .setControl
         ]
         actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(contentsOf: clipboardActions())
         actions.append(.forget)
         return actions
+    }
+
+    private static func clipboardActions() -> [DeviceRowAction] {
+        ClipboardMode.allCases.map { .setClipboardMode($0) }
     }
 
     private static func modeActions(
