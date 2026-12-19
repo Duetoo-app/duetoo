@@ -68,4 +68,16 @@
     <string name="file_size_kb">%1$.1f KB</string>
     <string name="file_size_mb">%1$.1f MB</string>
     <string name="file_size_gb">%1$.1f GB</string>
+
+    <!-- Spec 024 reverse cast -->
+    <string name="cast_share_this_screen">Share this screen</string>
+    <string name="cast_stop_sharing">Stop sharing</string>
+    <string name="cast_sharing_chip">Sharing</string>
+    <string name="cast_notification_channel_name">Screen sharing</string>
+    <string name="cast_notification_title">Sharing this screen with %1$s</string>
+    <string name="cast_notification_text">Sharing screen</string>
+    <string name="cast_notification_text_paused">Paused</string>
+    <string name="cast_notification_action_stop">Stop</string>
+    <string name="cast_notification_action_pause">Pause</string>
+    <string name="cast_notification_action_resume">Resume</string>
 </resources>

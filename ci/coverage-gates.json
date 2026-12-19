@@ -213,7 +213,10 @@
             "com.dutoo.dutoo.protocol.FileDropDevice*",
             "com.dutoo.dutoo.protocol.FileTransferMessages*",
             "com.dutoo.dutoo.protocol.FileTransferParams*",
-            "com.dutoo.dutoo.protocol.FileTransferLimits*"
+            "com.dutoo.dutoo.protocol.FileTransferLimits*",
+            "com.dutoo.dutoo.cast.*",
+            "com.dutoo.dutoo.protocol.ReverseCast*",
+            "com.dutoo.dutoo.protocol.CastFrameFragmenter*"
           ],
           "file_globs": [
             "**/Handshake.kt",
@@ -300,6 +303,10 @@
             "**/AutoConnectCopy.kt",
             "**/HostTrustEvent.kt",
             "**/protocol/AuthIntent.kt",
+            "**/cast/*.kt",
+            "**/protocol/ReverseCastMessages.kt",
+            "**/protocol/ReverseCastCapability.kt",
+            "**/protocol/CastFrameFragmenter.kt",
             "**/protocol/fixtures/**",
             "protocol/fixtures/**",
             "**/protocol/TrustEpoch.kt",

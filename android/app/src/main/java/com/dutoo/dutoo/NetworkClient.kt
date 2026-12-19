@@ -1,5 +1,6 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.castapp.ReverseCastControl
 import com.dutoo.dutoo.notifications.InMemorySettingsStore
 import com.dutoo.dutoo.notifications.NotificationBridge
 import com.dutoo.dutoo.notifications.NotificationRateLimiter
@@ -7,7 +8,9 @@ import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
+import com.dutoo.dutoo.protocol.ControlCapabilityHandler
 import com.dutoo.dutoo.protocol.ControlMessage
+import com.dutoo.dutoo.protocol.ControlPolicyRegistry
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.ClipboardConsentStore
@@ -369,7 +372,11 @@ class NetworkClient(
             NotificationControl.install(registry, notificationBridge)
         FileTransferControl.registerPolicy(registry)
         val fileHandlers = FileTransferControl.handlers()
-        return clipboardHandlers + notificationHandlers + fileHandlers to registry
+        val combined = clipboardHandlers + notificationHandlers + fileHandlers
+        return ReverseCastControl.augment(
+            handlers = combined,
+            registry = registry
+        )
     }
 
     private fun parseHostPort(): Pair<String, Int> {

@@ -235,6 +235,10 @@ class NetworkServer {
         didSet { wireFileConsentPrompter() }
     }
 
+    private lazy var reverseCastConsentStore: CastConsentStore =
+        CastConsentKeychainStore()
+    private lazy var reverseCastCoordinator = ReverseCastCoordinator()
+
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
         let downloads = FileManager.default.urls(
             for: .downloadsDirectory,
@@ -250,6 +254,26 @@ class NetworkServer {
             journal: fileJournalStore,
             videoHealth: LinkHealthVideoSource()
         )
+        ReverseCastHandler.registerPolicy(in: controlRegistry)
+        let hevcBit: UInt8 = HostHevcSupport.isAvailable
+            ? ReverseCastCapability.codecHevc : 0
+        let hostParams = ReverseCastCapability.HostParams(
+            decodeCodecMask: ReverseCastCapability.codecAvc | hevcBit,
+            maxPixels: UInt32(CastQualityPlan.absolutePixelCap)
+        )
+        let reverse = ReverseCastHandler(
+            consentStore: reverseCastConsentStore,
+            hostParams: hostParams,
+            trustEpoch: { TrustEpoch(rawValue: 0) },
+            onEffects: { [weak self] deviceId, effects in
+                self?.reverseCastCoordinator.handleEffects(
+                    deviceId: deviceId,
+                    effects: effects,
+                    acceptUser: nil,
+                    declineUser: nil
+                )
+            }
+        )
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
@@ -257,7 +281,8 @@ class NetworkServer {
                     try? store.get(deviceId: deviceId)
                 }
             ),
-            fileHandler
+            fileHandler,
+            reverse
         ]
         if let notificationHandler {
             handlers.append(notificationHandler)

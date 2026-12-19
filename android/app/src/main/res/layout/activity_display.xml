@@ -39,6 +39,7 @@
             android:id="@+id/viewOnlyChip"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
             android:background="@drawable/bg_view_only_chip"
             android:drawablePadding="6dp"
             android:paddingStart="12dp"
@@ -46,6 +47,20 @@
             android:paddingEnd="12dp"
             android:paddingBottom="6dp"
             android:text="@string/view_only"
+            android:textColor="@color/cream"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/shareCastChip"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_view_only_chip"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp"
+            android:text="@string/cast_share_this_screen"
             android:textColor="@color/cream"
             android:textSize="13sp"
             android:visibility="gone" />

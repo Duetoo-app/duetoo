@@ -13,6 +13,9 @@ import com.dutoo.dutoo.NetworkClient
  * [KeystoreDeviceKeyStore] defers StrongBox/Keystore keygen until first use, so
  * constructing on the main thread is cheap; prefer building the client on
  * Dispatchers.IO before connect so ensureKey runs off the UI thread.
+ *
+ * Lists REVERSE_CAST (`0x0030`) in CAPS via [NetworkClient] control setup when
+ * [com.dutoo.dutoo.castapp.EncoderProbe] finds a hardware encoder on API ≥ 29.
  */
 object NetworkClients {
     data class StoreTypes(
