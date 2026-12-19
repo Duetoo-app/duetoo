@@ -20,6 +20,10 @@ public enum DeviceRowAction: Equatable, Sendable {
     case setMirror
     case setExtend
     case setClipboardMode(ClipboardMode)
+    case setNotificationsOn
+    case setNotificationsOff
+    case setNotificationPreview(NotificationPreviewMode)
+    case showMutedApps
     case disconnect
     case forget
     case enterCode
@@ -168,8 +172,12 @@ public enum DeviceListPresenter {
         var actions: [DeviceRowAction] = [
             permission == .control ? .setViewOnly : .setControl
         ]
-        actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(contentsOf: modeActions(
+            mode: mode,
+            extendCapReached: extendCapReached
+        ))
         actions.append(contentsOf: clipboardActions())
+        actions.append(contentsOf: notificationActions())
         actions.append(contentsOf: [.disconnect, .forget])
         return actions
     }
@@ -182,14 +190,30 @@ public enum DeviceListPresenter {
         var actions: [DeviceRowAction] = [
             permission == .control ? .setViewOnly : .setControl
         ]
-        actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(contentsOf: modeActions(
+            mode: mode,
+            extendCapReached: extendCapReached
+        ))
         actions.append(contentsOf: clipboardActions())
+        actions.append(contentsOf: notificationActions())
         actions.append(.forget)
         return actions
     }
 
     private static func clipboardActions() -> [DeviceRowAction] {
         ClipboardMode.allCases.map { .setClipboardMode($0) }
+    }
+
+    /// Notification menu actions for trusted/connected devices (not pending).
+    private static func notificationActions() -> [DeviceRowAction] {
+        [
+            .setNotificationsOn,
+            .setNotificationsOff,
+            .setNotificationPreview(.always),
+            .setNotificationPreview(.hideContent),
+            .setNotificationPreview(.appNameOnly),
+            .showMutedApps
+        ]
     }
 
     private static func modeActions(

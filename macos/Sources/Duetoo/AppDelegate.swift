@@ -697,6 +697,23 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
         case .setClipboardMode(let mode):
             networkServer?.setClipboardMode(deviceId: command.deviceId, mode: mode)
+        case .setNotificationsOn:
+            networkServer?.setNotificationsEnabled(
+                true,
+                deviceId: command.deviceId
+            )
+        case .setNotificationsOff:
+            networkServer?.setNotificationsEnabled(
+                false,
+                deviceId: command.deviceId
+            )
+        case .setNotificationPreview(let mode):
+            networkServer?.setNotificationPreview(
+                mode,
+                deviceId: command.deviceId
+            )
+        case .showMutedApps:
+            break
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()

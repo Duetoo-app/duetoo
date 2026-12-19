@@ -1,5 +1,8 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.notifications.InMemorySettingsStore
+import com.dutoo.dutoo.notifications.NotificationBridge
+import com.dutoo.dutoo.notifications.NotificationRateLimiter
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
@@ -20,6 +23,7 @@ import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
 import com.dutoo.dutoo.protocol.HostTransport
 import com.dutoo.dutoo.protocol.InMemoryClipboardConsentStore
+import com.dutoo.dutoo.protocol.NotificationControl
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
 import com.dutoo.dutoo.protocol.QrPairingPayload
@@ -313,7 +317,7 @@ class NetworkClient(
 
     private fun makeControlSetup(): Pair<List<ControlCapabilityHandler>, ControlPolicyRegistry> {
         val port = clipboardPort
-        return ClipboardControl.install(
+        val (clipboardHandlers, registry) = ClipboardControl.install(
             consent = clipboardConsent,
             isPinned = { id -> hostPins.lookup(id) != null },
             onIndicate = onClipboardIndicate,
@@ -328,6 +332,14 @@ class NetworkClient(
                 )
             }
         )
+        val notificationBridge = NotificationControl.bridge()
+            ?: NotificationBridge(
+                InMemorySettingsStore(),
+                NotificationRateLimiter(now = { System.currentTimeMillis() })
+            ).also { NotificationControl.setBridge(it) }
+        val notificationHandlers =
+            NotificationControl.install(registry, notificationBridge)
+        return clipboardHandlers + notificationHandlers to registry
     }
 
     private fun parseHostPort(): Pair<String, Int> {

@@ -42,6 +42,11 @@ class NetworkServer {
     private let clipboardConsent: ClipboardConsentStore
     private let clipboardHub: ClipboardHub
     private var clipboardPoller: ClipboardPoller?
+    private let notificationPreferences: NotificationPreferences =
+        UserDefaultsNotificationPreferences()
+    private let notificationCenter: MacNotificationCenter
+    private let userNotificationAdapter: UserNotificationCenterAdapter?
+    private var notificationHandler: AndroidNotificationHandler?
     private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
@@ -131,10 +136,65 @@ class NetworkServer {
             pasteboard: SystemPasteboard(),
             consent: consent
         )
+        if NotificationAvailability.isUsable() {
+            let adapter = UserNotificationCenterAdapter()
+            self.userNotificationAdapter = adapter
+            self.notificationCenter = adapter
+        } else {
+            self.userNotificationAdapter = nil
+            self.notificationCenter = NullMacNotificationCenter()
+        }
         queue.setSpecific(key: queueKey, value: 1)
         ClipboardHandler.registerPolicy(in: controlRegistry) { [store = keychainStore] deviceId in
             (try? store.get(deviceId: deviceId)) != nil
         }
+        let handler = AndroidNotificationHandler(
+            preferences: notificationPreferences,
+            center: notificationCenter,
+            rateGuard: MacNotificationRateGuard(
+                now: { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }
+            ),
+            deviceName: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }?.name
+                    ?? "Device"
+            },
+            trustRecord: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }
+            },
+            availability: { NotificationAvailability.status() },
+            onIconValidated: { [weak self] hash, png in
+                self?.userNotificationAdapter?.cacheIcon(hash: hash, png: png)
+            }
+        )
+        self.notificationHandler = handler
+        AndroidNotificationHandler.registerPolicy(
+            in: controlRegistry,
+            preferences: notificationPreferences,
+            trustRecord: { [weak self] id in
+                self?.trustedCache.first { $0.deviceId == id }
+            },
+            osUsable: {
+                NotificationAvailability.isUsable()
+                    && handler.center.authorizationStatus() != .denied
+            }
+        )
+        trustChanges.register(
+            NotificationForgetObserver(
+                preferences: notificationPreferences,
+                onForgotten: { [weak self] deviceId in
+                    guard let self else { return }
+                    let prefix = "duetoo.android."
+                        + deviceId.map { String(format: "%02x", $0) }.joined()
+                        + "."
+                    let ids = self.notificationCenter.deliveredIds()
+                        .filter { $0.hasPrefix(prefix) }
+                    if !ids.isEmpty {
+                        self.notificationCenter.removeDelivered(ids: ids)
+                    }
+                }
+            ),
+            name: "notifications"
+        )
         #if DEBUG
         DebugSinkHandler.registerPolicy(in: controlRegistry)
         #endif
@@ -144,17 +204,57 @@ class NetworkServer {
     }
 
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
-        let clipboard = ClipboardHandler(
-            hub: clipboardHub,
-            trustRecord: { [store] deviceId in
-                try? store.get(deviceId: deviceId)
-            }
-        )
+        var handlers: [ControlCapabilityHandler] = [
+            ClipboardHandler(
+                hub: clipboardHub,
+                trustRecord: { [store] deviceId in
+                    try? store.get(deviceId: deviceId)
+                }
+            )
+        ]
+        if let notificationHandler {
+            handlers.append(notificationHandler)
+        }
         #if DEBUG
-        return [clipboard, DebugSinkHandler()]
-        #else
-        return [clipboard]
+        handlers.append(DebugSinkHandler())
         #endif
+        return handlers
+    }
+
+    func setNotificationsEnabled(_ enabled: Bool, deviceId: Data) {
+        queue.async { [weak self] in
+            guard let self,
+                  let handler = self.notificationHandler,
+                  let record = self.trustedCache.first(
+                    where: { $0.deviceId == deviceId }
+                  )
+            else { return }
+            if enabled {
+                handler.setConsentOn(
+                    deviceId: deviceId,
+                    epoch: record.epoch,
+                    context: nil
+                )
+            } else {
+                handler.setConsentOff(
+                    deviceId: deviceId,
+                    epoch: record.epoch,
+                    context: nil
+                )
+            }
+        }
+    }
+
+    func setNotificationPreview(
+        _ mode: NotificationPreviewMode,
+        deviceId: Data
+    ) {
+        queue.async { [weak self] in
+            self?.notificationPreferences.setPreviewMode(
+                mode,
+                for: deviceId
+            )
+        }
     }
 
     func setClipboardMode(deviceId: Data, mode: ClipboardMode) {
