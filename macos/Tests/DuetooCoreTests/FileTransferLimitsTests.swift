@@ -50,10 +50,11 @@ final class FileTransferLimitsTests: XCTestCase {
     }
 
     func test_freeSpaceReserve() {
-        // 5% of 2 GiB = 100 MiB > 64 MiB
+        let twoGiB: UInt64 = 2 * 1024 * 1024 * 1024
+        // 5% via integer /20 exceeds the 64 MiB floor.
         XCTAssertEqual(
-            FileTransferLimits.freeSpaceNeeded(fileSize: 2 * 1024 * 1024 * 1024),
-            2 * 1024 * 1024 * 1024 + 100 * 1024 * 1024
+            FileTransferLimits.freeSpaceNeeded(fileSize: twoGiB),
+            twoGiB + twoGiB / 20
         )
         // 5% of 100 MiB = 5 MiB < 64 MiB → reserve 64 MiB
         XCTAssertEqual(

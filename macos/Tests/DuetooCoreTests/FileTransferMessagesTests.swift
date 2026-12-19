@@ -71,7 +71,7 @@ final class FileTransferMessagesTests: XCTestCase {
     func test_offerBounds() {
         let base = FileOffer(
             transferId: Data(repeating: 1, count: 16),
-            batchId: Data(repeating: 2, count: 16),
+            batchId: Data(repeating: 2, count: 8),
             batchIndex: 0,
             batchCount: 1,
             batchTotalSize: 10,
