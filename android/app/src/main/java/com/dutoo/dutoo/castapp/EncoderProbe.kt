@@ -9,9 +9,11 @@ import android.os.Build
 import com.dutoo.dutoo.protocol.ReverseCastCapability
 
 /**
- * Hardware encoder probe for reverse-cast CAPS (Spec 024 §3.6.5).
+ * Video encoder probe for reverse-cast CAPS (Spec 024 §3.6.5).
  *
- * Cached once per process. Software-only / `c2.android.*` encoders are ignored.
+ * Cached once per process. Prefers hardware encoders first (REGULAR_CODECS, then ALL_CODECS
+ * for vendor OMX encoders with quirks), and falls back to software encoders (e.g.
+ * `c2.android.avc.encoder`) when the OS exposes no hardware encoder to apps.
  */
 object EncoderProbe {
     data class CodecInfo(
@@ -59,7 +61,7 @@ object EncoderProbe {
         val alignment: Int
             get() {
                 val a = avc?.widthAlignment ?: hevc?.widthAlignment ?: 16
-                return if (a <= 0) 16 else a
+                return a.coerceAtLeast(16)
             }
 
         fun toPhoneParams(
@@ -95,13 +97,20 @@ object EncoderProbe {
     }
 
     private fun scan(): Result {
-        val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS)
+        val regularHw = scanList(MediaCodecList(MediaCodecList.REGULAR_CODECS), allowSoftware = false)
+        if (regularHw.hasHardwareEncoder) return regularHw
+        val allHw = scanList(MediaCodecList(MediaCodecList.ALL_CODECS), allowSoftware = false)
+        if (allHw.hasHardwareEncoder) return allHw
+        // Fallback when the OS hides hardware encoders from apps (e.g. HarmonyOS / some tablets).
+        return scanList(MediaCodecList(MediaCodecList.REGULAR_CODECS), allowSoftware = true)
+    }
+
+    private fun scanList(codecs: MediaCodecList, allowSoftware: Boolean): Result {
         var avc: CodecInfo? = null
         var hevc: CodecInfo? = null
         for (info in codecs.codecInfos) {
             if (!info.isEncoder) continue
-            if (isSoftwareOnly(info)) continue
-            if (info.name.startsWith("c2.android.", ignoreCase = true)) continue
+            if (!allowSoftware && isSoftwareOnly(info)) continue
             for (type in info.supportedTypes) {
                 when (type.lowercase()) {
                     MediaFormat.MIMETYPE_VIDEO_AVC.lowercase() -> {
@@ -121,15 +130,20 @@ object EncoderProbe {
     }
 
     private fun isSoftwareOnly(info: MediaCodecInfo): Boolean {
+        if (isSoftwareName(info.name.lowercase())) return true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return info.isSoftwareOnly
+            // Legacy vendor OMX hardware encoders on Android 10–12 often omit the Q XML
+            // hardware flag, so isSoftwareOnly can be true even for vendor HW codecs.
+            return info.isSoftwareOnly && !info.isVendor
         }
-        val name = info.name.lowercase()
-        return name.startsWith("omx.google.") ||
-            name.startsWith("c2.android.") ||
-            name.contains(".sw.") ||
-            name.contains("android.software")
+        return false
     }
+
+    private fun isSoftwareName(lowerName: String): Boolean =
+        lowerName.startsWith("omx.google.") ||
+            lowerName.startsWith("c2.android.") ||
+            lowerName.contains(".sw.") ||
+            lowerName.contains("android.software")
 
     private fun describe(info: MediaCodecInfo, mime: String): CodecInfo? {
         val caps = try {

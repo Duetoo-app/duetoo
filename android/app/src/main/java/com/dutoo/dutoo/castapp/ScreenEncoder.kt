@@ -125,10 +125,25 @@ class ScreenEncoder private constructor(
             config: EncoderConfig,
             listener: EncodedFrameListener? = null
         ): ScreenEncoder? {
+            val width = (config.width / 16) * 16
+            val height = (config.height / 16) * 16
+            val safeWidth = if (width >= 16) width else config.width
+            val safeHeight = if (height >= 16) height else config.height
+            return configureCodec(config, safeWidth, safeHeight, includeOptionalKeys = true, listener = listener)
+                ?: configureCodec(config, safeWidth, safeHeight, includeOptionalKeys = false, listener = listener)
+        }
+
+        private fun configureCodec(
+            config: EncoderConfig,
+            width: Int,
+            height: Int,
+            includeOptionalKeys: Boolean,
+            listener: EncodedFrameListener?
+        ): ScreenEncoder? {
             val format = MediaFormat.createVideoFormat(
                 config.mime,
-                config.width,
-                config.height
+                width,
+                height
             ).apply {
                 setInteger(
                     MediaFormat.KEY_COLOR_FORMAT,
@@ -137,23 +152,28 @@ class ScreenEncoder private constructor(
                 setInteger(MediaFormat.KEY_BIT_RATE, config.bitrateBps.coerceAtLeast(1))
                 setInteger(MediaFormat.KEY_FRAME_RATE, config.fps.coerceAtLeast(1))
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                if (includeOptionalKeys && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     setInteger(MediaFormat.KEY_PREPEND_HEADER_TO_SYNC_FRAMES, 1)
                     setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 500_000L)
                 }
             }
+            var codec: MediaCodec? = null
             return try {
-                val codec = if (config.hardwarePreferred) {
-                    MediaCodec.createEncoderByType(config.mime)
-                } else {
-                    MediaCodec.createEncoderByType(config.mime)
-                }
+                codec = MediaCodec.createEncoderByType(config.mime)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 val surface = codec.createInputSurface()
                 codec.start()
                 ScreenEncoder(codec, surface, listener)
             } catch (e: Exception) {
-                Log.w(TAG, "encoder create failed: ${config.mime} ${config.width}x${config.height}", e)
+                try {
+                    codec?.release()
+                } catch (_: Exception) {
+                }
+                Log.w(
+                    TAG,
+                    "encoder create failed (opt=$includeOptionalKeys): ${config.mime} ${width}x$height",
+                    e
+                )
                 null
             }
         }

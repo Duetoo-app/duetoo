@@ -583,6 +583,12 @@ public final class HostSession {
         return output
     }
 
+    /// Seals and returns any pending control frames queued asynchronously by handlers.
+    public func flushControl() -> HostSessionOutput {
+        guard state == .streaming else { return .empty }
+        return pumpControl()
+    }
+
     private func pumpFileTransfer(
         dispatcher: ControlDispatcher
     ) -> HostSessionOutput {

@@ -295,6 +295,8 @@ class DisplayActivity : AppCompatActivity() {
                 videoHeight = config.heightPx
                 negotiatedHevc = config.profile == StreamCodecIds.HEVC_PROFILE_IDC
                 streamConfigured = true
+                sessionApproved = true
+                updateShareCastChip()
                 statusText.text = getString(R.string.connected)
                 applyFit()
                 // FR-096: after HACK, show waiting overlay if no VIDF in 700 ms.

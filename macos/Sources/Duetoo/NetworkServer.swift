@@ -266,11 +266,27 @@ class NetworkServer {
             hostParams: hostParams,
             trustEpoch: { TrustEpoch(rawValue: 0) },
             onEffects: { [weak self] deviceId, effects in
-                self?.reverseCastCoordinator.handleEffects(
+                guard let self else { return }
+                let label = self.trustedCache.first { $0.deviceId == deviceId }?.name
+                    ?? "Device"
+                self.reverseCastCoordinator.setDeviceName(label, for: deviceId)
+                self.reverseCastCoordinator.handleEffects(
                     deviceId: deviceId,
                     effects: effects,
-                    acceptUser: nil,
-                    declineUser: nil
+                    acceptUser: { [weak self] always in
+                        self?.respondReverseCastConsent(
+                            deviceId: deviceId,
+                            accepted: true,
+                            remember: always
+                        )
+                    },
+                    declineUser: { [weak self] in
+                        self?.respondReverseCastConsent(
+                            deviceId: deviceId,
+                            accepted: false,
+                            remember: false
+                        )
+                    }
                 )
             }
         )
@@ -313,6 +329,35 @@ class NetworkServer {
                     epoch: record.epoch,
                     context: nil
                 )
+            }
+        }
+    }
+
+    private func respondReverseCastConsent(
+        deviceId: Data,
+        accepted: Bool,
+        remember: Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let reverse = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.reverseCast
+                      ) as? ReverseCastHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if accepted {
+                    reverse.userAccepted(
+                        deviceId: deviceId,
+                        remember: remember,
+                        context: dispatcher
+                    )
+                } else {
+                    reverse.userDeclined(deviceId: deviceId, context: dispatcher)
+                }
+                let out = session.flushControl()
+                self.applyOutput(out, key: key, connection: connection)
             }
         }
     }
