@@ -185,13 +185,3 @@ public enum ClipboardParams {
         )
     }
 }
-
-extension UInt64 {
-    init(bigEndianBytes bytes: [UInt8], at offset: Int) {
-        var value: UInt64 = 0
-        for index in 0..<8 {
-            value = (value << 8) | UInt64(bytes[offset + index])
-        }
-        self = value
-    }
-}
