@@ -677,6 +677,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return UserDefaults.standard.bool(forKey: "duetoo.debugAutoAcceptIncoming")
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     @objc private func deviceMenuAction(_ sender: NSMenuItem) {
         guard let command = sender.representedObject as? DeviceMenuCommand else {
             return
@@ -701,6 +702,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 self.applyDisplayMode(deviceId: command.deviceId, mode: .extend)
             }
+        case .setFilesOn:
+            networkServer?.setFilesEnabled(true, deviceId: command.deviceId)
+        case .setFilesOff:
+            networkServer?.setFilesEnabled(false, deviceId: command.deviceId)
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()

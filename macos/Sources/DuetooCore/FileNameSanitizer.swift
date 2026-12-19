@@ -22,24 +22,7 @@ public enum FileNameSanitizer {
             .split(whereSeparator: { $0 == "/" || $0 == "\\" })
             .map(String.init)
             .last ?? ""
-        var filtered = String()
-        filtered.reserveCapacity(lastComponent.count)
-        for scalar in lastComponent.unicodeScalars {
-            let value = scalar.value
-            if value <= 0x1F || (0x7F...0x9F).contains(value) { continue }
-            if value == 0x2028 || value == 0x2029 { continue }
-            if (0x200B...0x200D).contains(value) || value == 0xFEFF { continue }
-            if value == 0x200E || value == 0x200F { continue }
-            if (0x202A...0x202E).contains(value) { continue }
-            if (0x2066...0x2069).contains(value) { continue }
-            let character = Character(scalar)
-            switch character {
-            case "<", ">", ":", "\"", "|", "?", "*":
-                filtered.append("_")
-            default:
-                filtered.append(character)
-            }
-        }
+        var filtered = filterScalars(lastComponent)
         while filtered.hasPrefix(".") || filtered.hasPrefix(" ") {
             filtered.removeFirst()
         }
@@ -54,6 +37,33 @@ public enum FileNameSanitizer {
         }
         filtered = truncate(filtered, maxBytes: FileTransferLimits.maxNameBytes)
         return filtered.isEmpty ? "file" : filtered
+    }
+
+    private static func filterScalars(_ lastComponent: String) -> String {
+        var filtered = String()
+        filtered.reserveCapacity(lastComponent.count)
+        for scalar in lastComponent.unicodeScalars {
+            guard let character = allowedCharacter(scalar) else { continue }
+            filtered.append(character)
+        }
+        return filtered
+    }
+
+    private static func allowedCharacter(_ scalar: Unicode.Scalar) -> Character? {
+        let value = scalar.value
+        if value <= 0x1F || (0x7F...0x9F).contains(value) { return nil }
+        if value == 0x2028 || value == 0x2029 { return nil }
+        if (0x200B...0x200D).contains(value) || value == 0xFEFF { return nil }
+        if value == 0x200E || value == 0x200F { return nil }
+        if (0x202A...0x202E).contains(value) { return nil }
+        if (0x2066...0x2069).contains(value) { return nil }
+        let character = Character(scalar)
+        switch character {
+        case "<", ">", ":", "\"", "|", "?", "*":
+            return "_"
+        default:
+            return character
+        }
     }
 
     /// `name (n).ext` uniqueness against an existing set of basenames.

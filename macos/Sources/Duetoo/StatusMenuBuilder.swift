@@ -244,6 +244,7 @@ enum StatusMenuBuilder {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private static func deviceSubmenu(
         row: DeviceRow,
         actions: StatusMenuActions
@@ -256,6 +257,7 @@ enum StatusMenuBuilder {
             case .setControl: title = "Allow control"
             case .setMirror: title = "Mirror"
             case .setExtend: title = "Extend"
+            case .setFilesOn, .setFilesOff: title = "Files"
             case .disconnect: title = "Disconnect"
             case .forget: title = "Forget Device…"
             case .enterCode: title = "Enter Code…"
@@ -273,7 +275,8 @@ enum StatusMenuBuilder {
             if (action == .setViewOnly && row.permission == .viewOnly)
                 || (action == .setControl && row.permission == .control)
                 || (action == .setMirror && row.displayMode == .mirror)
-                || (action == .setExtend && row.displayMode == .extend) {
+                || (action == .setExtend && row.displayMode == .extend)
+                || action == .setFilesOff {
                 item.state = .on
             }
             submenu.addItem(item)

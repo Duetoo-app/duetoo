@@ -7,6 +7,7 @@ import com.dutoo.dutoo.protocol.ControlMessage
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
 import com.dutoo.dutoo.protocol.DebugControl
+import com.dutoo.dutoo.protocol.FileTransferControl
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostEventDispatcher
@@ -103,8 +104,8 @@ class NetworkClient(
             deviceName = deviceName,
             hostAddress = host,
             scannedQr = scannedQr,
-            controlHandlers = DebugControl.handlers(),
-            controlRegistry = DebugControl.registry()
+            controlHandlers = DebugControl.handlers() + FileTransferControl.handlers(),
+            controlRegistry = DebugControl.registry().also { FileTransferControl.registerPolicy(it) }
         )
         auth = machine
         val start = machine.start(hello.copy(version = 3))

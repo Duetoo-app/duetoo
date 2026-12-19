@@ -480,6 +480,21 @@ class NetworkServer {
         }
     }
 
+    /// Spec 021 — per-device Files On/Off (own consent store).
+    func setFilesEnabled(_ enabled: Bool, deviceId: Data) {
+        onQueue {
+            guard let record = try? self.store.get(deviceId: deviceId)
+                ?? self.trustedCache.first(where: { $0.deviceId == deviceId })
+            else { return }
+            self.fileTransferSettings.setEnabled(
+                enabled,
+                deviceId: deviceId,
+                epoch: record.epoch
+            )
+            self.notifyDeviceList()
+        }
+    }
+
     func setDisplayMode(deviceId: Data, mode: DisplayMode) {
         onQueue {
             var touchedLive = false
@@ -570,6 +585,7 @@ class NetworkServer {
     func forgetDevice(deviceId: Data) {
         onQueue {
             let deleted = self.trustLifecycle.forget(deviceId: deviceId)
+            self.fileTransferSettings.forget(deviceId: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)
@@ -605,11 +621,13 @@ class NetworkServer {
                 )
             }
             let extendCap = self.extendCapReachedProvider?() ?? false
+            let settings = self.fileTransferSettings!
             // Cache only — Keychain I/O must not run on the 1 Hz menu / SIGTERM path.
             rows = DeviceListPresenter.rows(
                 connected: connected,
                 trusted: self.trustedCache,
-                extendCapReached: extendCap
+                extendCapReached: extendCap,
+                filesEnabled: { settings.isEnabled(deviceId: $0) }
             )
         }
         return rows

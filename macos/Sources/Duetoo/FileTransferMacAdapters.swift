@@ -303,6 +303,8 @@ final class PendingConsentPrompter: ConsentPrompter {
         ) -> Void
     )?
 
+    // Matches ConsentPrompter; count is fixed by Spec 021 prompt fields.
+    // swiftlint:disable:next function_parameter_count
     func prompt(
         deviceLabel: String,
         sanitizedNames: [String],

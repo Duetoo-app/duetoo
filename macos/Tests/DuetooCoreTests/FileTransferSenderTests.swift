@@ -7,7 +7,9 @@ final class FileTransferSenderTests: XCTestCase {
         let payload = Data(repeating: 0x41, count: 40_000)
         let source = MemoryFileSource(payload: payload)
         let sender = FileTransferSender(
-            files: [(source, "a.bin", "application/octet-stream")],
+            files: [
+                .init(source: source, name: "a.bin", mime: "application/octet-stream")
+            ],
             batchId: Data(repeating: 3, count: 8),
             hasherFactory: FakeHasherFactory()
         )
@@ -58,7 +60,7 @@ final class FileTransferSenderTests: XCTestCase {
         let payload = Data(repeating: 1, count: 100)
         let source = MemoryFileSource(payload: payload)
         let sender = FileTransferSender(
-            files: [(source, "a.bin", "")],
+            files: [.init(source: source, name: "a.bin", mime: "")],
             hasherFactory: FakeHasherFactory()
         )
         let offer = sender.startNext(streamId: 2, now: 0)!.first!
@@ -94,7 +96,10 @@ final class FileTransferSenderTests: XCTestCase {
         let a = MemoryFileSource(payload: Data([1]))
         let b = MemoryFileSource(payload: Data([2]))
         let sender = FileTransferSender(
-            files: [(a, "a", ""), (b, "b", "")],
+            files: [
+                .init(source: a, name: "a", mime: ""),
+                .init(source: b, name: "b", mime: "")
+            ],
             hasherFactory: FakeHasherFactory()
         )
         let offer = sender.startNext(streamId: 2, now: 0)!.first!
@@ -117,7 +122,7 @@ final class FileTransferSenderTests: XCTestCase {
     func test_sourceChangedAbortsWithoutFinish() {
         let source = MemoryFileSource(payload: Data(repeating: 1, count: 10))
         let sender = FileTransferSender(
-            files: [(source, "a", "")],
+            files: [.init(source: source, name: "a", mime: "")],
             hasherFactory: FakeHasherFactory()
         )
         let offer = sender.startNext(streamId: 2, now: 0)!.first!
@@ -154,7 +159,7 @@ final class FileTransferSenderTests: XCTestCase {
         let source = MemoryFileSource(payload: Data([1]))
         source.sizeOverride = FileTransferLimits.maxFileSize + 1
         let sender = FileTransferSender(
-            files: [(source, "a", "")],
+            files: [.init(source: source, name: "a", mime: "")],
             hasherFactory: FakeHasherFactory(),
             peerMaxFileSize: FileTransferLimits.maxFileSize
         )

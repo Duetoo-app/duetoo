@@ -46,8 +46,20 @@ public final class FileTransferSender {
     private var currentSize: UInt64 = 0
     private var currentModified: Int64 = 0
 
+    public struct LocalFile {
+        public var source: FileSource
+        public var name: String
+        public var mime: String
+
+        public init(source: FileSource, name: String, mime: String) {
+            self.source = source
+            self.name = name
+            self.mime = mime
+        }
+    }
+
     public init(
-        files: [(source: FileSource, name: String, mime: String)],
+        files: [LocalFile],
         batchId: Data = Data((0..<8).map { _ in UInt8.random(in: 0...255) }),
         hasherFactory: IncrementalHasherFactory,
         peerMaxFileSize: UInt64 = FileTransferLimits.maxFileSize
@@ -141,8 +153,7 @@ public final class FileTransferSender {
         if state == .awaitingConsent,
            let deadline = offerDeadlineMs,
            now >= deadline,
-           let streamId
-        {
+           let streamId {
             state = .cancelled
             self.streamId = nil
             return [.reset(streamId: streamId, code: ControlErrorCode.cancelledByUser)]
@@ -157,8 +168,7 @@ public final class FileTransferSender {
         fillReadAhead(source: source)
         var outbound: [Outbound] = []
         while let chunk = readAhead.first,
-              creditAvailable >= UInt32(chunk.count)
-        {
+              creditAvailable >= UInt32(chunk.count) {
             readAhead.removeFirst()
             creditAvailable -= UInt32(chunk.count)
             hasher?.update(chunk)

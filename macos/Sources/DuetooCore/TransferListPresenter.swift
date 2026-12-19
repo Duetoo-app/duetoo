@@ -24,6 +24,7 @@ public struct TransferListRow: Equatable, Sendable {
 
 /// Formats transfer snapshots for UI lists (pure).
 public enum TransferListPresenter {
+    // swiftlint:disable:next cyclomatic_complexity
     public static func rows(
         from snapshots: [TransferSnapshot],
         speedBytesPerSec: Double = 0
@@ -107,10 +108,24 @@ public struct FileDropTargetRow: Equatable, Sendable {
     }
 }
 
+public struct FileDropDeviceInput: Equatable, Sendable {
+    public var id: Data
+    public var name: String
+    public var hasCapability: Bool
+    public var filesEnabled: Bool
+
+    public init(id: Data, name: String, hasCapability: Bool, filesEnabled: Bool) {
+        self.id = id
+        self.name = name
+        self.hasCapability = hasCapability
+        self.filesEnabled = filesEnabled
+    }
+}
+
 /// Mac drop-panel targets (pure).
 public enum FileDropTargetsPresenter {
     public static func rows(
-        devices: [(id: Data, name: String, hasCapability: Bool, filesEnabled: Bool)]
+        devices: [FileDropDeviceInput]
     ) -> [FileDropTargetRow] {
         var rows: [FileDropTargetRow] = []
         for device in devices {

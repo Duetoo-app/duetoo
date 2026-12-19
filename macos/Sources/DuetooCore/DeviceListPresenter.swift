@@ -19,6 +19,10 @@ public enum DeviceRowAction: Equatable, Sendable {
     case setControl
     case setMirror
     case setExtend
+    /// Spec 021 — per-device Files On (ask each batch).
+    case setFilesOn
+    /// Spec 021 — per-device Files Off (refuse offers / hide drop tile).
+    case setFilesOff
     case disconnect
     case forget
     case enterCode
@@ -103,42 +107,19 @@ public enum DeviceListPresenter {
     public static func rows(
         connected: [ConnectedDeviceSnapshot],
         trusted: [TrustRecord],
-        extendCapReached: Bool = false
+        extendCapReached: Bool = false,
+        filesEnabled: (Data) -> Bool = { _ in true }
     ) -> [DeviceRow] {
         var rows: [DeviceRow] = []
         var connectedIds = Set<Data>()
-
         for device in connected {
             connectedIds.insert(device.deviceId)
-            if device.isPending {
-                rows.append(DeviceRow(
-                    deviceId: device.deviceId,
-                    name: device.name,
-                    address: device.address,
-                    transport: device.transport,
-                    status: .pendingApproval,
-                    permission: device.permission,
-                    displayMode: device.displayMode,
-                    actions: [.enterCode, .reject]
-                ))
-            } else {
-                rows.append(DeviceRow(
-                    deviceId: device.deviceId,
-                    name: device.name,
-                    address: device.address,
-                    transport: device.transport,
-                    status: .connected,
-                    permission: device.permission,
-                    displayMode: device.displayMode,
-                    actions: connectedActions(
-                        permission: device.permission,
-                        mode: device.displayMode,
-                        extendCapReached: extendCapReached
-                    )
-                ))
-            }
+            rows.append(row(
+                for: device,
+                extendCapReached: extendCapReached,
+                filesEnabled: filesEnabled(device.deviceId)
+            ))
         }
-
         for record in trusted where !connectedIds.contains(record.deviceId) {
             rows.append(DeviceRow(
                 deviceId: record.deviceId,
@@ -151,23 +132,59 @@ public enum DeviceListPresenter {
                 actions: trustedActions(
                     permission: record.permission,
                     mode: record.displayMode,
-                    extendCapReached: extendCapReached
+                    extendCapReached: extendCapReached,
+                    filesEnabled: filesEnabled(record.deviceId)
                 )
             ))
         }
-
         return rows.sorted(by: sort)
+    }
+
+    private static func row(
+        for device: ConnectedDeviceSnapshot,
+        extendCapReached: Bool,
+        filesEnabled: Bool
+    ) -> DeviceRow {
+        if device.isPending {
+            return DeviceRow(
+                deviceId: device.deviceId,
+                name: device.name,
+                address: device.address,
+                transport: device.transport,
+                status: .pendingApproval,
+                permission: device.permission,
+                displayMode: device.displayMode,
+                actions: [.enterCode, .reject]
+            )
+        }
+        return DeviceRow(
+            deviceId: device.deviceId,
+            name: device.name,
+            address: device.address,
+            transport: device.transport,
+            status: .connected,
+            permission: device.permission,
+            displayMode: device.displayMode,
+            actions: connectedActions(
+                permission: device.permission,
+                mode: device.displayMode,
+                extendCapReached: extendCapReached,
+                filesEnabled: filesEnabled
+            )
+        )
     }
 
     private static func connectedActions(
         permission: DevicePermission,
         mode: DisplayMode,
-        extendCapReached: Bool
+        extendCapReached: Bool,
+        filesEnabled: Bool = true
     ) -> [DeviceRowAction] {
         var actions: [DeviceRowAction] = [
             permission == .control ? .setViewOnly : .setControl
         ]
         actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(filesEnabled ? .setFilesOff : .setFilesOn)
         actions.append(contentsOf: [.disconnect, .forget])
         return actions
     }
@@ -175,12 +192,14 @@ public enum DeviceListPresenter {
     private static func trustedActions(
         permission: DevicePermission,
         mode: DisplayMode,
-        extendCapReached: Bool
+        extendCapReached: Bool,
+        filesEnabled: Bool = true
     ) -> [DeviceRowAction] {
         var actions: [DeviceRowAction] = [
             permission == .control ? .setViewOnly : .setControl
         ]
         actions.append(contentsOf: modeActions(mode: mode, extendCapReached: extendCapReached))
+        actions.append(filesEnabled ? .setFilesOff : .setFilesOn)
         actions.append(.forget)
         return actions
     }

@@ -1,6 +1,7 @@
 import Foundation
 
-/// Pure receiver pipeline for one peer (Spec 021 section 4.2).
+// Pure receiver pipeline for one peer (Spec 021 section 4.2).
+// swiftlint:disable:next type_body_length
 public final class FileTransferReceiver {
     public struct Active: Equatable {
         public var offer: FileOffer
@@ -13,27 +14,27 @@ public final class FileTransferReceiver {
         public var creditPending: UInt32
     }
 
-    public private(set) var active: Active?
-    public private(set) var pendingOffers: [Active] = []
-    public private(set) var recentDeclines: [Int] = []
-    public private(set) var rateLimited = false
-    public private(set) var batch = FileBatchTracker()
-    public private(set) var lastResultCode: UInt16?
+    public var active: Active?
+    public var pendingOffers: [Active] = []
+    public var recentDeclines: [Int] = []
+    public var rateLimited = false
+    public var batch = FileBatchTracker()
+    public var lastResultCode: UInt16?
     public var snapshots: [TransferSnapshot] = []
 
-    private let deviceId: Data
-    private let peerParams: FileTransferParams
-    private let resumeNegotiated: Bool
-    private let sink: FileSink
-    private let hasherFactory: IncrementalHasherFactory
-    private let freeSpace: FreeSpaceProbe
-    private let prompter: ConsentPrompter
-    private let journal: JournalStore
-    private let deviceLabel: String
-    private var hasher: IncrementalHasher?
-    private var lastDurableJournalMs = 0
-    private var lastDurableJournalBytes: UInt64 = 0
-    private var promptDeadlineMs: Int?
+    let deviceId: Data
+    let peerParams: FileTransferParams
+    let resumeNegotiated: Bool
+    let sink: FileSink
+    let hasherFactory: IncrementalHasherFactory
+    let freeSpace: FreeSpaceProbe
+    let prompter: ConsentPrompter
+    let journal: JournalStore
+    let deviceLabel: String
+    var hasher: IncrementalHasher?
+    var lastDurableJournalMs = 0
+    var lastDurableJournalBytes: UInt64 = 0
+    var promptDeadlineMs: Int?
 
     public init(
         deviceId: Data,
@@ -136,6 +137,7 @@ public final class FileTransferReceiver {
 
     // MARK: - Offer
 
+    // swiftlint:disable:next function_body_length cyclomatic_complexity
     private func handleOffer(_ message: ControlMessage, now: Int) -> [Outbound] {
         guard let offer = FileOffer.decode(message.body) else {
             return [.reset(streamId: message.streamId, code: ControlErrorCode.badMessage)]
@@ -168,8 +170,7 @@ public final class FileTransferReceiver {
         }
         let activeCount = (active != nil ? 1 : 0)
         if activeCount >= Int(peerParams.maxConcurrentIncoming)
-            || pendingOffers.count >= FileTransferLimits.maxPendingOffers
-        {
+            || pendingOffers.count >= FileTransferLimits.maxPendingOffers {
             return decline(
                 streamId: message.streamId,
                 code: FileTransferErrorCode.busy,
@@ -200,17 +201,14 @@ public final class FileTransferReceiver {
         if resumeNegotiated,
            offer.resumeOfEarlierAttempt,
            let journalEntry = matchingJournal(offer),
-           !journalEntry.isExpired(now: now)
-        {
+           !journalEntry.isExpired(now: now) {
             return autoAcceptResume(entry, journal: journalEntry, now: now)
         }
 
+        let batchAccepted = batch.batches[deviceId + offer.batchId]?.accepted == true
+        let autoBatch = batchAccepted && offer.batchIndex > 0
         if batch.isAccepted(deviceId: deviceId, batchId: offer.batchId),
-           !batch.needsPrompt(deviceId: deviceId, batchId: offer.batchId)
-            || (batch.batches[
-                deviceId + offer.batchId
-            ]?.accepted == true && offer.batchIndex > 0)
-        {
+           !batch.needsPrompt(deviceId: deviceId, batchId: offer.batchId) || autoBatch {
             return acceptNow(entry, resumeOffset: 0, prefixHash: nil, now: now)
         }
 
@@ -449,80 +447,4 @@ public final class FileTransferReceiver {
         }
     }
 
-    // MARK: - Helpers
-
-    private func decline(
-        streamId: UInt32,
-        code: UInt16,
-        now: Int,
-        recordDecline: Bool
-    ) -> [Outbound] {
-        if let current = active, current.streamId == streamId {
-            batch.close(deviceId: deviceId, batchId: current.offer.batchId)
-            active = nil
-        }
-        pendingOffers.removeAll { $0.streamId == streamId }
-        if recordDecline {
-            recentDeclines.append(now)
-            pruneDeclines(now: now)
-            if recentDeclines.count >= FileTransferLimits.declinesBeforeBlock {
-                rateLimited = true
-            }
-        }
-        lastResultCode = code
-        return [.decline(FileDecline(code: code), streamId: streamId)]
-    }
-
-    private func fail(_ current: Active, code: UInt16, now: Int) -> [Outbound] {
-        _ = now
-        let deletePartial = [
-            FileTransferErrorCode.hashMismatch,
-            FileTransferErrorCode.sizeMismatch,
-            FileTransferErrorCode.batchViolation,
-            ControlErrorCode.cancelledByUser,
-            ControlErrorCode.permissionRevoked
-        ].contains(code)
-        if deletePartial {
-            sink.abort()
-            journal.remove(transferId: current.offer.transferId)
-        }
-        lastResultCode = code
-        active = nil
-        return [.result(FileResult(code: code), streamId: current.streamId)]
-    }
-
-    private func pruneDeclines(now: Int) {
-        recentDeclines = recentDeclines.filter {
-            now - $0 < FileTransferLimits.declineWindowMs
-        }
-    }
-
-    private func upsertJournal(_ current: Active, now: Int) {
-        journal.upsert(
-            FileTransferJournalEntry(
-                deviceId: deviceId,
-                transferId: current.offer.transferId,
-                batchId: current.offer.batchId,
-                batchIndex: current.offer.batchIndex,
-                batchCount: current.offer.batchCount,
-                batchTotalSize: current.offer.batchTotalSize,
-                sanitizedName: current.sanitizedName,
-                fileSize: current.offer.fileSize,
-                bytesDurable: sink.durableOffset,
-                createdAtMs: now
-            )
-        )
-        lastDurableJournalMs = now
-        lastDurableJournalBytes = sink.durableOffset
-    }
-
-    private func maybeJournal(_ current: Active, now: Int) {
-        let durable = sink.durableOffset
-        let bytesDelta = durable &- lastDurableJournalBytes
-        let timeDelta = now - lastDurableJournalMs
-        guard bytesDelta >= FileTransferLimits.durableJournalIntervalBytes
-            || timeDelta >= FileTransferLimits.durableJournalIntervalMs
-        else { return }
-        upsertJournal(current, now: now)
-    }
 }

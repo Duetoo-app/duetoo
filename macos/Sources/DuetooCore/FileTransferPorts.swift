@@ -42,7 +42,33 @@ public enum ConsentDecision: Equatable, Sendable {
     case timeout
 }
 
+public struct ConsentPromptRequest: Equatable, Sendable {
+    public var deviceLabel: String
+    public var sanitizedNames: [String]
+    public var fileCount: Int
+    public var totalSize: UInt64
+    public var risky: Bool
+    public var now: Int
+
+    public init(
+        deviceLabel: String,
+        sanitizedNames: [String],
+        fileCount: Int,
+        totalSize: UInt64,
+        risky: Bool,
+        now: Int
+    ) {
+        self.deviceLabel = deviceLabel
+        self.sanitizedNames = sanitizedNames
+        self.fileCount = fileCount
+        self.totalSize = totalSize
+        self.risky = risky
+        self.now = now
+    }
+}
+
 public protocol ConsentPrompter: AnyObject {
+    // swiftlint:disable:next function_parameter_count
     func prompt(
         deviceLabel: String,
         sanitizedNames: [String],

@@ -97,8 +97,7 @@ public final class FileTransferHandler: ControlCapabilityHandler {
     ) {
         _ = origin
         if code == ControlErrorCode.cancelledByUser
-            || code == ControlErrorCode.permissionRevoked
-        {
+            || code == ControlErrorCode.permissionRevoked {
             receiver?.forgetDevice()
         }
         if sender?.streamId == streamId {
@@ -139,7 +138,7 @@ public final class FileTransferHandler: ControlCapabilityHandler {
 
     /// Offer local files to the peer (Mac → device or device → Mac).
     public func offerFiles(
-        _ files: [(source: FileSource, name: String, mime: String)],
+        _ files: [FileTransferSender.LocalFile],
         context: ControlHandlerContext
     ) {
         guard negotiated?.canSend == true else { return }

@@ -128,9 +128,15 @@ final class TransferListPresenterTests: XCTestCase {
         XCTAssertTrue(rows.first?.subtitle.contains("MB/s") == true)
 
         let targets = FileDropTargetsPresenter.rows(devices: [
-            (Data([1]), "MatePad", true, true),
-            (Data([2]), "realme", true, true),
-            (Data([3]), "Old", false, true)
+            FileDropDeviceInput(
+                id: Data([1]), name: "MatePad", hasCapability: true, filesEnabled: true
+            ),
+            FileDropDeviceInput(
+                id: Data([2]), name: "realme", hasCapability: true, filesEnabled: true
+            ),
+            FileDropDeviceInput(
+                id: Data([3]), name: "Old", hasCapability: false, filesEnabled: true
+            )
         ])
         XCTAssertEqual(targets.first?.title, "All devices")
         XCTAssertTrue(targets.contains { $0.detail.contains("Update Duetoo") })
