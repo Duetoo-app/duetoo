@@ -14,7 +14,8 @@ enum class TransportDirection(val code: Int) {
 enum class EncryptedRecordKind {
     VIDEO,
     TOUCH,
-    CONTROL
+    CONTROL,
+    CTRL
 }
 
 data class TrafficKeySchedule(
@@ -54,6 +55,7 @@ object TransportCrypto {
     val AAD_VIDF = "VIDF".toByteArray()
     val AAD_ETCH = "ETCH".toByteArray()
     val AAD_DAUT = "DAUT".toByteArray()
+    val AAD_CTRL = "CTRL".toByteArray()
 
     const val NONCE_SIZE = 12
     const val TAG_SIZE = 16
@@ -131,6 +133,7 @@ object TransportCrypto {
     ): ByteArray = when (kind) {
         EncryptedRecordKind.VIDEO -> AAD_VIDF + byteArrayOf(direction.code.toByte())
         EncryptedRecordKind.TOUCH -> AAD_ETCH + byteArrayOf(direction.code.toByte())
+        EncryptedRecordKind.CTRL -> AAD_CTRL + byteArrayOf(direction.code.toByte())
         EncryptedRecordKind.CONTROL ->
             AAD_DAUT + byteArrayOf((dautType ?: 0).toByte(), direction.code.toByte())
     }

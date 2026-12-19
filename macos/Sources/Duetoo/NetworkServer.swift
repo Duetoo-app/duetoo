@@ -37,6 +37,8 @@ class NetworkServer {
     private var sessions: [ObjectIdentifier: HostSession] = [:]
     private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
     private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
+    private let bulkArbiter = BulkArbiter()
+    private let controlRegistry = ControlPolicyRegistry()
     private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
@@ -112,6 +114,17 @@ class NetworkServer {
         self.identity = loaded.0
         self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
         queue.setSpecific(key: queueKey, value: 1)
+        #if DEBUG
+        DebugSinkHandler.registerPolicy(in: controlRegistry)
+        #endif
+    }
+
+    private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        #if DEBUG
+        return [DebugSinkHandler()]
+        #else
+        return []
+        #endif
     }
 
     deinit { stop() }
@@ -674,7 +687,10 @@ class NetworkServer {
                     now: self.monotonic(),
                     releaseUnauth: { [weak self] addr in
                         self?.budget.release(address: addr)
-                    }
+                    },
+                    controlHandlers: self.makeControlHandlers(),
+                    controlRegistry: self.controlRegistry,
+                    bulkArbiter: self.bulkArbiter
                 )
                 self.apply(options: self.qrPanelOptions, to: session)
                 self.connections[key] = connection
@@ -726,6 +742,7 @@ class NetworkServer {
         connections.removeValue(forKey: key)
         if let session = sessions.removeValue(forKey: key) {
             policy.clearPending(session: session.sessionToken)
+            session.transportDidClose()
         }
         receiverIDs.removeValue(forKey: key)
         pendingSendStarted.removeValue(forKey: key)
@@ -757,7 +774,8 @@ class NetworkServer {
         becameReady: Bool = false
     ) {
         let session = sessions[key]
-        for frame in result.framesToSend {
+        for (index, frame) in result.framesToSend.enumerated() {
+            let token = result.completions[index]
             connection.send(content: frame, completion: .contentProcessed { [weak self, weak connection] error in
                 if let error = error {
                     print("Send error: \(error)")
@@ -765,6 +783,8 @@ class NetworkServer {
                     if let self, let connection {
                         self.queue.async { self.drop(connection, reason: .closed) }
                     }
+                } else if let token, let self, let connection {
+                    self.queue.async { self.confirmSend(token: token, on: connection) }
                 }
             })
         }
@@ -858,6 +878,8 @@ class NetworkServer {
                 DuetooLog.log(message)
             case .closed:
                 notifyDeviceList()
+            case .controlStateChanged(let state):
+                DuetooLog.log("control channel \(state)")
             }
         }
         if !result.touches.isEmpty {
@@ -909,6 +931,7 @@ class NetworkServer {
             if pendingSendStarted[key] == nil {
                 pendingSendStarted[key] = now
             }
+            let videoToken = session.trackVideoSend(bytes: packet.count)
             connection.send(
                 content: packet,
                 completion: .contentProcessed { [weak self, weak connection] error in
@@ -920,10 +943,22 @@ class NetworkServer {
                         if error != nil {
                             print("Send error: \(String(describing: error))")
                             connection.cancel()
+                        } else {
+                            self.confirmSend(token: videoToken, on: connection)
                         }
                     }
                 }
             )
+        }
+    }
+
+    /// Feeds a confirmed send back into the session's accounting and releases held bulk.
+    private func confirmSend(token: UInt64, on connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        guard let session = sessions[key] else { return }
+        let out = session.sendDidComplete(token: token)
+        if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
+            applyOutput(out, key: key, connection: connection)
         }
     }
 
