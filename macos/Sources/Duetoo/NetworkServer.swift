@@ -123,16 +123,49 @@ class NetworkServer {
         self.identity = loaded.0
         self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
         queue.setSpecific(key: queueKey, value: 1)
+        let fileSettings = FileTransferSettings(
+            store: UserDefaultsFileTransferSettingsStore()
+        ) { [weak self] deviceId in
+            try? self?.store.get(deviceId: deviceId)
+        }
+        self.fileTransferSettings = fileSettings
+        FileTransferPolicy.register(in: controlRegistry, settings: fileSettings)
         #if DEBUG
         DebugSinkHandler.registerPolicy(in: controlRegistry)
         #endif
     }
 
+    private var fileTransferSettings: FileTransferSettings!
+    private let fileConsentPrompter = PendingConsentPrompter()
+    private lazy var fileJournalStore: JournalStore = {
+        let support = FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("Duetoo", isDirectory: true)
+            .appendingPathComponent("file-transfer", isDirectory: true)
+        return FileJournalFileStore(directory: support)
+    }()
+
     private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        let downloads = FileManager.default.urls(
+            for: .downloadsDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("Duetoo", isDirectory: true)
+        let fileHandler = FileTransferHandler(
+            settings: fileTransferSettings,
+            sinkFactory: { PosixFileSink(folder: downloads) },
+            hasherFactory: CryptoKitHasherFactory(),
+            freeSpace: VolumeFreeSpaceProbe(url: downloads),
+            prompter: fileConsentPrompter,
+            journal: fileJournalStore,
+            videoHealth: LinkHealthVideoSource()
+        )
         #if DEBUG
-        return [DebugSinkHandler()]
+        return [DebugSinkHandler(), fileHandler]
         #else
-        return []
+        return [fileHandler]
         #endif
     }
 

@@ -184,9 +184,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 pauseIncomingRequests: #selector(togglePauseIncomingRequests),
                 deviceAction: #selector(deviceMenuAction(_:)),
                 toggleLatencyProbe: #selector(toggleLatencyProbe),
-                setQualityPreset: #selector(setQualityPreset(_:))
+                setQualityPreset: #selector(setQualityPreset(_:)),
+                showFileDrop: #selector(showFileDrop)
             )
         )
+    }
+
+    @objc private func showFileDrop() {
+        // Spec 021: floating File Drop panel (drop tiles + recent transfers).
+        // Handler is registered on each HostSession; panel chrome is the next UX slice.
     }
 
     /// Live countdown while the status menu stays open (no full rebuild).

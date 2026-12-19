@@ -38,6 +38,8 @@
     <string>This app needs screen recording permission to capture the virtual display and stream it to your tablet.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Duetoo needs local network access to communicate with your tablet.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Duetoo saves files you receive from your devices in Downloads/Duetoo.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_duetoo._tcp</string>

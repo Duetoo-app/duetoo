@@ -21,6 +21,8 @@ struct StatusMenuActions {
     let toggleLatencyProbe: Selector?
     /// Spec 016 Decision 6 — quality preset (applies on next stream start).
     let setQualityPreset: Selector?
+    /// Spec 021 — opens the File Drop panel (nil hides item).
+    let showFileDrop: Selector?
 }
 
 struct StatusMenuModel {
@@ -53,6 +55,16 @@ enum StatusMenuBuilder {
         }
         appendQualityItems(menu, model: model, actions: actions)
         appendLatencyProbeItem(menu, model: model, actions: actions)
+        if let showFileDrop = actions.showFileDrop {
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(
+                NSMenuItem(
+                    title: "File Drop…",
+                    action: showFileDrop,
+                    keyEquivalent: ""
+                )
+            )
+        }
         menu.addItem(NSMenuItem.separator())
         appendDevices(
             menu,
