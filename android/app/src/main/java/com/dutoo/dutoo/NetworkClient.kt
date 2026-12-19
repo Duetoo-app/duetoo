@@ -1,5 +1,8 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.notifications.InMemorySettingsStore
+import com.dutoo.dutoo.notifications.NotificationBridge
+import com.dutoo.dutoo.notifications.NotificationRateLimiter
 import com.dutoo.dutoo.protocol.ClientAuthMachine
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
@@ -13,6 +16,7 @@ import com.dutoo.dutoo.protocol.HostEventDispatcher
 import com.dutoo.dutoo.protocol.HostEventSink
 import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
+import com.dutoo.dutoo.protocol.NotificationControl
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
 import com.dutoo.dutoo.protocol.QrPairingPayload
@@ -97,14 +101,22 @@ class NetworkClient(
             outputStream = output
         }
 
+        val controlRegistry = DebugControl.registry()
+        val notificationBridge = NotificationControl.bridge()
+            ?: NotificationBridge(
+                InMemorySettingsStore(),
+                NotificationRateLimiter(now = { System.currentTimeMillis() })
+            ).also { NotificationControl.setBridge(it) }
+        val controlHandlers = DebugControl.handlers() +
+            NotificationControl.install(controlRegistry, notificationBridge)
         val machine = ClientAuthMachine(
             keys = deviceKeys,
             pins = hostPins,
             deviceName = deviceName,
             hostAddress = host,
             scannedQr = scannedQr,
-            controlHandlers = DebugControl.handlers(),
-            controlRegistry = DebugControl.registry()
+            controlHandlers = controlHandlers,
+            controlRegistry = controlRegistry
         )
         auth = machine
         val start = machine.start(hello.copy(version = 3))
