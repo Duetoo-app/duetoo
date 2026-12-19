@@ -94,21 +94,47 @@ The APK will be at: `android/app/build/outputs/apk/debug/app-debug.apk`
 
 ## Continuous Integration
 
-For CI/CD, use these commands:
+GitHub Actions workflow: `.github/workflows/ci.yml` (jobs `script-tests`, `android`, `macos`, `brand-assets`) on PRs/pushes to `dev` and `main`.
 
-```yaml
-# macOS
-- name: Build macOS app
-  run: |
-    cd macos
-    swift build -c release
-    
-# Android
-- name: Build Android app
-  run: |
-    cd android
-    ./gradlew assembleDebug --no-daemon
+### Local one-liners (parity with CI)
+
+From the repository root:
+
+```bash
+# Script unit tests (Spec 010 / AC-6)
+python3 -m unittest discover -s scripts/ci/tests -v
+
+# Android: unit tests + lint + detekt + Kover gated verify
+(cd android && ./gradlew testDebugUnitTest lintDebug detekt koverXmlReportDebug koverHtmlReportDebug koverGatedVerify)
+
+# macOS: build + tests with coverage + warning ratchet + coverage gate + SwiftLint
+(cd macos && swift build && swift test --enable-code-coverage)
+python3 scripts/ci/check-swift-warnings.py \
+  --macos-dir macos --baseline ci/coverage-baseline.json --scratch-path macos/.build-warnings --warnings-as-errors
+COV_JSON=$(cd macos && swift test --show-codecov-path)
+PROF="$(dirname "$COV_JSON")/default.profdata"
+BIN_DIR=$(cd macos && swift build --show-bin-path)
+BIN=""
+for candidate in DuetooPackageTests DuetooCoreTests; do
+  CAND="${BIN_DIR}/${candidate}.xctest/Contents/MacOS/${candidate}"
+  [ -x "$CAND" ] && BIN="$CAND" && break
+done
+mkdir -p macos/.build/ci
+xcrun llvm-cov export "$BIN" -instr-profile="$PROF" \
+  -ignore-filename-regex='Tests/|\.build/' -format=lcov \
+  > macos/.build/ci/duetoo.lcov
+python3 scripts/ci/check-swift-coverage.py \
+  --report macos/.build/ci/duetoo.lcov \
+  --gates ci/coverage-gates.json \
+  --baseline ci/coverage-baseline.json
+(cd macos && swiftlint lint --config .swiftlint.yml --baseline .swiftlint.baseline.json --strict Sources)
+
+# Brand assets (needs Pillow, numpy, and rsvg-convert / librsvg)
+python3 -m pip install --user 'Pillow==10.4.0' 'numpy==1.26.4'
+python3 brand/verify_assets.py
 ```
+
+Gate config: `ci/coverage-gates.json` (single source of truth for gated paths/classes). Measured baselines: `ci/coverage-baseline.json`.
 
 ## Troubleshooting
 

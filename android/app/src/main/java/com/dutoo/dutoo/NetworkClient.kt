@@ -1,21 +1,62 @@
 package com.dutoo.dutoo
 
+import com.dutoo.dutoo.protocol.ClientAuthMachine
+import com.dutoo.dutoo.protocol.ClientAuthState
+import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
+import com.dutoo.dutoo.protocol.ControlMessage
+import com.dutoo.dutoo.protocol.ControlSendResult
+import com.dutoo.dutoo.protocol.ControlUnavailable
+import com.dutoo.dutoo.protocol.DebugControl
+import com.dutoo.dutoo.protocol.DeviceKeyStore
+import com.dutoo.dutoo.protocol.DevicePermission
+import com.dutoo.dutoo.protocol.HostEventDispatcher
+import com.dutoo.dutoo.protocol.HostEventSink
+import com.dutoo.dutoo.protocol.HostPinStore
+import com.dutoo.dutoo.protocol.HostStreamParser
+import com.dutoo.dutoo.protocol.PairingUiState
+import com.dutoo.dutoo.protocol.PermissionPolicy
+import com.dutoo.dutoo.protocol.QrPairingPayload
+import com.dutoo.dutoo.protocol.SerializedRecordWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-class NetworkClient(private val hostAndPort: String) {
-    
+/**
+ * TCP client. Production call sites must pass Keystore + Prefs stores via
+ * [com.dutoo.dutoo.protocol.NetworkClients.production]. Soft stores are test-only.
+ */
+class NetworkClient(
+    private val hostAndPort: String,
+    private val deviceKeys: DeviceKeyStore,
+    private val hostPins: HostPinStore,
+    private val deviceName: String,
+    private val scannedQr: QrPairingPayload? = null
+) {
+    /** Expose store types for production-path assertions. */
+    val deviceKeyStoreType: Class<out DeviceKeyStore> get() = deviceKeys.javaClass
+    val hostPinStoreType: Class<out HostPinStore> get() = hostPins.javaClass
+
     private var socket: Socket? = null
     private var inputStream: DataInputStream? = null
     private var outputStream: DataOutputStream? = null
-    
+    private var auth: ClientAuthMachine? = null
+    private val writer = SerializedRecordWriter { outputStream }
+
+    @Volatile
     private var isConnected = false
-    
+
+    @Volatile
+    private var closed = false
+
+    @Volatile
+    var pairingUi: PairingUiState? = null
+        private set
+
     suspend fun testConnection(): Boolean = withContext(Dispatchers.IO) {
         try {
             val (host, port) = parseHostPort()
@@ -27,114 +68,186 @@ class NetworkClient(private val hostAndPort: String) {
             false
         }
     }
-    
+
     suspend fun connect(
         hello: HelloMessage,
         onConfigured: (HandshakeReply.Config) -> Unit,
-        onVideoFrame: (ByteArray) -> Unit
+        onVideoFrame: (ByteArray) -> Unit,
+        onPairingUi: (PairingUiState) -> Unit = {}
     ) = withContext(Dispatchers.IO) {
         val (host, port) = parseHostPort()
-        
-        socket = Socket(host, port)
-        socket!!.tcpNoDelay = true
-        inputStream = DataInputStream(socket!!.getInputStream())
-        outputStream = DataOutputStream(socket!!.getOutputStream())
-        
-        outputStream!!.write(Handshake.encodeHello(hello))
-        outputStream!!.flush()
-        val config = readHandshake()
-        isConnected = true
-        onConfigured(config)
-        
-        val frames = VideoFrameBuffer()
+
+        val opened = Socket(host, port)
+        if (closed) {
+            opened.close()
+            return@withContext
+        }
+        opened.tcpNoDelay = true
+        // Short read timeout so Connecting / WaitingForMac can expire cleanly.
+        opened.soTimeout = 1_000
+        val input = DataInputStream(opened.getInputStream())
+        val output = DataOutputStream(opened.getOutputStream())
+        synchronized(this) {
+            if (closed) {
+                opened.close()
+                return@withContext
+            }
+            socket = opened
+            inputStream = input
+            outputStream = output
+        }
+
+        val machine = ClientAuthMachine(
+            keys = deviceKeys,
+            pins = hostPins,
+            deviceName = deviceName,
+            hostAddress = host,
+            scannedQr = scannedQr,
+            controlHandlers = DebugControl.handlers(),
+            controlRegistry = DebugControl.registry()
+        )
+        auth = machine
+        val start = machine.start(hello.copy(version = 3))
+        writeAll(start.framesToSend)
+        start.ui?.let {
+            pairingUi = it
+            onPairingUi(it)
+        }
+        val waitStartedAt = System.currentTimeMillis()
+
+        val parser = HostStreamParser()
         val chunk = ByteArray(64 * 1024)
-        while (isConnected) {
+        val emitUi = onPairingUi
+        val emitConfigured = onConfigured
+        val emitVideo = onVideoFrame
+        val dispatcher = HostEventDispatcher(
+            machine,
+            object : HostEventSink {
+                override fun send(frames: List<ByteArray>) = writeAll(frames)
+
+                override fun onUi(ui: PairingUiState) {
+                    pairingUi = ui
+                    emitUi(ui)
+                }
+
+                override fun onConfigured(config: HandshakeReply.Config) {
+                    isConnected = true
+                    // Streaming reads can block longer once approved.
+                    opened.soTimeout = 0
+                    emitConfigured(config)
+                }
+
+                override fun onVideoFrame(plain: ByteArray) = emitVideo(plain)
+
+                override fun flushControl() {
+                    writer.writeFrames { machine.sealPendingControl() }
+                }
+            }
+        )
+        while (!closed) {
             try {
                 val count = inputStream!!.read(chunk)
                 if (count < 0) break
-                for (frame in frames.append(chunk.copyOf(count))) {
-                    onVideoFrame(frame)
+                val demux = parser.append(chunk.copyOf(count))
+                if (dispatcher.dispatch(demux.events) == HostEventDispatcher.Outcome.ABORT) {
+                    disconnect()
+                    return@withContext
+                }
+            } catch (e: SocketTimeoutException) {
+                // Short soTimeout polls while Connecting / WaitingForMac.
+                if (dispatcher.configured) throw e
+                if (ClientAuthTimeoutPolicy.shouldFail(
+                        state = machine.currentState,
+                        elapsedMs = System.currentTimeMillis() - waitStartedAt
+                    )
+                ) {
+                    val timedOut = PairingUiState(
+                        state = ClientAuthState.Failed,
+                        message = ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                        hostAddress = host
+                    )
+                    pairingUi = timedOut
+                    onPairingUi(timedOut)
+                    disconnect()
+                    throw java.io.IOException(
+                        ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                        e
+                    )
                 }
             } catch (e: Exception) {
-                if (isConnected) {
+                if (isConnected && !closed) {
                     throw e
                 }
                 break
             }
         }
     }
-    
-    private fun readHandshake(): HandshakeReply.Config {
-        val magic = inputStream!!.readInt()
-        val packet = ByteBuffer.allocate(13).order(ByteOrder.BIG_ENDIAN)
-        packet.putInt(magic)
-        when (magic) {
-            0x4841434B -> {
-                val rest = ByteArray(9)
-                inputStream!!.readFully(rest)
-                packet.put(rest)
-                val reply = Handshake.decodeReply(packet.array())
-                if (reply is HandshakeReply.Config) return reply
-                throw java.io.IOException("Mac sent a CONFIG the tablet could not read")
-            }
-            0x48455252 -> {
-                val rest = ByteArray(4)
-                inputStream!!.readFully(rest)
-                packet.put(rest)
-                val code = (Handshake.decodeReply(packet.array()) as? HandshakeReply.Error)?.code
-                throw java.io.IOException("Mac rejected the handshake (code $code)")
-            }
-            else -> throw java.io.IOException("Mac did not answer the handshake")
+
+    /** Queues a feature message and sends whatever the channel releases (Spec 029). */
+    fun sendControl(message: ControlMessage): ControlSendResult {
+        val machine = auth ?: return ControlSendResult.Unavailable(ControlUnavailable.NOT_READY)
+        val result = machine.sendControl(message)
+        try {
+            writer.writeFrames { machine.sealPendingControl() }
+        } catch (_: java.io.IOException) {
+            // The reader loop observes the broken socket and closes the session.
         }
+        return result
     }
-    
+
+    private fun writeAll(frames: List<ByteArray>) = writer.writeAll(frames)
+
     fun writeTouch(event: TouchEvent) {
-        if (!isConnected || outputStream == null) return
-        
+        if (!isConnected || closed || outputStream == null) return
+        val permission = auth?.currentPermission ?: DevicePermission.VIEW_ONLY
+        if (!PermissionPolicy.shouldSendTouches(permission)) return
+
         try {
             val buffer = ByteBuffer.allocate(13)
             buffer.order(ByteOrder.BIG_ENDIAN)
-            
-            // Type (1 byte)
-            buffer.put(when (event.type) {
-                TouchEventType.DOWN -> 0
-                TouchEventType.MOVE -> 1
-                TouchEventType.UP -> 2
-                TouchEventType.SCROLL -> 3
-            })
-            
-            // X (4 bytes float)
+
+            buffer.put(
+                when (event.type) {
+                    TouchEventType.DOWN -> 0
+                    TouchEventType.MOVE -> 1
+                    TouchEventType.UP -> 2
+                    TouchEventType.SCROLL -> 3
+                    TouchEventType.RIGHT_DOWN -> 4
+                    TouchEventType.RIGHT_UP -> 5
+                    TouchEventType.PINCH -> 6
+                }
+            )
+
             buffer.putFloat(event.x)
-            
-            // Y (4 bytes float)
             buffer.putFloat(event.y)
-            
-            // Pressure (4 bytes float)
             buffer.putFloat(event.pressure)
-            
-            outputStream?.write(buffer.array())
-            outputStream?.flush()
+
+            val machine = auth ?: return
+            writer.write { machine.sealTouchPacket(buffer.array()) }
         } catch (e: Exception) {
             // Ignore send errors
         }
     }
-    
+
+    @Synchronized
     fun disconnect() {
+        closed = true
         isConnected = false
-        
+
         try {
             inputStream?.close()
             outputStream?.close()
             socket?.close()
-        } catch (e: Exception) {
-            // Ignore close errors
+        } catch (_: Exception) {
+            // Ignore close errors — disconnect is idempotent.
         }
-        
+
         socket = null
         inputStream = null
         outputStream = null
+        auth?.onTransportClosed()
     }
-    
+
     private fun parseHostPort(): Pair<String, Int> {
         val parts = hostAndPort.split(":")
         val host = parts[0]

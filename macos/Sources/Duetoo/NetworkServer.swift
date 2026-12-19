@@ -1,229 +1,1067 @@
+// swiftlint:disable file_length type_body_length function_body_length cyclomatic_complexity
+// Spec 012 queue-serialized server — length from session routing + Spec 011 lifecycle.
 import Foundation
 import Network
 import DuetooCore
+import DuetooCrypto
 
+enum ReceiverDisconnectReason {
+    case closed
+    case timedOut
+}
+
+struct PairingPanelRequest: Equatable {
+    var deviceId: Data
+    var name: String
+    var address: String
+    var transport: DeviceTransport
+    var deadlineNanos: UInt64
+    var sessionKey: ObjectIdentifier
+}
+
+struct IncomingPromptRequest: Equatable {
+    var deviceId: Data
+    var name: String
+    var address: String
+    var transport: DeviceTransport
+    var deadlineNanos: UInt64
+    var queuedCount: Int
+    var sessionKey: ObjectIdentifier
+}
+
+/// Owns sockets + HostSession state on a single serial queue (Spec 011/012).
 class NetworkServer {
     private let port: UInt16
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
-    private var sessions: [ObjectIdentifier: InboundSession] = [:]
+    private var sessions: [ObjectIdentifier: HostSession] = [:]
+    private var receiverIDs: [ObjectIdentifier: ReceiverID] = [:]
+    private var pendingSendStarted: [ObjectIdentifier: UInt64] = [:]
+    private let bulkArbiter = BulkArbiter()
+    private let controlRegistry = ControlPolicyRegistry()
+    private var timedOutKeys: Set<ObjectIdentifier> = []
     private let moves = TouchCoalescer()
     private let injectQueue = DispatchQueue(label: "com.dutoo.touch")
     private let queue = DispatchQueue(label: "com.tabletdisplay.network")
-    private var reverseTimer: DispatchSourceTimer?
-    private var reverseTask: Process?
-    
-    var onTouchEvent: ((TouchEvent) -> Void)?
-    var onNegotiated: ((HelloMessage, HandshakeReply) -> Void)?
-    
-    init(port: UInt16) {
+    private let queueKey = DispatchSpecificKey<UInt8>()
+    private var reverseKeeper: ADBReverseKeeper?
+    private var watchdogTimer: DispatchSourceTimer?
+    private let sendWatchdog: SendAckWatchdog
+    private let monotonic: () -> UInt64
+
+    private let crypto: PairingCryptoProvider & AeadCryptoProvider
+    private let store: TrustedDeviceStore
+    /// App-lifetime pairing / denylist / incoming policy (Rev 2 §8.1).
+    private let policy: PairingPolicy
+    let incomingPolicy: IncomingRequestPolicy
+    let qrSessions: QrPairingSessionStore
+    private let denylist: DeviceDenylist
+    private let trustChanges: TrustChangeBroadcaster
+    private let trustLifecycle: TrustLifecycle
+    private let budget: ConnectionBudget
+    private var identity: HostIdentity
+    private(set) var keychainAvailable: Bool
+    private var tickTimer: DispatchSourceTimer?
+    /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
+    private var trustedCache: [TrustRecord] = []
+
+    /// Touch events include the authenticated deviceId when known.
+    var onTouchEvent: ((TouchEvent, Data?) -> Void)?
+    /// Includes authenticated deviceId when known (Spec 016 per-session codec).
+    var onNegotiated: ((HelloMessage, HandshakeReply, Data?) -> Void)?
+    var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
+    /// Ready receiver with deviceId + HELLO for Spec 014 per-source binding.
+    var onReceiverReady: ((ReceiverID, Data, HelloMessage) -> Void)?
+    var onDeviceListChanged: (() -> Void)?
+    var onPairingRequest: ((PairingPanelRequest) -> Void)?
+    var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
+    /// (trigger, startStreamingImmediately from live panel / session).
+    var onAutoStart: ((AutoStartTrigger, Bool) -> Void)?
+    var onSecurityNotice: ((String) -> Void)?
+    var onReleaseMouse: (() -> Void)?
+    var onForgetFailed: ((Data) -> Void)?
+    /// Spec 014 ready-receiver cap exceeded.
+    var onReadyReceiverCapExceeded: ((Data) -> Void)?
+    /// Spec 015 — sealed frame oversize; ask encoder for an IDR.
+    /// Device that needs an IDR (nil when unknown); host routes by binding.
+    var onRequestKeyframe: ((Data?) -> Void)?
+    /// Current Extend count from AppDelegate binder (for menu disable).
+    var extendCapReachedProvider: (() -> Bool)?
+
+    init(
+        port: UInt16,
+        sendWatchdog: SendAckWatchdog = SendAckWatchdog(),
+        monotonic: @escaping () -> UInt64 = {
+            DispatchTime.now().uptimeNanoseconds
+        },
+        crypto: PairingCryptoProvider & AeadCryptoProvider = CryptoKitPairingProvider(),
+        store: TrustedDeviceStore? = nil,
+        policy: PairingPolicy = PairingPolicy(),
+        incomingPolicy: IncomingRequestPolicy = IncomingRequestPolicy(),
+        denylist: DeviceDenylist = DeviceDenylist(),
+        trustChanges: TrustChangeBroadcaster = TrustChangeBroadcaster(),
+        hostName: String = HostSupport.computerName()
+    ) {
         self.port = port
+        self.sendWatchdog = sendWatchdog
+        self.monotonic = monotonic
+        self.crypto = crypto
+        let keychainStore = store ?? KeychainTrustedDeviceStore()
+        self.store = keychainStore
+        self.policy = policy
+        self.incomingPolicy = incomingPolicy
+        self.qrSessions = QrPairingSessionStore(crypto: crypto)
+        self.denylist = denylist
+        self.trustChanges = trustChanges
+        self.trustLifecycle = TrustLifecycle(
+            store: keychainStore,
+            denylist: denylist,
+            broadcaster: trustChanges
+        )
+        self.budget = ConnectionBudget()
+        let loaded = HostIdentityStore.loadOrCreate(crypto: crypto, hostName: hostName)
+        self.identity = loaded.0
+        self.keychainAvailable = loaded.keychainAvailable && keychainStore.isAvailable
+        queue.setSpecific(key: queueKey, value: 1)
+        #if DEBUG
+        DebugSinkHandler.registerPolicy(in: controlRegistry)
+        #endif
     }
-    
-    deinit {
-        stop()
+
+    private func makeControlHandlers() -> [ControlCapabilityHandler] {
+        #if DEBUG
+        return [DebugSinkHandler()]
+        #else
+        return []
+        #endif
     }
-    
-    func start() {
+
+    deinit { stop() }
+
+    func start() { onQueue { self.startOnQueue() } }
+    func stop() { onQueue { self.stopOnQueue() } }
+
+    func disconnectAllClients() {
+        onQueue {
+            for (key, connection) in Array(self.connections) {
+                if let session = self.sessions[key] {
+                    let out = session.disconnect(reason: .macQuitting)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+                connection.cancel()
+            }
+        }
+    }
+
+    func broadcast(videoData: Data) {
+        queue.async { [weak self] in
+            self?.broadcastOnQueue(videoData, onlyDeviceIds: nil)
+        }
+    }
+
+    /// Spec 014 — send VIDF only to the listed deviceIds (Mirror fan-out / Extend unicast).
+    func send(videoData: Data, toDeviceIds deviceIds: [Data]) {
+        let set = Set(deviceIds)
+        queue.async { [weak self] in
+            self?.broadcastOnQueue(videoData, onlyDeviceIds: set)
+        }
+    }
+
+    func openPairingWindow() {
+        onQueue {
+            // FR-079: Pair New Device… un-pauses incoming requests.
+            self.incomingPolicy.setPaused(false)
+            self.policy.openWindow(now: self.monotonic())
+            self.notifyDeviceList()
+        }
+    }
+
+    func setIncomingPaused(_ paused: Bool) {
+        onQueue {
+            self.incomingPolicy.setPaused(paused)
+            self.notifyDeviceList()
+        }
+    }
+
+    var isIncomingPaused: Bool {
+        var value = false
+        onQueue { value = self.incomingPolicy.isPaused }
+        return value
+    }
+
+    struct CreatedQrSession {
+        var qid: Data
+        var token: Data
+        var uri: String
+    }
+
+    @discardableResult
+    func createQrSession() -> CreatedQrSession? {
+        var result: CreatedQrSession?
+        onQueue {
+            let now = self.monotonic()
+            let session = self.qrSessions.create(now: now)
+            let fp = PairingCrypto.hostFingerprint(
+                crypto: self.crypto,
+                hostPub: self.identity.publicKey
+            )
+            let ip = HostSupport.localIPAddress() ?? "127.0.0.1"
+            let uri = QrPairingPayload.buildURI(
+                address: ip,
+                hostId: self.identity.hostId,
+                fingerprint: fp,
+                qid: session.qid,
+                token: session.qrToken
+            )
+            result = CreatedQrSession(
+                qid: session.qid,
+                token: session.qrToken,
+                uri: uri
+            )
+        }
+        return result
+    }
+
+    /// HELLO sizes for sessions that can already receive video (multi-client plan).
+    func readyClientHellos() -> [HelloMessage] {
+        var result: [HelloMessage] = []
+        queue.sync {
+            for session in sessions.values where session.canReceiveVideo {
+                if let hello = session.hello {
+                    result.append(hello)
+                }
+            }
+        }
+        return result
+    }
+
+    func invalidateQrSession() {
+        onQueue { self.qrSessions.invalidate() }
+    }
+
+    /// App/panel-owned snapshot of QR / pairing toggles (FR-088).
+    private var qrPanelOptions = QrPanelOptions.default
+
+    func setQrPanelOptions(_ options: QrPanelOptions) {
+        onQueue {
+            self.qrPanelOptions = options
+            self.applyQrPanelOptionsToSessions()
+        }
+    }
+
+    var currentQrPanelOptions: QrPanelOptions {
+        var value = QrPanelOptions.default
+        onQueue { value = self.qrPanelOptions }
+        return value
+    }
+
+    func setQrApprovalOptions(
+        sessionKey: ObjectIdentifier,
+        permission: DevicePermission,
+        remember: Bool,
+        startStreamingImmediately: Bool
+    ) {
+        onQueue {
+            self.qrPanelOptions = QrPanelOptions(
+                permission: permission,
+                remember: remember,
+                startStreamingImmediately: startStreamingImmediately
+            )
+            if let session = self.sessions[sessionKey] {
+                self.apply(options: self.qrPanelOptions, to: session)
+            } else {
+                self.applyQrPanelOptionsToSessions()
+            }
+        }
+    }
+
+    private func applyQrPanelOptionsToSessions() {
+        for session in sessions.values {
+            apply(options: qrPanelOptions, to: session)
+        }
+    }
+
+    private func apply(options: QrPanelOptions, to session: HostSession) {
+        session.qrApprovalPermission = options.permission
+        session.qrApprovalRemember = options.remember
+        session.startStreamingImmediately = options.startStreamingImmediately
+    }
+
+    func closePairingWindow() {
+        onQueue {
+            self.policy.closeWindow()
+            self.notifyDeviceList()
+        }
+    }
+
+    func pairingWindowRemainingSeconds() -> UInt64 {
+        var remaining: UInt64 = 0
+        onQueue {
+            remaining = self.policy.windowSnapshot(now: self.monotonic()).remainingSeconds
+        }
+        return remaining
+    }
+
+    func submitPairingCode(
+        sessionKey: ObjectIdentifier,
+        code: String,
+        permission: DevicePermission,
+        remember: Bool
+    ) -> PairingCodeResult {
+        var result: PairingCodeResult = .notPending
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else {
+                result = .notPending
+                return
+            }
+            let outcome = session.submitCode(
+                code,
+                permission: permission,
+                remember: remember && self.keychainAvailable,
+                now: self.monotonic()
+            )
+            result = outcome.result
+            self.applyOutput(
+                outcome.output,
+                key: sessionKey,
+                connection: connection
+            )
+            self.notifyDeviceList()
+        }
+        return result
+    }
+
+    func rejectPairing(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.reject(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.notifyDeviceList()
+        }
+    }
+
+    func acceptIncoming(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.acceptIncoming(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.emitPromotedIncomingPromptIfNeeded()
+            self.notifyDeviceList()
+        }
+    }
+
+    func declineIncoming(sessionKey: ObjectIdentifier) {
+        onQueue {
+            guard let session = self.sessions[sessionKey],
+                  let connection = self.connections[sessionKey] else { return }
+            let out = session.declineIncoming(now: self.monotonic())
+            self.applyOutput(out, key: sessionKey, connection: connection)
+            self.emitPromotedIncomingPromptIfNeeded()
+            self.notifyDeviceList()
+        }
+    }
+
+    /// Session key of the incoming prompt last pushed to the UI.
+    private var lastEmittedIncomingPromptKey: ObjectIdentifier?
+
+    /// After Accept/Decline/timeout, show the next queued prompt (FR-078).
+    private func emitPromotedIncomingPromptIfNeeded() {
+        guard let next = incomingPolicy.visiblePrompt,
+              let session = sessions[next.sessionToken] else {
+            lastEmittedIncomingPromptKey = nil
+            return
+        }
+        // Do not re-emit the same visible prompt (Accept on wrong session, etc.).
+        if lastEmittedIncomingPromptKey == next.sessionToken { return }
+        lastEmittedIncomingPromptKey = next.sessionToken
+        session.noteIncomingPromptVisible(deadlineNanos: next.deadlineNanos)
+        let request = IncomingPromptRequest(
+            deviceId: next.deviceId,
+            name: next.name,
+            address: next.address,
+            transport: next.transport,
+            deadlineNanos: next.deadlineNanos,
+            queuedCount: next.queuedCount,
+            sessionKey: next.sessionToken
+        )
+        let callback = onIncomingPrompt
+        DispatchQueue.main.async { callback?(request) }
+    }
+
+    /// Rebuild a pairing panel request for a pending device (Enter Code menu).
+    func pendingPairingRequest(deviceId: Data) -> PairingPanelRequest? {
+        var request: PairingPanelRequest?
+        onQueue {
+            for (key, session) in self.sessions {
+                guard session.deviceId == deviceId, session.isPendingApproval else {
+                    continue
+                }
+                request = PairingPanelRequest(
+                    deviceId: deviceId,
+                    name: session.deviceName,
+                    address: session.remoteAddress,
+                    transport: session.transport,
+                    deadlineNanos: session.pendingDeadlineNanos ?? self.monotonic(),
+                    sessionKey: key
+                )
+                break
+            }
+        }
+        return request
+    }
+
+    func rejectPairing(deviceId: Data) {
+        onQueue {
+            for (key, session) in self.sessions
+            where session.deviceId == deviceId && session.isPendingApproval {
+                guard let connection = self.connections[key] else { continue }
+                let out = session.reject(now: self.monotonic())
+                self.applyOutput(out, key: key, connection: connection)
+            }
+            self.notifyDeviceList()
+        }
+    }
+
+    func setPermission(deviceId: Data, permission: DevicePermission) {
+        onQueue {
+            var livePermission: DevicePermission?
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if session.state == .streaming {
+                    livePermission = livePermission ?? session.permission
+                }
+                if let connection = self.connections[key] {
+                    let out = session.setPermission(permission)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+            }
+            self.trustLifecycle.setPermission(
+                deviceId: deviceId,
+                to: permission,
+                livePermission: livePermission
+            )
+            self.refreshTrustedCache()
+            self.notifyDeviceList()
+        }
+    }
+
+    func setDisplayMode(deviceId: Data, mode: DisplayMode) {
+        onQueue {
+            var touchedLive = false
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.setDisplayMode(mode)
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+                touchedLive = true
+            }
+            if !touchedLive {
+                try? self.store.updateDisplayMode(deviceId: deviceId, displayMode: mode)
+            }
+            self.refreshTrustedCache()
+            self.notifyDeviceList()
+        }
+    }
+
+    func displayMode(for deviceId: Data) -> DisplayMode {
+        var mode = DisplayModePolicy.defaultMode
+        onQueue {
+            if let session = self.sessions.values.first(where: { $0.deviceId == deviceId }) {
+                mode = session.displayMode
+            } else if let trusted = try? self.store.get(deviceId: deviceId) {
+                mode = trusted.displayMode
+            }
+        }
+        return mode
+    }
+
+    func hello(for deviceId: Data) -> HelloMessage? {
+        var hello: HelloMessage?
+        onQueue {
+            hello = self.sessions.values.first { $0.deviceId == deviceId }?.hello
+        }
+        return hello
+    }
+
+    func deviceName(for deviceId: Data) -> String? {
+        var name: String?
+        onQueue {
+            if let session = self.sessions.values.first(where: { $0.deviceId == deviceId }) {
+                name = session.deviceName
+            } else if let trusted = try? self.store.get(deviceId: deviceId) {
+                name = trusted.name
+            }
+        }
+        return name
+    }
+
+    struct ReadySessionSnapshot {
+        var deviceId: Data
+        var hello: HelloMessage
+        var displayMode: DisplayMode
+        var deviceName: String
+    }
+
+    func sessionSnapshot(for receiverID: ReceiverID) -> ReadySessionSnapshot? {
+        var snap: ReadySessionSnapshot?
+        onQueue {
+            guard let key = self.receiverIDs.first(where: { $0.value == receiverID })?.key,
+                  let session = self.sessions[key],
+                  let deviceId = session.deviceId,
+                  let hello = session.hello else { return }
+            snap = ReadySessionSnapshot(
+                deviceId: deviceId,
+                hello: hello,
+                displayMode: session.displayMode,
+                deviceName: session.deviceName
+            )
+        }
+        return snap
+    }
+
+    func disconnectDevice(deviceId: Data) {
+        onQueue {
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.disconnect(reason: .disconnectedByMac)
+                    self.applyOutput(out, key: key, connection: connection)
+                    connection.cancel()
+                }
+            }
+            self.notifyDeviceList()
+        }
+    }
+
+    func forgetDevice(deviceId: Data) {
+        onQueue {
+            let deleted = self.trustLifecycle.forget(deviceId: deviceId)
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                if let connection = self.connections[key] {
+                    let out = session.disconnect(reason: .trustRevoked)
+                    self.applyOutput(out, key: key, connection: connection)
+                    connection.cancel()
+                }
+            }
+            self.refreshTrustedCache()
+            self.notifyDeviceList()
+            if !deleted {
+                let failed = self.onForgetFailed
+                DispatchQueue.main.async { failed?(deviceId) }
+            }
+        }
+    }
+
+    func deviceRows() -> [DeviceRow] {
+        var rows: [DeviceRow] = []
+        onQueue {
+            let connected: [ConnectedDeviceSnapshot] = self.sessions.values.compactMap { session in
+                guard let deviceId = session.deviceId, session.state != .closed else {
+                    return nil
+                }
+                guard session.isPendingApproval || session.isReady else { return nil }
+                return ConnectedDeviceSnapshot(
+                    deviceId: deviceId,
+                    name: session.deviceName,
+                    address: session.remoteAddress,
+                    transport: session.transport,
+                    permission: session.permission,
+                    isPending: session.isPendingApproval,
+                    displayMode: session.displayMode
+                )
+            }
+            let extendCap = self.extendCapReachedProvider?() ?? false
+            // Cache only — Keychain I/O must not run on the 1 Hz menu / SIGTERM path.
+            rows = DeviceListPresenter.rows(
+                connected: connected,
+                trusted: self.trustedCache,
+                extendCapReached: extendCap
+            )
+        }
+        return rows
+    }
+
+    // MARK: - Queue helpers
+
+    private func onQueue(_ work: @escaping () -> Void) {
+        if DispatchQueue.getSpecific(key: queueKey) != nil {
+            work()
+        } else {
+            queue.sync(execute: work)
+        }
+    }
+
+    private func startOnQueue() {
         do {
-            // noDelay keeps 13-byte touch packets from waiting on Nagle
-            // while video frames fill the other direction of this socket.
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true
+            tcp.enableKeepalive = true
+            tcp.keepaliveIdle = 3
+            tcp.keepaliveInterval = 2
+            tcp.keepaliveCount = 3
+            tcp.connectionDropTime = 10
             let params = NWParameters(tls: nil, tcp: tcp)
             params.allowLocalEndpointReuse = true
-            params.acceptLocalOnly = false // Listen on all interfaces, not just localhost
-            params.includePeerToPeer = true // Enable peer-to-peer
-            
+            params.acceptLocalOnly = false
+            params.includePeerToPeer = true
+
             listener = try NWListener(using: params, on: NWEndpoint.Port(integerLiteral: port))
-            
-            // Advertise via Bonjour
-            listener?.service = NWListener.Service(
-                name: "Duetoo",
-                type: "_duetoo._tcp"
+            listener?.service = Self.makeBonjourService(
+                computerName: HostSupport.computerName(),
+                hostPub: self.identity.publicKey,
+                crypto: self.crypto
             )
-            
             listener?.newConnectionHandler = { [weak self] connection in
                 self?.handleNewConnection(connection)
             }
-            
-            listener?.stateUpdateHandler = { [weak self] state in
-                guard let self = self else { return }
+            listener?.stateUpdateHandler = { state in
                 print("Server state: \(state)")
-                switch state {
-                case .ready:
-                    if let port = self.listener?.port {
-                        print("✅ Server listening on port \(port) (all interfaces)")
-                        print("✅ Bonjour service: Duetoo (_duetoo._tcp)")
-                    }
-                case .failed(let error):
-                    print("❌ Server failed: \(error)")
-                case .cancelled:
-                    print("Server cancelled")
-                default:
-                    break
-                }
             }
-            
             listener?.start(queue: queue)
             print("Starting server on port \(port)...")
-            
-            // adb reverse has to be in place before the tablet dials localhost.
-            // Retry so a cable plugged in after launch still gets a tunnel.
-            startReverseRefresh()
+            let keeper = ADBReverseKeeper(port: port, queue: queue)
+            keeper.start()
+            reverseKeeper = keeper
+            startSendWatchdog()
+            startTickTimer()
+            refreshTrustedCache()
+            if !keychainAvailable {
+                let notice = onSecurityNotice
+                DispatchQueue.main.async {
+                    notice?(
+                        "Can't save trusted devices (Keychain unavailable)"
+                    )
+                }
+            }
         } catch {
             print("Failed to start server: \(error)")
         }
     }
-    
-    func stop() {
-        reverseTimer?.cancel()
-        reverseTimer = nil
+
+    private func stopOnQueue() {
+        // No Keychain I/O — SIGTERM must not stall on SecItem*.
+        reverseKeeper?.stop()
+        reverseKeeper = nil
+        watchdogTimer?.cancel()
+        watchdogTimer = nil
+        tickTimer?.cancel()
+        tickTimer = nil
         listener?.cancel()
         listener = nil
-        
         connections.values.forEach { $0.cancel() }
         connections.removeAll()
         sessions.removeAll()
-        
+        receiverIDs.removeAll()
+        pendingSendStarted.removeAll()
+        timedOutKeys.removeAll()
         print("Server stopped")
     }
-    
+
+    private func refreshTrustedCache() {
+        do {
+            trustedCache = try store.list()
+        } catch {
+            // Keep last good cache; callers may retry. Do not block quit.
+        }
+    }
+
     private func handleNewConnection(_ connection: NWConnection) {
         print("New connection from \(connection.endpoint)")
-        
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             guard let self = self, let connection = connection else { return }
-            
             switch state {
             case .ready:
                 let key = ObjectIdentifier(connection)
+                let address = self.endpointAddress(connection.endpoint)
+                guard self.budget.tryAdmit(address: address) else {
+                    print("Connection budget exceeded for \(address)")
+                    connection.cancel()
+                    return
+                }
+                let transport = DeviceTransport.infer(fromAddress: address)
+                let session = HostSession(
+                    remoteAddress: address,
+                    transport: transport,
+                    sessionToken: key,
+                    identity: self.identity,
+                    crypto: self.crypto,
+                    aead: self.crypto,
+                    store: self.store,
+                    policy: self.policy,
+                    incoming: self.incomingPolicy,
+                    qrSessions: self.qrSessions,
+                    denylist: self.denylist,
+                    trustChanges: self.trustChanges,
+                    now: self.monotonic(),
+                    releaseUnauth: { [weak self] addr in
+                        self?.budget.release(address: addr)
+                    },
+                    controlHandlers: self.makeControlHandlers(),
+                    controlRegistry: self.controlRegistry,
+                    bulkArbiter: self.bulkArbiter
+                )
+                self.apply(options: self.qrPanelOptions, to: session)
                 self.connections[key] = connection
-                self.sessions[key] = InboundSession()
+                self.sessions[key] = session
+                self.receiverIDs[key] = UUID().uuidString
                 self.startReceiving(connection)
-                
             case .failed(let error):
                 print("Connection failed: \(error)")
-                self.drop(connection)
-                
+                connection.cancel()
+                self.drop(connection, reason: .closed)
             case .cancelled:
-                self.drop(connection)
-                
+                self.drop(connection, reason: .closed)
             default:
                 break
             }
         }
-        
         connection.start(queue: queue)
     }
-    
+
     private func startReceiving(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak connection] data, _, isComplete, error in
+        connection.receive(
+            minimumIncompleteLength: 1,
+            maximumLength: 65536
+        ) { [weak self, weak connection] data, _, isComplete, error in
             guard let self = self, let connection = connection else { return }
-            
             if let data = data, !data.isEmpty {
                 self.handleReceivedData(data, on: connection)
             }
-            
             if let error = error {
                 print("Receive error: \(error)")
                 connection.cancel()
                 return
             }
-            
-            if !isComplete {
-                self.startReceiving(connection)
+            if isComplete {
+                connection.cancel()
+                return
             }
+            self.startReceiving(connection)
         }
     }
-    
-    private func drop(_ connection: NWConnection) {
+
+    private func drop(_ connection: NWConnection, reason: ReceiverDisconnectReason) {
         let key = ObjectIdentifier(connection)
+        let wasReady = sessions[key]?.isReady == true
+        let receiverID = receiverIDs[key]
+        let deviceId = sessions[key]?.deviceId
+        let effective: ReceiverDisconnectReason =
+            timedOutKeys.contains(key) ? .timedOut : reason
         connections.removeValue(forKey: key)
-        sessions.removeValue(forKey: key)
+        if let session = sessions.removeValue(forKey: key) {
+            policy.clearPending(session: session.sessionToken)
+            session.transportDidClose()
+        }
+        receiverIDs.removeValue(forKey: key)
+        pendingSendStarted.removeValue(forKey: key)
+        timedOutKeys.remove(key)
+        if wasReady, let receiverID {
+            let callback = onReceiverDisconnected
+            DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
+        }
+        notifyDeviceList()
     }
-    
+
     private func handleReceivedData(_ data: Data, on connection: NWConnection) {
         let key = ObjectIdentifier(connection)
         guard let session = sessions[key] else { return }
-        let result = session.receive(data)
-        if let reply = result.reply {
-            connection.send(content: reply, completion: .contentProcessed { error in
+        // Live panel toggles must win at QR_PROOF / approval time (FR-088).
+        apply(options: qrPanelOptions, to: session)
+        let becameReady = !session.isReady
+        let result = session.receive(data, now: monotonic())
+        applyOutput(result, key: key, connection: connection, becameReady: becameReady)
+        if result.closeConnection {
+            emitPromotedIncomingPromptIfNeeded()
+        }
+    }
+
+    private func applyOutput(
+        _ result: HostSessionOutput,
+        key: ObjectIdentifier,
+        connection: NWConnection,
+        becameReady: Bool = false
+    ) {
+        let session = sessions[key]
+        for (index, frame) in result.framesToSend.enumerated() {
+            let token = result.completions[index]
+            connection.send(content: frame, completion: .contentProcessed { [weak self, weak connection] error in
                 if let error = error {
-                    print("Handshake send error: \(error)")
+                    print("Send error: \(error)")
+                    connection?.cancel()
+                    if let self, let connection {
+                        self.queue.async { self.drop(connection, reason: .closed) }
+                    }
+                } else if let token, let self, let connection {
+                    self.queue.async { self.confirmSend(token: token, on: connection) }
                 }
             })
         }
-        if let negotiated = result.negotiated {
-            onNegotiated?(negotiated.0, negotiated.1)
+        for event in result.events {
+            switch event {
+            case .authenticated(
+                let hello, let reply, _, let deviceId, _, _, let trigger
+            ):
+                refreshTrustedCache()
+                let negotiatedCallback = onNegotiated
+                let autoStart = onAutoStart
+                let startStreaming = session?.startStreamingImmediately
+                    ?? qrPanelOptions.startStreamingImmediately
+                let negotiatedDeviceId = deviceId.isEmpty ? nil : deviceId
+                DispatchQueue.main.async {
+                    negotiatedCallback?(hello, reply, negotiatedDeviceId)
+                    autoStart?(trigger, startStreaming)
+                }
+                if case .ack = reply,
+                   becameReady || (session?.isReady == true),
+                   let receiverID = receiverIDs[key],
+                   let deviceId = session?.deviceId {
+                    let readyCount = self.sessions.values.filter(\.canReceiveVideo).count
+                    if readyCount > DisplayModePolicy.maxReadyReceivers {
+                        let herr = AuthFrames.encodeHerr(
+                            version: Handshake.version,
+                            code: .tooManyReceivers
+                        )
+                        connection.send(
+                            content: herr,
+                            completion: .contentProcessed { _ in }
+                        )
+                        let cap = onReadyReceiverCapExceeded
+                        DispatchQueue.main.async { cap?(deviceId) }
+                        connection.cancel()
+                    } else {
+                        if let modeFrame = session?.sealedDisplayModeNotify() {
+                            connection.send(
+                                content: modeFrame,
+                                completion: .contentProcessed { _ in }
+                            )
+                        }
+                        let ready = onReceiverReady
+                        let helloCopy = hello
+                        DispatchQueue.main.async {
+                            ready?(receiverID, deviceId, helloCopy)
+                        }
+                    }
+                }
+                notifyDeviceList()
+            case .needsIncomingPrompt(
+                let deviceId, let name, let address, let transport, let deadline, let queued
+            ):
+                lastEmittedIncomingPromptKey = key
+                let request = IncomingPromptRequest(
+                    deviceId: deviceId,
+                    name: name,
+                    address: address,
+                    transport: transport,
+                    deadlineNanos: deadline,
+                    queuedCount: queued,
+                    sessionKey: key
+                )
+                let callback = onIncomingPrompt
+                DispatchQueue.main.async { callback?(request) }
+                notifyDeviceList()
+            case .needsPairingPanel(
+                let deviceId, let name, let address, let transport, _, let deadline
+            ):
+                let request = PairingPanelRequest(
+                    deviceId: deviceId,
+                    name: name,
+                    address: address,
+                    transport: transport,
+                    deadlineNanos: deadline,
+                    sessionKey: key
+                )
+                let callback = onPairingRequest
+                DispatchQueue.main.async { callback?(request) }
+                notifyDeviceList()
+            case .permissionChanged:
+                refreshTrustedCache()
+                notifyDeviceList()
+            case .shouldReleaseMouse:
+                // Order after queued touches: drain injectQueue first, then main.
+                let release = onReleaseMouse
+                injectQueue.async {
+                    DispatchQueue.main.async { release?() }
+                }
+            case .securityLog(let message):
+                DuetooLog.log(message)
+            case .closed:
+                notifyDeviceList()
+            case .controlStateChanged(let state):
+                DuetooLog.log("control channel \(state)")
+            }
         }
         if !result.touches.isEmpty {
             moves.add(result.touches)
+            let touch = onTouchEvent
+            let deviceId = session?.deviceId
             injectQueue.async { [weak self] in
                 guard let self = self else { return }
-                for event in self.moves.drain() {
-                    self.onTouchEvent?(event)
+                let events = self.moves.drain()
+                DispatchQueue.main.async {
+                    for event in events { touch?(event, deviceId) }
                 }
             }
         }
+        if result.closeConnection {
+            connection.cancel()
+        }
     }
-    
-    func broadcast(videoData: Data) {
-        // Frame format: Magic (4 bytes) | Size (4 bytes) | Data
-        var packet = Data()
-        
-        // Magic number to identify video frames
-        let magic: UInt32 = 0x56494446 // "VIDF"
-        withUnsafeBytes(of: magic.bigEndian) { packet.append(contentsOf: $0) }
-        
-        // Frame size
-        let size = UInt32(videoData.count)
-        withUnsafeBytes(of: size.bigEndian) { packet.append(contentsOf: $0) }
-        
-        // Frame data
-        packet.append(videoData)
-        
-        // Send to all connected clients
-        connections.values.forEach { connection in
+
+    private func broadcastOnQueue(_ videoData: Data, onlyDeviceIds: Set<Data>?) {
+        let now = monotonic()
+        for (key, connection) in Array(connections) {
+            guard let session = sessions[key], session.canReceiveVideo else {
+                continue
+            }
+            if let onlyDeviceIds {
+                guard let deviceId = session.deviceId,
+                      onlyDeviceIds.contains(deviceId) else {
+                    continue
+                }
+            }
+            // Spec 015 / FR-013: seal per session key (never fan-out one blob).
+            let encoded = session.encodeVideo(videoData)
+            let packet: Data
+            switch encoded {
+            case .sealed(let data):
+                packet = data
+            case .dropAndRequestKeyframe:
+                onRequestKeyframe?(session.deviceId)
+                continue
+            case .unavailable:
+                continue
+            }
+            if let started = pendingSendStarted[key],
+               sendWatchdog.isTimedOut(startedAt: started, now: now) {
+                cancelForSendTimeout(key: key, connection: connection)
+                continue
+            }
+            if pendingSendStarted[key] == nil {
+                pendingSendStarted[key] = now
+            }
+            let videoToken = session.trackVideoSend(bytes: packet.count)
             connection.send(
                 content: packet,
-                completion: .contentProcessed { error in
-                    if let error = error {
-                        print("Send error: \(error)")
+                completion: .contentProcessed { [weak self, weak connection] error in
+                    guard let self = self else { return }
+                    self.queue.async {
+                        guard let connection = connection else { return }
+                        let key = ObjectIdentifier(connection)
+                        self.pendingSendStarted.removeValue(forKey: key)
+                        if error != nil {
+                            print("Send error: \(String(describing: error))")
+                            connection.cancel()
+                        } else {
+                            self.confirmSend(token: videoToken, on: connection)
+                        }
                     }
                 }
             )
         }
     }
-    
-    private func startReverseRefresh() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now(), repeating: 2)
-        timer.setEventHandler { [weak self] in
-            self?.setupUSBForwarding()
+
+    /// Feeds a confirmed send back into the session's accounting and releases held bulk.
+    private func confirmSend(token: UInt64, on connection: NWConnection) {
+        let key = ObjectIdentifier(connection)
+        guard let session = sessions[key] else { return }
+        let out = session.sendDidComplete(token: token)
+        if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
+            applyOutput(out, key: key, connection: connection)
         }
-        reverseTimer = timer
+    }
+
+    private func startSendWatchdog() {
+        watchdogTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in self?.checkPendingSends() }
+        watchdogTimer = timer
         timer.resume()
     }
 
-    private func setupUSBForwarding() {
-        if reverseTask?.isRunning == true { return }
-        let candidates = [
-            NSHomeDirectory() + "/Library/Android/sdk/platform-tools/adb",
-            "/opt/homebrew/bin/adb",
-            "/usr/local/bin/adb"
-        ]
-        guard let adbPath = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-            return
+    private func startTickTimer() {
+        tickTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 1)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = self.monotonic()
+            var promoted = false
+            for (key, session) in Array(self.sessions) {
+                guard let connection = self.connections[key] else { continue }
+                let out = session.tick(now: now)
+                if !out.framesToSend.isEmpty || out.closeConnection || !out.events.isEmpty {
+                    self.applyOutput(out, key: key, connection: connection)
+                    if out.closeConnection { promoted = true }
+                }
+            }
+            if promoted {
+                self.emitPromotedIncomingPromptIfNeeded()
+            }
+            _ = self.policy.windowSnapshot(now: now)
         }
-        let task = Process()
-        task.executableURL = URL(fileURLWithPath: adbPath)
-        task.arguments = ["reverse", "tcp:\(port)", "tcp:\(port)"]
-        do {
-            try task.run()
-            reverseTask = task
-        } catch {
-            print("Could not setup USB forwarding: \(error)")
+        tickTimer = timer
+        timer.resume()
+    }
+
+    private func checkPendingSends() {
+        let now = monotonic()
+        for (key, started) in pendingSendStarted {
+            guard sendWatchdog.isTimedOut(startedAt: started, now: now),
+                  let connection = connections[key] else { continue }
+            cancelForSendTimeout(key: key, connection: connection)
         }
     }
+
+    private func cancelForSendTimeout(key: ObjectIdentifier, connection: NWConnection) {
+        print("Send ack watchdog timed out; dropping connection")
+        timedOutKeys.insert(key)
+        pendingSendStarted.removeValue(forKey: key)
+        connection.cancel()
+    }
+
+    private func notifyDeviceList() {
+        let callback = onDeviceListChanged
+        DispatchQueue.main.async { callback?() }
+    }
+
+    private func endpointAddress(_ endpoint: NWEndpoint) -> String {
+        if case .hostPort(let host, _) = endpoint {
+            return "\(host)"
+        }
+        return "\(endpoint)"
+    }
 }
+
+extension HostSupport {
+    static func computerName() -> String {
+        Host.current().localizedName ?? "Mac"
+    }
+}
+
+extension NetworkServer {
+    /// Spec 017 — `_duetoo._tcp` instance name + TXT (`dn`, `id`, `v`).
+    static func makeBonjourService(
+        computerName: String,
+        hostPub: Data,
+        crypto: PairingCryptoProvider
+    ) -> NWListener.Service {
+        let instance = DiscoveryTxt.sanitizeInstanceName(computerName)
+        let fp = PairingCrypto.hostFingerprint(crypto: crypto, hostPub: hostPub)
+        let txtMap = DiscoveryTxt.encode(
+            displayName: computerName,
+            hostIdHex: DiscoveryTxt.hostIdHex(fingerprint: fp)
+        )
+        var txt = NWTXTRecord()
+        for (key, value) in txtMap {
+            txt[key] = value
+        }
+        return NWListener.Service(
+            name: instance,
+            type: "_duetoo._tcp",
+            txtRecord: txt
+        )
+    }
+}
+// swiftlint:enable file_length type_body_length function_body_length cyclomatic_complexity
