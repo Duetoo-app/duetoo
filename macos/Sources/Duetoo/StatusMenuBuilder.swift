@@ -244,6 +244,8 @@ enum StatusMenuBuilder {
             case .setControl: title = "Allow control"
             case .setMirror: title = "Mirror"
             case .setExtend: title = "Extend"
+            case .setClipboardMode(let mode):
+                title = "Clipboard: \(mode.label)"
             case .disconnect: title = "Disconnect"
             case .forget: title = "Forget Device…"
             case .enterCode: title = "Enter Code…"

@@ -6,13 +6,18 @@ import com.dutoo.dutoo.protocol.ClientAuthTimeoutPolicy
 import com.dutoo.dutoo.protocol.ControlMessage
 import com.dutoo.dutoo.protocol.ControlSendResult
 import com.dutoo.dutoo.protocol.ControlUnavailable
-import com.dutoo.dutoo.protocol.DebugControl
+import com.dutoo.dutoo.protocol.ClipboardConsentStore
+import com.dutoo.dutoo.protocol.ClipboardControl
+import com.dutoo.dutoo.protocol.ClipboardIndicatorEvent
+import com.dutoo.dutoo.protocol.ControlCapabilityHandler
+import com.dutoo.dutoo.protocol.ControlPolicyRegistry
 import com.dutoo.dutoo.protocol.DeviceKeyStore
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.HostEventDispatcher
 import com.dutoo.dutoo.protocol.HostEventSink
 import com.dutoo.dutoo.protocol.HostPinStore
 import com.dutoo.dutoo.protocol.HostStreamParser
+import com.dutoo.dutoo.protocol.InMemoryClipboardConsentStore
 import com.dutoo.dutoo.protocol.PairingUiState
 import com.dutoo.dutoo.protocol.PermissionPolicy
 import com.dutoo.dutoo.protocol.QrPairingPayload
@@ -35,7 +40,11 @@ class NetworkClient(
     private val deviceKeys: DeviceKeyStore,
     private val hostPins: HostPinStore,
     private val deviceName: String,
-    private val scannedQr: QrPairingPayload? = null
+    private val scannedQr: QrPairingPayload? = null,
+    private val clipboardConsent: ClipboardConsentStore = InMemoryClipboardConsentStore(),
+    private val onClipboardIndicate: (ClipboardIndicatorEvent) -> Unit = {},
+    private val onClipboardPrompt: (ByteArray) -> Unit = {},
+    private val clipboardPort: AndroidClipboardPort? = null
 ) {
     /** Expose store types for production-path assertions. */
     val deviceKeyStoreType: Class<out DeviceKeyStore> get() = deviceKeys.javaClass
@@ -97,14 +106,15 @@ class NetworkClient(
             outputStream = output
         }
 
+        val (handlers, registry) = makeControlSetup()
         val machine = ClientAuthMachine(
             keys = deviceKeys,
             pins = hostPins,
             deviceName = deviceName,
             hostAddress = host,
             scannedQr = scannedQr,
-            controlHandlers = DebugControl.handlers(),
-            controlRegistry = DebugControl.registry()
+            controlHandlers = handlers,
+            controlRegistry = registry
         )
         auth = machine
         val start = machine.start(hello.copy(version = 3))
@@ -246,6 +256,25 @@ class NetworkClient(
         inputStream = null
         outputStream = null
         auth?.onTransportClosed()
+    }
+
+    private fun makeControlSetup(): Pair<List<ControlCapabilityHandler>, ControlPolicyRegistry> {
+        val port = clipboardPort
+        return ClipboardControl.install(
+            consent = clipboardConsent,
+            isPinned = { id -> hostPins.lookup(id) != null },
+            onIndicate = onClipboardIndicate,
+            onPromptNeeded = onClipboardPrompt,
+            onApply = { hostId, apply ->
+                val ok = port?.writeText(apply.text, apply.clipId, apply.sensitive) ?: false
+                ClipboardControl.sharedHandler?.applyWriteResult(
+                    hostId,
+                    ok,
+                    apply.clipId,
+                    apply.text
+                )
+            }
+        )
     }
 
     private fun parseHostPort(): Pair<String, Int> {

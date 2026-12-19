@@ -695,6 +695,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in
                 self.applyDisplayMode(deviceId: command.deviceId, mode: .extend)
             }
+        case .setClipboardMode(let mode):
+            networkServer?.setClipboardMode(deviceId: command.deviceId, mode: mode)
         case .disconnect:
             networkServer?.disconnectDevice(deviceId: command.deviceId)
             touchInjector?.releaseIfDragging()
