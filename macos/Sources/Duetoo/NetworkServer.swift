@@ -435,7 +435,49 @@ class NetworkServer {
         onQueue {
             _ = self.clipboardHub.setPaused(paused)
             self.clipboardPoller?.sync()
+            self.notifyDeviceList()
         }
+    }
+
+    func clipboardMode(for deviceId: Data) -> ClipboardMode {
+        var mode: ClipboardMode = .off
+        onQueue {
+            if let attached = self.clipboardHub.devices[deviceId] {
+                mode = attached.mode
+            } else if let record = try? self.store.get(deviceId: deviceId) {
+                mode = self.clipboardConsent.mode(
+                    for: deviceId,
+                    record: record
+                )
+            }
+        }
+        return mode
+    }
+
+    func isClipboardPaused() -> Bool {
+        var paused = false
+        onQueue { paused = self.clipboardHub.paused }
+        return paused
+    }
+
+    func isNotificationsEnabled(for deviceId: Data) -> Bool {
+        var enabled = false
+        onQueue {
+            let record = try? self.store.get(deviceId: deviceId)
+            enabled = self.notificationPreferences.consent(
+                for: deviceId,
+                record: record
+            ) == .on
+        }
+        return enabled
+    }
+
+    func notificationPreviewMode(for deviceId: Data) -> NotificationPreviewMode {
+        var mode: NotificationPreviewMode = .always
+        onQueue {
+            mode = self.notificationPreferences.previewMode(for: deviceId)
+        }
+        return mode
     }
 
     private func dispatchClipboardEvents(_ events: [ClipboardHubEvent]) {

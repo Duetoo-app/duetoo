@@ -41,6 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var incomingPrompt: IncomingRequestPromptController?
     private var incomingFilePrompt: IncomingFilePromptController?
     private var fileDropPanel: FileDropPanelController?
+    private var controlCenterController: ControlCenterWindowController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
     private var incomingRequestsPaused: Bool {
@@ -187,9 +188,61 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 deviceAction: #selector(deviceMenuAction(_:)),
                 toggleLatencyProbe: #selector(toggleLatencyProbe),
                 setQualityPreset: #selector(setQualityPreset(_:)),
-                showFileDrop: #selector(showFileDrop)
+                showFileDrop: #selector(showFileDrop),
+                openControlCenter: #selector(openControlCenter)
             )
         )
+        Task { @MainActor [weak self] in
+            self?.controlCenterController?.refresh()
+        }
+    }
+
+    @MainActor
+    @objc func openControlCenter() {
+        if controlCenterController == nil {
+            controlCenterController = ControlCenterWindowController(appDelegate: self)
+        }
+        controlCenterController?.present()
+    }
+
+    var isIncomingRequestsPaused: Bool { incomingRequestsPaused }
+
+    func setIncomingRequestsPausedFromUI(_ paused: Bool) {
+        incomingRequestsPaused = paused
+        networkServer?.setIncomingPaused(paused)
+        updateMenu()
+    }
+
+    func setQualityPresetFromUI(_ preset: QualityPreset) {
+        qualityPreset = preset
+        preset.persist()
+        updateMenu()
+        DuetooLog.log(
+            "Quality preset → \(preset.rawValue) (applies on next stream start)"
+        )
+    }
+
+    func applyDisplayModeFromUI(deviceId: Data, mode: DisplayMode) {
+        Task { @MainActor in
+            self.applyDisplayMode(deviceId: deviceId, mode: mode)
+        }
+    }
+
+    func startStreamingFromUI() { startStreamingMatched() }
+    func stopStreamingFromUI() { stopStreaming() }
+    func pairNewDeviceFromUI() { pairNewDevice() }
+    func showQRCodeFromUI() { showQRCode() }
+    func showAboutFromUI() { showAbout() }
+    func quitFromUI() { quit() }
+    func toggleLatencyProbeFromUI() { toggleLatencyProbe() }
+
+    func performDeviceActionFromUI(deviceId: Data, action: DeviceRowAction) {
+        let item = NSMenuItem()
+        item.representedObject = DeviceMenuCommand(
+            deviceId: deviceId,
+            action: action
+        )
+        deviceMenuAction(item)
     }
 
     @objc private func showFileDrop() {
