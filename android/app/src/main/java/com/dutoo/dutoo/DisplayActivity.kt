@@ -471,6 +471,25 @@ class DisplayActivity : AppCompatActivity() {
             updateShareCastChip()
             return
         }
+        if (!com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.cast_control_prompt_title)
+                .setMessage(R.string.cast_control_prompt_message)
+                .setPositiveButton(R.string.cast_control_open_settings) { _, _ ->
+                    startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    )
+                }
+                .setNegativeButton(R.string.cast_control_view_only) { _, _ ->
+                    startReverseCastFlow()
+                }
+                .show()
+            return
+        }
+        startReverseCastFlow()
+    }
+
+    private fun startReverseCastFlow() {
         val handler = ReverseCastControl.activeHandler
         if (handler != null && handler.negotiated != null) {
             handler.callbacks = ReverseCastHandler.Callbacks(

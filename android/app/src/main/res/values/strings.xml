@@ -72,6 +72,12 @@
     <!-- Spec 024 reverse cast -->
     <string name="cast_share_this_screen">Share this screen</string>
     <string name="cast_stop_sharing">Stop sharing</string>
+    <string name="accessibility_control_label">Duetoo Remote Control</string>
+    <string name="accessibility_control_description">Lets your trusted host computer click, scroll, type, and press Back/Home only while you are actively sharing this screen.</string>
+    <string name="cast_control_prompt_title">Enable touch &amp; keyboard control?</string>
+    <string name="cast_control_prompt_message">To click, scroll, and type from your host computer, turn on \"Duetoo Remote Control\" on the next screen. You can also share in View only mode.</string>
+    <string name="cast_control_open_settings">Open Accessibility Settings</string>
+    <string name="cast_control_view_only">Share View only</string>
     <string name="cast_sharing_chip">Sharing</string>
     <string name="cast_notification_channel_name">Screen sharing</string>
     <string name="cast_notification_title">Sharing this screen with %1$s</string>

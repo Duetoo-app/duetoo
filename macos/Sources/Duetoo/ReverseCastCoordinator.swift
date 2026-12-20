@@ -8,10 +8,22 @@ final class ReverseCastCoordinator {
     private var windows: [Data: CastViewerWindowController] = [:]
     private var decoders: [Data: CastVideoDecoder] = [:]
     private var deviceNames: [Data: String] = [:]
+    private var controlStates: [Data: CastControlState] = [:]
     private var suspended: Set<Data> = []
     private weak var handler: ReverseCastHandler?
     var onLocalVideoSuspend: ((Data, Bool) -> Void)?
     var onExcludingWindowsChanged: (() -> Void)?
+    var onPointerEvent: ((Data, CastPointerEvent) -> Void)?
+    var onKeyEvent: ((Data, CastKeyEvent) -> Void)?
+    var onNavAction: ((Data, CastNavAction) -> Void)?
+
+    func updateControlState(_ state: CastControlState, for deviceId: Data) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.controlStates[deviceId] = state
+            self.windows[deviceId]?.setControlState(state)
+        }
+    }
 
     func attach(handler: ReverseCastHandler) {
         self.handler = handler
@@ -121,6 +133,18 @@ final class ReverseCastCoordinator {
         let controller = CastViewerWindowController(deviceName: name)
         controller.onClose = { [weak self] in
             self?.handlerClose(deviceId)
+        }
+        controller.onPointerEvent = { [weak self] event in
+            self?.onPointerEvent?(deviceId, event)
+        }
+        controller.onKeyEvent = { [weak self] event in
+            self?.onKeyEvent?(deviceId, event)
+        }
+        controller.onNavAction = { [weak self] action in
+            self?.onNavAction?(deviceId, action)
+        }
+        if let state = controlStates[deviceId] {
+            controller.setControlState(state)
         }
         windows[deviceId] = controller
         decoders[deviceId] = CastVideoDecoder(

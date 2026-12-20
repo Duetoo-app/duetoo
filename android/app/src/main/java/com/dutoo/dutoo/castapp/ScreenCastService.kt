@@ -112,6 +112,7 @@ class ScreenCastService : Service() {
         if (controller.state == ReverseCastController.State.Starting) {
             dispatch(ReverseCastController.Event.EncoderReady)
         }
+        ReverseCastInputControl.setCastLive(true)
         return START_STICKY
     }
 
@@ -306,6 +307,7 @@ class ScreenCastService : Service() {
     }
 
     private fun stopSelfSafely() {
+        ReverseCastInputControl.setCastLive(false)
         releaseAll()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
