@@ -5,10 +5,15 @@ import Foundation
 /// Bridges ReverseCastHandler effects to viewer window / decoder / prompts.
 final class ReverseCastCoordinator {
     private let prompt = CastPromptPresenter()
+    private let adbBridge = AdbInputBridge()
     private var windows: [Data: CastViewerWindowController] = [:]
     private var decoders: [Data: CastVideoDecoder] = [:]
     private var deviceNames: [Data: String] = [:]
     private var controlStates: [Data: CastControlState] = [:]
+    private var streamSizes: [Data: (width: Int, height: Int)] = [:]
+    private var activeRoutes: [Data: EnhancedInputRoute] = [:]
+    private var dismissedBanners: Set<Data> = []
+    private var currentAdbSerial: String?
     private var suspended: Set<Data> = []
     private weak var handler: ReverseCastHandler?
     var onLocalVideoSuspend: ((Data, Bool) -> Void)?
@@ -17,11 +22,23 @@ final class ReverseCastCoordinator {
     var onKeyEvent: ((Data, CastKeyEvent) -> Void)?
     var onNavAction: ((Data, CastNavAction) -> Void)?
 
+    init() {
+        adbBridge.onSerialChanged = { [weak self] serial in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.currentAdbSerial = serial
+                for deviceId in self.windows.keys {
+                    self.recomputeInputMode(for: deviceId)
+                }
+            }
+        }
+    }
+
     func updateControlState(_ state: CastControlState, for deviceId: Data) {
-        DispatchQueue.main.async { [weak self] in
+        Task { @MainActor [weak self] in
             guard let self else { return }
             self.controlStates[deviceId] = state
-            self.windows[deviceId]?.setControlState(state)
+            self.recomputeInputMode(for: deviceId)
         }
     }
 
@@ -72,6 +89,7 @@ final class ReverseCastCoordinator {
                 openWindow(for: deviceId)
             case .updateWindow(let config):
                 let window = windows[deviceId] ?? openWindow(for: deviceId)
+                streamSizes[deviceId] = (Int(config.width), Int(config.height))
                 window.setStatus("Live")
                 window.applyLayout(
                     streamWidth: Int(config.width),
@@ -135,18 +153,27 @@ final class ReverseCastCoordinator {
             self?.handlerClose(deviceId)
         }
         controller.onPointerEvent = { [weak self] event in
-            self?.onPointerEvent?(deviceId, event)
+            self?.dispatchPointer(event, deviceId: deviceId)
         }
         controller.onKeyEvent = { [weak self] event in
-            self?.onKeyEvent?(deviceId, event)
+            self?.dispatchKey(event, deviceId: deviceId)
         }
         controller.onNavAction = { [weak self] action in
-            self?.onNavAction?(deviceId, action)
+            self?.dispatchNav(action, deviceId: deviceId)
         }
-        if let state = controlStates[deviceId] {
-            controller.setControlState(state)
+        controller.onEnableEnhanced = { [weak self] in
+            guard let self else { return }
+            self.adbBridge.setOptedIn(true, for: deviceId)
+            self.recomputeInputMode(for: deviceId)
+        }
+        controller.onDismissEnhanced = { [weak self] in
+            guard let self else { return }
+            self.dismissedBanners.insert(deviceId)
+            self.recomputeInputMode(for: deviceId)
         }
         windows[deviceId] = controller
+        recomputeInputMode(for: deviceId)
+        adbBridge.startMonitoring()
         decoders[deviceId] = CastVideoDecoder(
             layer: controller.sampleBufferLayer
         )
@@ -162,7 +189,70 @@ final class ReverseCastCoordinator {
         windows[deviceId]?.close()
         windows.removeValue(forKey: deviceId)
         decoders.removeValue(forKey: deviceId)
+        streamSizes.removeValue(forKey: deviceId)
+        activeRoutes.removeValue(forKey: deviceId)
+        if windows.isEmpty {
+            adbBridge.stopMonitoring()
+        }
         onExcludingWindowsChanged?()
+    }
+
+    @MainActor
+    private func recomputeInputMode(for deviceId: Data) {
+        let standard = controlStates[deviceId]
+            ?? CastControlState(mode: .off, reason: .castInactive)
+        let decision = EnhancedInputModePolicy.evaluate(
+            standardState: standard,
+            adbSerial: currentAdbSerial,
+            enhancedOptIn: adbBridge.isOptedIn(for: deviceId),
+            bannerDismissed: dismissedBanners.contains(deviceId)
+        )
+        activeRoutes[deviceId] = decision.route
+        windows[deviceId]?.setControlState(
+            CastControlState(mode: decision.effectiveMode, reason: standard.reason)
+        )
+        windows[deviceId]?.setEnhancedOfferVisible(decision.showOfferBanner)
+    }
+
+    private func dispatchPointer(_ event: CastPointerEvent, deviceId: Data) {
+        switch activeRoutes[deviceId] ?? .none {
+        case .enhancedAdb(let serial):
+            let size = streamSizes[deviceId] ?? (1080, 1920)
+            adbBridge.sendPointer(
+                event,
+                serial: serial,
+                screenWidth: size.width,
+                screenHeight: size.height
+            )
+        case .standardWire:
+            onPointerEvent?(deviceId, event)
+        case .none:
+            break
+        }
+    }
+
+    private func dispatchKey(_ event: CastKeyEvent, deviceId: Data) {
+        switch activeRoutes[deviceId] ?? .none {
+        case .enhancedAdb(let serial):
+            if !adbBridge.sendKey(event, serial: serial) {
+                onKeyEvent?(deviceId, event)
+            }
+        case .standardWire:
+            onKeyEvent?(deviceId, event)
+        case .none:
+            break
+        }
+    }
+
+    private func dispatchNav(_ action: CastNavAction, deviceId: Data) {
+        switch activeRoutes[deviceId] ?? .none {
+        case .enhancedAdb(let serial):
+            adbBridge.sendNav(action, serial: serial)
+        case .standardWire:
+            onNavAction?(deviceId, action)
+        case .none:
+            break
+        }
     }
 
     private func handlerClose(_ deviceId: Data) {

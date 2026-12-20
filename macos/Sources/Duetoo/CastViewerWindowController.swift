@@ -10,6 +10,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     private let statusLabel = NSTextField(labelWithString: "Waiting…")
     private let badgeLabel = NSTextField(labelWithString: "View only")
     private let navToolbar = NSStackView()
+    private let enhancedBanner = NSStackView()
     private var hostView: InteractiveLayerHostView?
     private var streamWidth: Double = 0
     private var streamHeight: Double = 0
@@ -20,6 +21,8 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     var onPointerEvent: ((CastPointerEvent) -> Void)?
     var onKeyEvent: ((CastKeyEvent) -> Void)?
     var onNavAction: ((CastNavAction) -> Void)?
+    var onEnableEnhanced: (() -> Void)?
+    var onDismissEnhanced: (() -> Void)?
 
     convenience init(deviceName: String) {
         let window = NSWindow(
@@ -64,6 +67,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(badgeLabel)
 
         setupNavToolbar(in: root)
+        setupEnhancedBanner(in: root)
 
         NSLayoutConstraint.activate([
             host.leadingAnchor.constraint(equalTo: root.leadingAnchor),
@@ -83,7 +87,9 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
                 equalTo: root.bottomAnchor, constant: -12
             ),
             navToolbar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            navToolbar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10)
+            navToolbar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
+            enhancedBanner.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            enhancedBanner.topAnchor.constraint(equalTo: root.topAnchor, constant: 10)
         ])
     }
 
@@ -125,6 +131,42 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func tapRecents() {
         onNavAction?(CastNavAction(action: .recents))
+    }
+
+    private func setupEnhancedBanner(in root: NSView) {
+        enhancedBanner.orientation = .horizontal
+        enhancedBanner.spacing = 8
+        enhancedBanner.edgeInsets = NSEdgeInsets(top: 5, left: 12, bottom: 5, right: 10)
+        enhancedBanner.translatesAutoresizingMaskIntoConstraints = false
+        enhancedBanner.wantsLayer = true
+        enhancedBanner.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.78).cgColor
+        enhancedBanner.layer?.cornerRadius = 12
+        enhancedBanner.isHidden = true
+
+        let label = NSTextField(labelWithString: "Developer Mode detected — faster control available")
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 12, weight: .regular)
+        let enableBtn = makeNavButton(title: "Enable", action: #selector(tapEnableEnhanced))
+        enableBtn.contentTintColor = .systemOrange
+        let closeBtn = makeNavButton(title: "✕", action: #selector(tapDismissEnhanced))
+        enhancedBanner.addArrangedSubview(label)
+        enhancedBanner.addArrangedSubview(enableBtn)
+        enhancedBanner.addArrangedSubview(closeBtn)
+        root.addSubview(enhancedBanner)
+    }
+
+    @objc private func tapEnableEnhanced() {
+        enhancedBanner.isHidden = true
+        onEnableEnhanced?()
+    }
+
+    @objc private func tapDismissEnhanced() {
+        enhancedBanner.isHidden = true
+        onDismissEnhanced?()
+    }
+
+    func setEnhancedOfferVisible(_ visible: Bool) {
+        enhancedBanner.isHidden = !visible
     }
 
     func setStatus(_ text: String) {
