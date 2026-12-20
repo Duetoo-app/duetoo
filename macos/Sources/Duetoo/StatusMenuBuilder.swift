@@ -21,6 +21,8 @@ struct StatusMenuActions {
     let toggleLatencyProbe: Selector?
     /// Spec 016 Decision 6 — quality preset (applies on next stream start).
     let setQualityPreset: Selector?
+    /// Spec 021 — opens the File Drop panel (nil hides item).
+    let showFileDrop: Selector?
 }
 
 struct StatusMenuModel {
@@ -53,6 +55,16 @@ enum StatusMenuBuilder {
         }
         appendQualityItems(menu, model: model, actions: actions)
         appendLatencyProbeItem(menu, model: model, actions: actions)
+        if let showFileDrop = actions.showFileDrop {
+            menu.addItem(NSMenuItem.separator())
+            menu.addItem(
+                NSMenuItem(
+                    title: "File Drop…",
+                    action: showFileDrop,
+                    keyEquivalent: ""
+                )
+            )
+        }
         menu.addItem(NSMenuItem.separator())
         appendDevices(
             menu,
@@ -232,6 +244,7 @@ enum StatusMenuBuilder {
         }
     }
 
+    // swiftlint:disable:next cyclomatic_complexity
     private static func deviceSubmenu(
         row: DeviceRow,
         actions: StatusMenuActions
@@ -244,6 +257,21 @@ enum StatusMenuBuilder {
             case .setControl: title = "Allow control"
             case .setMirror: title = "Mirror"
             case .setExtend: title = "Extend"
+            case .setClipboardMode(let mode):
+                title = "Clipboard: \(mode.label)"
+            case .setNotificationsOn:
+                title = "Show notifications from this device"
+            case .setNotificationsOff:
+                title = "Hide notifications from this device"
+            case .setNotificationPreview(let mode):
+                switch mode {
+                case .always: title = "Preview: Always"
+                case .hideContent: title = "Preview: Hide content"
+                case .appNameOnly: title = "Preview: App name only"
+                }
+            case .showMutedApps: title = "Muted apps…"
+            case .setFilesOn: title = "Files: On"
+            case .setFilesOff: title = "Files: Off"
             case .disconnect: title = "Disconnect"
             case .forget: title = "Forget Device…"
             case .enterCode: title = "Enter Code…"

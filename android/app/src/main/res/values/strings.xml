@@ -44,4 +44,40 @@
     <string name="saved_host_reconnect">Reconnect</string>
     <string name="saved_host_forget_confirm">Forget %1$s? You\'ll need to pair again next time.</string>
     <string name="saved_host_forgot">Forgot %1$s</string>
+    <string name="auto_connect_global">Auto-connect</string>
+    <string name="auto_connect_host">Connect automatically</string>
+    <string name="auto_connect_looking">Looking for %1$s…</string>
+    <string name="auto_connect_connecting">Connecting to %1$s…</string>
+    <string name="auto_connect_not_nearby">%1$s is not nearby</string>
+    <string name="auto_connect_paused">Paused. Tap Connect to resume.</string>
+    <string name="auto_connect_needs_pairing">%1$s needs to be paired again</string>
+    <string name="auto_connect_identity_mismatch">This is not the host you paired with</string>
+    <string name="auto_connect_reconnecting">Reconnecting…</string>
+    <string name="auto_connect_first_notice">This tablet will connect to %1$s automatically. You can turn this off in Saved hosts.</string>
+    <string name="auto_connect_cancel">Cancel</string>
+    <string name="send_file">Send file</string>
+    <string name="file_offer_title">Incoming file</string>
+    <string name="file_offer_message">%1$s wants to send %2$s (%3$d file(s), %4$s)</string>
+    <string name="file_offer_risky_message">%1$s wants to send %2$s (%3$d file(s), %4$s). This looks like an executable — only accept if you trust the sender.</string>
+    <string name="file_offer_accept">Accept</string>
+    <string name="file_offer_decline">Decline</string>
+    <string name="file_send_waiting">Waiting for the host…</string>
+    <string name="file_send_failed">Could not send the file</string>
+    <string name="file_send_unavailable">File transfer is not available on this session</string>
+    <string name="file_size_bytes">%1$d B</string>
+    <string name="file_size_kb">%1$.1f KB</string>
+    <string name="file_size_mb">%1$.1f MB</string>
+    <string name="file_size_gb">%1$.1f GB</string>
+
+    <!-- Spec 024 reverse cast -->
+    <string name="cast_share_this_screen">Share this screen</string>
+    <string name="cast_stop_sharing">Stop sharing</string>
+    <string name="cast_sharing_chip">Sharing</string>
+    <string name="cast_notification_channel_name">Screen sharing</string>
+    <string name="cast_notification_title">Sharing this screen with %1$s</string>
+    <string name="cast_notification_text">Sharing screen</string>
+    <string name="cast_notification_text_paused">Paused</string>
+    <string name="cast_notification_action_stop">Stop</string>
+    <string name="cast_notification_action_pause">Pause</string>
+    <string name="cast_notification_action_resume">Resume</string>
 </resources>

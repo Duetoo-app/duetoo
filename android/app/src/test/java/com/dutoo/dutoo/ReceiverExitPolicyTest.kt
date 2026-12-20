@@ -57,4 +57,33 @@ class ReceiverExitPolicyTest {
             )
         )
     }
+
+    @Test
+    fun castActiveHelperMatchesCastLease() {
+        assertTrue(ReceiverExitPolicy.castActive(setOf(SessionLeaseKind.CAST)))
+        assertFalse(ReceiverExitPolicy.castActive(emptySet()))
+        assertFalse(
+            ReceiverExitPolicy.castActive(setOf(SessionLeaseKind.TRANSFER))
+        )
+    }
+
+    @Test
+    fun destroyWithCastActiveKeepsSessionDocumentedForT24_18() {
+        // Spec 024 / T-24-18: destroy+finish while castActive must not
+        // close the socket. SessionHolder already models this as a CAST
+        // lease; castActive is the documented synonym for that check.
+        val dismissed = ReceiverExitPolicy.uiDismissed(
+            isFinishing = true,
+            isTaskRemoved = false
+        )
+        val leases = setOf(SessionLeaseKind.CAST)
+        assertTrue(ReceiverExitPolicy.castActive(leases))
+        assertFalse(
+            SessionLeasePolicy.shouldClose(
+                leases = leases,
+                observerAttached = false,
+                uiDismissed = dismissed
+            )
+        )
+    }
 }

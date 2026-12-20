@@ -2,6 +2,8 @@ package com.dutoo.dutoo.protocol
 
 import android.content.Context
 import android.os.Build
+import com.dutoo.dutoo.AndroidClipboardPort
+import com.dutoo.dutoo.AppHostTrust
 import com.dutoo.dutoo.NetworkClient
 
 /**
@@ -11,6 +13,9 @@ import com.dutoo.dutoo.NetworkClient
  * [KeystoreDeviceKeyStore] defers StrongBox/Keystore keygen until first use, so
  * constructing on the main thread is cheap; prefer building the client on
  * Dispatchers.IO before connect so ensureKey runs off the UI thread.
+ *
+ * Lists REVERSE_CAST (`0x0030`) in CAPS via [NetworkClient] control setup when
+ * [com.dutoo.dutoo.castapp.EncoderProbe] finds a hardware encoder on API ≥ 29.
  */
 object NetworkClients {
     data class StoreTypes(
@@ -27,7 +32,8 @@ object NetworkClients {
     fun production(
         hostAndPort: String,
         context: Context,
-        scannedQr: QrPairingPayload? = null
+        scannedQr: QrPairingPayload? = null,
+        authIntent: AuthIntent = AuthIntent.Manual
     ): NetworkClient {
         val types = productionStoreTypes()
         require(types.deviceKeyStore == KeystoreDeviceKeyStore::class.java) {
@@ -42,12 +48,17 @@ object NetworkClients {
         require(types.hostPinStore != InMemoryHostPinStore::class.java) {
             "production path must never use InMemoryHostPinStore"
         }
+        val app = context.applicationContext
         return NetworkClient(
             hostAndPort = hostAndPort,
-            deviceKeys = KeystoreDeviceKeyStore(context.applicationContext),
-            hostPins = PrefsHostPinStore(context.applicationContext),
+            deviceKeys = KeystoreDeviceKeyStore(app),
+            hostPins = PrefsHostPinStore(app),
             deviceName = DeviceNameSanitizer.sanitize(Build.MODEL),
-            scannedQr = scannedQr
+            scannedQr = scannedQr,
+            authIntent = authIntent,
+            hostTrust = AppHostTrust.broadcaster,
+            clipboardConsent = PrefsClipboardConsentStore(app),
+            clipboardPort = AndroidClipboardPort(app)
         )
     }
 }

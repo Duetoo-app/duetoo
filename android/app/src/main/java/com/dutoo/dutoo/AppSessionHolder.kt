@@ -34,7 +34,8 @@ object AppSessionHolder {
                     NetworkClients.production(
                         endpoint.hostAndPort,
                         appContext,
-                        scannedQr = endpoint.qrUri?.let { QrPairingPayload.parse(it).getOrNull() }
+                        scannedQr = endpoint.qrUri?.let { QrPairingPayload.parse(it).getOrNull() },
+                        authIntent = endpoint.authIntent
                     )
                 )
             },
@@ -63,4 +64,8 @@ private class NetworkClientTransport(private val client: NetworkClient) : Sessio
     override fun disconnect() = client.disconnect()
 
     override fun writeTouch(event: TouchEvent) = client.writeTouch(event)
+
+    override fun offerFiles(
+        files: List<Triple<com.dutoo.dutoo.protocol.FileSource, String, String>>
+    ): Boolean = client.offerFiles(files)
 }

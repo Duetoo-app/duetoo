@@ -137,6 +137,15 @@ class SessionHolder(
         synchronized(writeLock) { target.writeTouch(event) }
     }
 
+    /** Spec 021 — offer local files when file-transfer is negotiated and streaming. */
+    fun offerFiles(
+        files: List<Triple<com.dutoo.dutoo.protocol.FileSource, String, String>>
+    ): Boolean {
+        val target = transport
+        if (target == null || state !is SessionState.Streaming) return false
+        return synchronized(writeLock) { target.offerFiles(files) }
+    }
+
     private suspend fun run(runGeneration: Int, endpoint: SessionEndpoint, hello: HelloMessage) {
         val created = try {
             transportFactory.create(endpoint)

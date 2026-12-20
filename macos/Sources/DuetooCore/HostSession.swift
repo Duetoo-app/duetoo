@@ -160,6 +160,8 @@ public final class HostSession {
     public let linkAccounting = SendAccountingLedger()
     /// Spec 029: present only when the client's HELLO carried the control sentinel.
     public private(set) var controlDispatcher: ControlDispatcher?
+    /// Spec 020 S3: last time this session produced outbound bytes (monotonic).
+    private var lastOutboundNanos: UInt64?
 
     private enum NextDaut: Equatable {
         case frame(AuthFrames.Frame)
@@ -549,10 +551,55 @@ public final class HostSession {
 
     public func tick(now: UInt64) -> HostSessionOutput {
         var output = tickTimeout(now: now)
-        guard state == .streaming, let controlDispatcher else { return output }
-        controlDispatcher.tick()
+        if state == .streaming, let controlDispatcher {
+            controlDispatcher.tick()
+            output.merge(pumpFileTransfer(dispatcher: controlDispatcher))
+            output.merge(pumpControl())
+        }
+        if HostKeepAlivePolicy.shouldSend(
+            streaming: state == .streaming,
+            cryptoReady: sessionCrypto != nil,
+            lastOutboundNanos: lastOutboundNanos,
+            now: now
+        ), let keepalive = sealedDisplayModeNotify() {
+            output.framesToSend.append(keepalive)
+        }
+        if !output.framesToSend.isEmpty {
+            noteOutbound(now: now)
+        }
+        return output
+    }
+
+    /// Records that bytes left this session (video, control, or keepalive).
+    public func noteOutbound(now: UInt64) {
+        lastOutboundNanos = now
+    }
+
+    /// Drive Spec 021 sender/receiver clocks (consent flush, DATA, timeouts).
+    public func pumpFileTransfer() -> HostSessionOutput {
+        guard state == .streaming, let controlDispatcher else { return .empty }
+        var output = pumpFileTransfer(dispatcher: controlDispatcher)
         output.merge(pumpControl())
         return output
+    }
+
+    /// Seals and returns any pending control frames queued asynchronously by handlers.
+    public func flushControl() -> HostSessionOutput {
+        guard state == .streaming else { return .empty }
+        return pumpControl()
+    }
+
+    private func pumpFileTransfer(
+        dispatcher: ControlDispatcher
+    ) -> HostSessionOutput {
+        guard let handler = dispatcher.capabilityHandler(
+            id: ControlCapabilityId.fileTransfer
+        ) as? FileTransferHandler else {
+            return .empty
+        }
+        handler.deviceLabel = deviceName
+        handler.pump(context: dispatcher)
+        return .empty
     }
 
     /// Queues a feature message and seals whatever the channel releases (Spec 029).
@@ -1267,11 +1314,12 @@ public final class HostSession {
     }
 
     private func finishCryptoAndStream(now: UInt64) -> HostSessionOutput {
-        _ = now
         guard let hello, let reply = hackReply ?? negotiatedReply else {
             return fail(.authFailed, log: "missing hack reply", now: 0)
         }
         state = .streaming
+        // HACK (and optional CAPS) count as outbound for keepalive idle (FR-020-20).
+        noteOutbound(now: now)
         let trigger: AutoStartTrigger = fromTrustedReconnect
             ? .trustedReconnect
             : .codeOrQrApproved
@@ -1415,6 +1463,11 @@ public final class HostSession {
 
     private func startControlChannel(hello: HelloMessage) -> HostSessionOutput {
         guard CapabilityGate.helloControlRevision(hello) != nil else { return .empty }
+        for handler in controlHandlers {
+            if let fileHandler = handler as? FileTransferHandler {
+                fileHandler.deviceLabel = deviceName
+            }
+        }
         let dispatcher = ControlDispatcher(
             side: .host,
             deviceId: deviceId ?? Data(),
@@ -1500,7 +1553,9 @@ public final class HostSession {
 
     /// Records a sealed video packet handed to the socket; pair with `sendDidComplete`.
     public func trackVideoSend(bytes: Int) -> UInt64 {
-        linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
+        // controlClock is ms; convert to ns for keepalive idle tracking.
+        noteOutbound(now: UInt64(controlClock()) &* 1_000_000)
+        return linkAccounting.didHandOff(bytes: bytes, kind: .video, now: controlClock())
     }
 
     private func encodeControlFrame(

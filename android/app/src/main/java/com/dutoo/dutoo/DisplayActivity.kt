@@ -1,6 +1,8 @@
 package com.dutoo.dutoo
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.DisplayMetrics
@@ -15,14 +17,27 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import com.dutoo.dutoo.cast.CastEncodePlan
+import com.dutoo.dutoo.cast.ReverseCastController
+import com.dutoo.dutoo.castapp.CastRuntime
+import com.dutoo.dutoo.castapp.EncoderProbe
+import com.dutoo.dutoo.castapp.ReverseCastControl
+import com.dutoo.dutoo.castapp.ReverseCastHandler
+import com.dutoo.dutoo.castapp.ScreenCastService
+import com.dutoo.dutoo.filetransfer.AndroidFileTransferBootstrap
+import com.dutoo.dutoo.filetransfer.ContentUriFileSource
 import com.dutoo.dutoo.protocol.AuthFrames
+import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.CapabilityGate
+import com.dutoo.dutoo.protocol.CastRequest
 import com.dutoo.dutoo.protocol.ClientAuthState
 import com.dutoo.dutoo.protocol.DevicePermission
 import com.dutoo.dutoo.protocol.PairingUiState
+import com.dutoo.dutoo.protocol.ReverseCastCapability
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -38,10 +53,12 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var statusOverlay: View
     private lateinit var statusText: TextView
     private lateinit var disconnectButton: MaterialButton
+    private lateinit var sendFileButton: MaterialButton
     private lateinit var loadingProgress: ProgressBar
     private lateinit var waitingGroup: View
     private lateinit var viewOnlyChip: TextView
     private lateinit var displayModeChip: TextView
+    private lateinit var shareCastChip: TextView
     private lateinit var pairingOverlay: LinearLayout
     private lateinit var pairingHostText: TextView
     private lateinit var pairingCodeText: TextView
@@ -62,6 +79,7 @@ class DisplayActivity : AppCompatActivity() {
 
     private var host: String = ""
     private var qrUri: String? = null
+    private var authIntent: AuthIntent = AuthIntent.Manual
     private var videoWidth = 0
     private var videoHeight = 0
 
@@ -82,6 +100,70 @@ class DisplayActivity : AppCompatActivity() {
     private var streamConfigured = false
     private var receivedVideoFrame = false
     private var waitingOverlayJob: Job? = null
+    private var sharingScreen = false
+    private var castCapabilityAvailable = false
+    private var sessionApproved = false
+
+    private val screenCaptureLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK || result.data == null) {
+            CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentDenied)
+            sharingScreen = false
+            updateShareCastChip()
+            return@registerForActivityResult
+        }
+        CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentGranted)
+        val metrics = resources.displayMetrics
+        val probe = EncoderProbe.probe()
+        val plan = CastEncodePlan.plan(
+            screenWidth = metrics.widthPixels,
+            screenHeight = metrics.heightPixels,
+            macMaxPixels = probe.maxPixels.coerceAtLeast(1L),
+            phoneMaxPixels = probe.maxPixels.coerceAtLeast(1L),
+            alignment = probe.alignment
+        )
+        ScreenCastService.startFromConsent(
+            context = this,
+            resultCode = result.resultCode,
+            data = result.data!!,
+            macName = host.ifBlank { "Host" },
+            width = plan.size.width,
+            height = plan.size.height,
+            densityDpi = metrics.densityDpi
+        )
+        sharingScreen = true
+        updateShareCastChip()
+        moveTaskToBack(true)
+    }
+
+    private val openDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@registerForActivityResult
+        lifecycleScope.launch(Dispatchers.IO) {
+            val offered = try {
+                val source = ContentUriFileSource.open(contentResolver, uri)
+                sessionHolder.offerFiles(
+                    listOf(Triple(source, source.displayName, source.mimeType))
+                )
+            } catch (_: Exception) {
+                false
+            }
+            withContext(Dispatchers.Main) {
+                if (offered) {
+                    Toast.makeText(this@DisplayActivity, R.string.file_send_waiting, Toast.LENGTH_SHORT)
+                        .show()
+                } else {
+                    Toast.makeText(
+                        this@DisplayActivity,
+                        R.string.file_send_failed,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,7 +176,13 @@ class DisplayActivity : AppCompatActivity() {
             ?: intent.getStringExtra("host")
             ?: ""
         qrUri = intent.getStringExtra(EXTRA_QR_URI)?.takeIf { it.isNotBlank() }
+        authIntent = intent.getStringExtra(EXTRA_AUTH_INTENT)
+            ?.let { runCatching { AuthIntent.valueOf(it) }.getOrNull() }
+            ?: AuthIntent.Manual
 
+        // Handler must be registered before connect so CAPS includes 0x0010.
+        AndroidFileTransferBootstrap.start(this)
+        com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         initViews()
         // A recreated Activity (rotation, system kill) re-attaches to the
         // session the holder already owns; only a fresh launch connects.
@@ -112,10 +200,12 @@ class DisplayActivity : AppCompatActivity() {
         statusOverlay = findViewById(R.id.statusOverlay)
         statusText = findViewById(R.id.statusText)
         disconnectButton = findViewById(R.id.disconnectButton)
+        sendFileButton = findViewById(R.id.sendFileButton)
         loadingProgress = findViewById(R.id.loadingProgress)
         waitingGroup = findViewById(R.id.waitingGroup)
         viewOnlyChip = findViewById(R.id.viewOnlyChip)
         displayModeChip = findViewById(R.id.displayModeChip)
+        shareCastChip = findViewById(R.id.shareCastChip)
         pairingOverlay = findViewById(R.id.pairingOverlay)
         pairingHostText = findViewById(R.id.pairingHostText)
         pairingCodeText = findViewById(R.id.pairingCodeText)
@@ -124,10 +214,20 @@ class DisplayActivity : AppCompatActivity() {
         pairingCancelButton = findViewById(R.id.pairingCancelButton)
 
         updateViewOnlyChip(true)
+        castCapabilityAvailable = ReverseCastCapability.phoneEntry(
+            apiLevel = Build.VERSION.SDK_INT,
+            params = EncoderProbe.probe().toPhoneParams(),
+            sharingEnabled = true
+        ) != null
+        updateShareCastChip()
+        shareCastChip.setOnClickListener { onShareCastChipClicked() }
 
         disconnectButton.setOnClickListener {
             sessionHolder.disconnect()
             finish()
+        }
+        sendFileButton.setOnClickListener {
+            openDocumentLauncher.launch(arrayOf("*/*"))
         }
         pairingCancelButton.setOnClickListener {
             sessionHolder.disconnect()
@@ -172,7 +272,7 @@ class DisplayActivity : AppCompatActivity() {
     private fun startStreaming() {
         lifecycleScope.launch {
             val hello = withContext(Dispatchers.IO) { helloForThisDisplay() }
-            sessionHolder.connect(SessionEndpoint(host, qrUri), hello)
+            sessionHolder.connect(SessionEndpoint(host, qrUri, authIntent), hello)
             sessionRequested = true
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) attachObserver()
         }
@@ -195,6 +295,8 @@ class DisplayActivity : AppCompatActivity() {
                 videoHeight = config.heightPx
                 negotiatedHevc = config.profile == StreamCodecIds.HEVC_PROFILE_IDC
                 streamConfigured = true
+                sessionApproved = true
+                updateShareCastChip()
                 statusText.text = getString(R.string.connected)
                 applyFit()
                 // FR-096: after HACK, show waiting overlay if no VIDF in 700 ms.
@@ -254,9 +356,11 @@ class DisplayActivity : AppCompatActivity() {
             ClientAuthState.Approved -> {
                 stopPairingCountdown()
                 pairingOverlay.visibility = View.GONE
+                sessionApproved = true
                 viewOnly = ui.permission == DevicePermission.VIEW_ONLY ||
                     ui.showViewOnlyChip
                 updateViewOnlyChip(viewOnly)
+                updateShareCastChip()
                 // Approved but stream not started yet — avoid a black screen.
                 if (WaitingForStreamPolicy.shouldShowOnApproved(
                         state = ui.state,
@@ -342,6 +446,101 @@ class DisplayActivity : AppCompatActivity() {
     private fun updateViewOnlyChip(show: Boolean) {
         viewOnly = show
         viewOnlyChip.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun updateShareCastChip() {
+        if (!castCapabilityAvailable || !sessionApproved) {
+            shareCastChip.visibility = View.GONE
+            return
+        }
+        shareCastChip.visibility = View.VISIBLE
+        if (sharingScreen) {
+            shareCastChip.setText(R.string.cast_stop_sharing)
+            shareCastChip.setBackgroundResource(R.drawable.bg_sharing_chip)
+        } else {
+            shareCastChip.setText(R.string.cast_share_this_screen)
+            shareCastChip.setBackgroundResource(R.drawable.bg_view_only_chip)
+        }
+    }
+
+    private fun onShareCastChipClicked() {
+        if (sharingScreen) {
+            ScreenCastService.stop(this)
+            CastRuntime.controller.onEvent(ReverseCastController.Event.UserStop)
+            sharingScreen = false
+            updateShareCastChip()
+            return
+        }
+        val handler = ReverseCastControl.activeHandler
+        if (handler != null && handler.negotiated != null) {
+            handler.callbacks = ReverseCastHandler.Callbacks(
+                onAccept = { accept ->
+                    runOnUiThread {
+                        val step = CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.CastAcceptReceived(accept)
+                        )
+                        if (step.effects.contains(ReverseCastController.Effect.LaunchOsConsent)) {
+                            screenCaptureLauncher.launch(
+                                CastRuntime.gateway.createCaptureIntent(this)
+                            )
+                        }
+                    }
+                },
+                onDecline = { reason ->
+                    runOnUiThread {
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.CastDeclineReceived(reason)
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                },
+                onRemoteStop = { reason ->
+                    runOnUiThread {
+                        ScreenCastService.stop(this)
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.RemoteStop(reason)
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                },
+                onSessionClosed = {
+                    runOnUiThread {
+                        ScreenCastService.stop(this)
+                        CastRuntime.controller.onEvent(
+                            ReverseCastController.Event.SessionClosed
+                        )
+                        sharingScreen = false
+                        updateShareCastChip()
+                    }
+                }
+            )
+            val metrics = resources.displayMetrics
+            val probe = EncoderProbe.probe()
+            val phoneParams = probe.toPhoneParams()
+            val step = CastRuntime.controller.onEvent(
+                ReverseCastController.Event.UserTapsShare(
+                    capabilityNegotiated = true,
+                    apiOk = Build.VERSION.SDK_INT >= ReverseCastCapability.MIN_API_LEVEL
+                )
+            )
+            if (step.effects.contains(ReverseCastController.Effect.SendCastRequest)) {
+                val request = CastRequest(
+                    codecMask = phoneParams?.codecMask ?: ReverseCastCapability.CODEC_AVC,
+                    screenWidth = metrics.widthPixels,
+                    screenHeight = metrics.heightPixels,
+                    densityDpi = metrics.densityDpi,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    flags = phoneParams?.flags ?: 0
+                )
+                lifecycleScope.launch(Dispatchers.IO) {
+                    handler.sendRequest(request)
+                }
+            }
+            return
+        }
+        screenCaptureLauncher.launch(CastRuntime.gateway.createCaptureIntent(this))
     }
 
     private fun updateDisplayModeChip(mode: Int?) {
@@ -546,6 +745,9 @@ class DisplayActivity : AppCompatActivity() {
         super.onDestroy()
         detachObserver()
         videoDecoder?.release()
+        if (isFinishing) {
+            AndroidFileTransferBootstrap.stop()
+        }
     }
 
     private fun detachObserver() {
@@ -563,11 +765,14 @@ class DisplayActivity : AppCompatActivity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             hideSystemUI()
+            // Spec 022: Android→Mac clipboard read on focus gained.
+            ClipboardFocusBridge.onFocusGained(this)
         }
     }
 
     companion object {
         const val EXTRA_HOST = "host"
         const val EXTRA_QR_URI = "qr_uri"
+        const val EXTRA_AUTH_INTENT = "auth_intent"
     }
 }

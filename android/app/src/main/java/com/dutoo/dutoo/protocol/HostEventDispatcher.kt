@@ -12,6 +12,12 @@ interface HostEventSink {
 
     /** Seals and writes any queued `CTRL` records (Spec 029); called after each inbound `CTRL`. */
     fun flushControl()
+
+    /** Spec 020 FR-020-94 — optional; default no-op for older sinks. */
+    fun onHostTrust(event: com.dutoo.dutoo.HostTrustEvent) = Unit
+
+    /** Spec 020 S3 — optional notice of a control frame type (for keepalive arming). */
+    fun onControlFrame(type: Int) = Unit
 }
 
 /**
@@ -41,9 +47,6 @@ class HostEventDispatcher(
         }
         return Outcome.CONTINUE
     }
-
-    private fun onControl(frame: AuthFrames.Frame): Outcome =
-        apply(machine.onControlFrame(frame))
 
     private fun onHandshake(reply: HandshakeReply): Outcome = when (reply) {
         is HandshakeReply.Config -> onConfig(reply)
@@ -81,6 +84,12 @@ class HostEventDispatcher(
     private fun apply(out: ClientAuthOutput): Outcome {
         sink.send(out.framesToSend)
         out.ui?.let(sink::onUi)
+        out.hostTrust?.let(sink::onHostTrust)
         return if (out.abort) Outcome.ABORT else Outcome.CONTINUE
+    }
+
+    private fun onControl(frame: AuthFrames.Frame): Outcome {
+        sink.onControlFrame(frame.type)
+        return apply(machine.onControlFrame(frame))
     }
 }

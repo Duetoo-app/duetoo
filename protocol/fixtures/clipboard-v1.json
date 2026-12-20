@@ -1,0 +1,174 @@
+{
+  "version": 1,
+  "spec": "022",
+  "notes": "Byte-exact CLIPBOARD v1 vectors. Shared by Swift and Kotlin tests.",
+  "capability": {
+    "id": 17,
+    "maxRevision": 1,
+    "roles": 3,
+    "priority": "interactive",
+    "defaultMaxTextBytes": 32000,
+    "hardMaxTextBytes": 32000,
+    "inlineTextMaxBytes": 4087,
+    "paramsHex": "010400007d00",
+    "capsEntryHex": "0011010306010400007d00"
+  },
+  "messages": [
+    {
+      "name": "clip-state-both",
+      "type": "CLIP_STATE",
+      "messageType": 1,
+      "bodyHex": "03",
+      "state": 3,
+      "sending": true,
+      "accepting": true
+    },
+    {
+      "name": "clip-state-off",
+      "type": "CLIP_STATE",
+      "messageType": 1,
+      "bodyHex": "00",
+      "state": 0,
+      "sending": false,
+      "accepting": false
+    },
+    {
+      "name": "clip-state-sending-only",
+      "type": "CLIP_STATE",
+      "messageType": 1,
+      "bodyHex": "01",
+      "state": 1,
+      "sending": true,
+      "accepting": false
+    },
+    {
+      "name": "clip-state-accepting-only",
+      "type": "CLIP_STATE",
+      "messageType": 1,
+      "bodyHex": "02",
+      "state": 2,
+      "sending": false,
+      "accepting": true
+    },
+    {
+      "name": "clip-state-reserved-bits-ignored",
+      "type": "CLIP_STATE",
+      "messageType": 1,
+      "bodyHex": "f3",
+      "state": 3,
+      "sending": true,
+      "accepting": true,
+      "encodeBodyHex": "03"
+    },
+    {
+      "name": "clip-text-hi",
+      "type": "CLIP_TEXT",
+      "messageType": 2,
+      "bodyHex": "0102030405060708006869",
+      "clipIdHex": "0102030405060708",
+      "flags": 0,
+      "text": "hi",
+      "sensitive": false,
+      "useStream": false
+    },
+    {
+      "name": "clip-text-nul",
+      "type": "CLIP_TEXT",
+      "messageType": 2,
+      "bodyHex": "010203040506070800610062",
+      "clipIdHex": "0102030405060708",
+      "flags": 0,
+      "textHex": "610062",
+      "sensitive": false,
+      "useStream": false
+    },
+    {
+      "name": "clip-text-crlf",
+      "type": "CLIP_TEXT",
+      "messageType": 2,
+      "bodyHex": "aabbccddeeff001100610d0a62",
+      "clipIdHex": "aabbccddeeff0011",
+      "flags": 0,
+      "textHex": "610d0a62",
+      "sensitive": false,
+      "useStream": false
+    },
+    {
+      "name": "clip-text-sensitive-bit",
+      "type": "CLIP_TEXT",
+      "messageType": 2,
+      "bodyHex": "010203040506070801736563",
+      "clipIdHex": "0102030405060708",
+      "flags": 1,
+      "text": "sec",
+      "sensitive": true,
+      "useStream": false
+    },
+    {
+      "name": "clip-result-applied",
+      "type": "CLIP_RESULT",
+      "messageType": 3,
+      "bodyHex": "010203040506070800",
+      "clipIdHex": "0102030405060708",
+      "result": 0
+    },
+    {
+      "name": "clip-result-too-large",
+      "type": "CLIP_RESULT",
+      "messageType": 3,
+      "bodyHex": "010203040506070804",
+      "clipIdHex": "0102030405060708",
+      "result": 4
+    }
+  ],
+  "boundaries": {
+    "inlineMaxTextBytes": 4087,
+    "streamMinTextBytes": 4088,
+    "hardMaxTextBytes": 32000,
+    "overHardMaxTextBytes": 32001
+  },
+  "paramsTlv": [
+    {
+      "name": "default-max",
+      "hex": "010400007d00",
+      "maxTextBytes": 32000
+    },
+    {
+      "name": "unknown-type-ignored",
+      "hex": "020401020304010400000400",
+      "maxTextBytes": 1024
+    },
+    {
+      "name": "empty-defaults",
+      "hex": "",
+      "maxTextBytes": 32000
+    },
+    {
+      "name": "over-hard-capped",
+      "hex": "01040000ffff",
+      "maxTextBytes": 32000
+    }
+  ],
+  "edgeTexts": [
+    {
+      "name": "emoji-zwj",
+      "utf8Hex": "f09f91a8e2808df09f91a9e2808df09f91a7"
+    },
+    {
+      "name": "combining-mark",
+      "utf8Hex": "61cc81"
+    },
+    {
+      "name": "bom-rejected-as-content-prefix-ok",
+      "utf8Hex": "efbbbf68",
+      "note": "BOM is valid UTF-8 bytes; receivers do not strip it"
+    }
+  ],
+  "invalidUtf8": [
+    {"name": "lone-continuation", "hex": "80"},
+    {"name": "overlong-slash", "hex": "c0af"},
+    {"name": "surrogate-half", "hex": "eda080"},
+    {"name": "truncated-sequence", "hex": "f09f"}
+  ],
+  "end": true
+}
