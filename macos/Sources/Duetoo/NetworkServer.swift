@@ -255,6 +255,22 @@ class NetworkServer {
             videoHealth: LinkHealthVideoSource()
         )
         ReverseCastHandler.registerPolicy(in: controlRegistry)
+        ReverseCastInputHandler.registerPolicy(in: controlRegistry)
+        reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
+            self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
+                handler.sendPointer(event, context: dispatcher)
+            }
+        }
+        reverseCastCoordinator.onKeyEvent = { [weak self] deviceId, event in
+            self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
+                handler.sendKey(event, context: dispatcher)
+            }
+        }
+        reverseCastCoordinator.onNavAction = { [weak self] deviceId, action in
+            self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
+                handler.sendNav(action, context: dispatcher)
+            }
+        }
         let hevcBit: UInt8 = HostHevcSupport.isAvailable
             ? ReverseCastCapability.codecHevc : 0
         let hostParams = ReverseCastCapability.HostParams(
@@ -290,6 +306,9 @@ class NetworkServer {
                 )
             }
         )
+        let reverseInput = ReverseCastInputHandler { [weak self] deviceId, state in
+            self?.reverseCastCoordinator.updateControlState(state, for: deviceId)
+        }
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
@@ -298,7 +317,8 @@ class NetworkServer {
                 }
             ),
             fileHandler,
-            reverse
+            reverse,
+            reverseInput
         ]
         if let notificationHandler {
             handlers.append(notificationHandler)
@@ -318,6 +338,9 @@ class NetworkServer {
                   )
             else { return }
             if enabled {
+                if handler.center.authorizationStatus() == .denied {
+                    HostSupport.showNotificationsPermissionAlert()
+                }
                 handler.setConsentOn(
                     deviceId: deviceId,
                     epoch: record.epoch,
@@ -358,6 +381,27 @@ class NetworkServer {
                 }
                 let out = session.flushControl()
                 self.applyOutput(out, key: key, connection: connection)
+            }
+        }
+    }
+
+    private func sendReverseCastInput(
+        deviceId: Data,
+        action: @escaping (ReverseCastInputHandler, ControlDispatcher) -> Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let inputHandler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.reverseCastInput
+                      ) as? ReverseCastInputHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if action(inputHandler, dispatcher) {
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
             }
         }
     }

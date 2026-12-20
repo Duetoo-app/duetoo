@@ -102,6 +102,20 @@
             android:name=".castapp.ScreenCastService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Spec 025: Standard Mode remote input service (active only during live reverse cast) -->
+        <service
+            android:name=".castapp.DuetooInputAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_control_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/duetoo_input_accessibility_service" />
+        </service>
     </application>
 
 </manifest>

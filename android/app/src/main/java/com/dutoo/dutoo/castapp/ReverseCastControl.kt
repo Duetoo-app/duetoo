@@ -77,6 +77,7 @@ object ReverseCastControl {
         val cast = handlers(apiLevel, probe, sharingEnabled)
         if (cast.isNotEmpty()) {
             registerPolicy(registry)
+            return ReverseCastInputControl.augment(handlers + cast, registry) to registry
         }
         return handlers + cast to registry
     }

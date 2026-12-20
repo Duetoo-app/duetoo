@@ -38,24 +38,65 @@ enum HostSupport {
     }
 
     static func showPermissionAlert() {
+        let needsScreen = !CGPreflightScreenCaptureAccess()
+        let options: NSDictionary = [
+            kAXTrustedCheckOptionPrompt.takeRetainedValue() as String: false
+        ]
+        let needsAccessibility = !AXIsProcessTrustedWithOptions(options)
+
+        var missing: [String] = []
+        if needsScreen {
+            missing.append("• Screen Recording — to stream your Mac display to your tablet/phone")
+        }
+        if needsAccessibility {
+            missing.append("• Accessibility — to let your tablet/phone control the Mac cursor")
+        }
+        if missing.isEmpty { return }
+
+        let targetURLString: String
+        let buttonTitle: String
+        if needsScreen {
+            targetURLString = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            buttonTitle = "Open Screen Recording Settings"
+        } else {
+            targetURLString = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+            buttonTitle = "Open Accessibility Settings"
+        }
+
         let alert = NSAlert()
-        alert.messageText = "Permissions Required"
+        alert.messageText = "Permission Needed for Duetoo"
         alert.informativeText = """
-        This app requires the following permissions:
+        Turn on Duetoo in System Settings to continue:
 
-        1. Screen Recording - to capture the virtual display
-        2. Accessibility - to inject touch events
-
-        Please grant these permissions in System Settings > Privacy & Security.
+        \(missing.joined(separator: "\n"))
         """
         alert.alertStyle = .warning
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: buttonTitle)
+        alert.addButton(withTitle: "Not Now")
 
-        if alert.runModal() == .alertFirstButtonReturn {
-            NSWorkspace.shared.open(
-                URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy")!
-            )
+        if alert.runModal() == .alertFirstButtonReturn,
+           let url = URL(string: targetURLString) {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    static func showNotificationsPermissionAlert() {
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = "Allow Notifications for Duetoo"
+            alert.informativeText = """
+            Notifications are currently turned off for Duetoo in macOS Settings.
+
+            Open Notification Settings and turn on "Allow Notifications"
+            (and "When mirroring or sharing the display") to see Android notifications on your Mac.
+            """
+            alert.alertStyle = .informational
+            alert.addButton(withTitle: "Open Notification Settings")
+            alert.addButton(withTitle: "Not Now")
+            if alert.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                NSWorkspace.shared.open(url)
+            }
         }
     }
 

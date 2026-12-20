@@ -7,6 +7,7 @@ public enum ControlCapabilityId {
     public static let clipboard: UInt16 = 0x0011
     public static let notifications: UInt16 = 0x0020
     public static let reverseCast: UInt16 = 0x0030
+    public static let reverseCastInput: UInt16 = 0x0031
     public static let debugSink: UInt16 = 0xFF01
 }
 
