@@ -9,6 +9,7 @@ final class CastVideoDecoder {
     private weak var layer: AVSampleBufferDisplayLayer?
     private var formatDesc: CMFormatDescription?
     private var decoderState: CastDecoderPlan.State?
+    private var framesEnqueued = 0
     private(set) var backlogFrames = 0
 
     init(layer: AVSampleBufferDisplayLayer) {
@@ -65,15 +66,27 @@ final class CastVideoDecoder {
                 layer.flush()
             }
         }
-        guard let block = makeBlockBuffer(sample.lengthPrefixedNals),
+        guard !sample.lengthPrefixedNals.isEmpty,
+              let block = makeBlockBuffer(sample.lengthPrefixedNals),
               let buffer = makeSampleBuffer(
                 block: block,
                 format: formatDesc,
                 ptsMs: ptsMs
               )
         else { return }
+        if layer.status == .failed {
+            DuetooLog.log("CastVideoDecoder layer failed: \(String(describing: layer.error)) — flushing")
+            layer.flush()
+        }
         if #available(macOS 11.0, *) {
             layer.enqueue(buffer)
+        }
+        framesEnqueued += 1
+        if framesEnqueued == 1 || framesEnqueued % 120 == 0 {
+            DuetooLog.log(
+                "CastVideoDecoder enqueued frame #\(framesEnqueued) " +
+                "bytes=\(sample.lengthPrefixedNals.count) status=\(layer.status.rawValue)"
+            )
         }
         backlogFrames = min(backlogFrames + 1, 8)
     }
@@ -187,6 +200,7 @@ final class CastVideoDecoder {
             presentationTimeStamp: CMTime(value: CMTimeValue(ptsMs), timescale: 1000),
             decodeTimeStamp: .invalid
         )
+        var sampleSize = CMBlockBufferGetDataLength(block)
         let status = CMSampleBufferCreateReady(
             allocator: kCFAllocatorDefault,
             dataBuffer: block,
@@ -194,8 +208,8 @@ final class CastVideoDecoder {
             sampleCount: 1,
             sampleTimingEntryCount: 1,
             sampleTimingArray: &timing,
-            sampleSizeEntryCount: 0,
-            sampleSizeArray: nil,
+            sampleSizeEntryCount: 1,
+            sampleSizeArray: &sampleSize,
             sampleBufferOut: &sample
         )
         guard status == noErr, let sample else { return nil }

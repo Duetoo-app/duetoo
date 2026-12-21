@@ -222,8 +222,15 @@ class ReverseCastHandler(
         var count = 0
         for ((header, chunk) in frags) {
             val msg = ReverseCastMessages.frame(streamId, header, chunk) ?: continue
-            if (ctx.send(msg) == ControlSendResult.Queued) {
+            val res = ctx.send(msg)
+            if (res == ControlSendResult.Queued) {
                 count += 1
+            } else {
+                android.util.Log.w(
+                    "ReverseCastControl",
+                    "sendAccessUnit dropped frag=${header.fragIndex} frame=$frameSeq res=$res"
+                )
+                break
             }
         }
         if (count > 0) ReverseCastControl.flushPending()

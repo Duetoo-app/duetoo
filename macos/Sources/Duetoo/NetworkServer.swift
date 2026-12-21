@@ -72,6 +72,9 @@ class NetworkServer {
     private var tickTimer: DispatchSourceTimer?
     /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
     private var trustedCache: [TrustRecord] = []
+    /// Latest hardware telemetry received from each device via Device Hub (`0x0040`).
+    private var deviceTelemetryCache: [Data: DeviceTelemetry] = [:]
+    private var lastPingSentNanos: [ObjectIdentifier: UInt64] = [:]
 
     /// Touch events include the authenticated deviceId when known.
     var onTouchEvent: ((TouchEvent, Data?) -> Void)?
@@ -85,6 +88,7 @@ class NetworkServer {
     var onIncomingPrompt: ((IncomingPromptRequest) -> Void)?
     /// (trigger, startStreamingImmediately from live panel / session).
     var onAutoStart: ((AutoStartTrigger, Bool) -> Void)?
+    var onReverseCastStarted: ((Data) -> Void)?
     var onSecurityNotice: ((String) -> Void)?
     var onReleaseMouse: (() -> Void)?
     var onForgetFailed: ((Data) -> Void)?
@@ -95,6 +99,10 @@ class NetworkServer {
     var onRequestKeyframe: ((Data?) -> Void)?
     /// Current Extend count from AppDelegate binder (for menu disable).
     var extendCapReachedProvider: (() -> Bool)?
+    /// Device Hub (`0x0040`) live hardware telemetry update (delivered on main).
+    var onDeviceTelemetryChanged: ((Data, DeviceTelemetry) -> Void)?
+    /// Device Hub (`0x0040`) feature launch status reply (delivered on main).
+    var onFeatureStartStatus: ((Data, FeatureStartStatus) -> Void)?
 
     init(
         port: UInt16,
@@ -256,6 +264,7 @@ class NetworkServer {
         )
         ReverseCastHandler.registerPolicy(in: controlRegistry)
         ReverseCastInputHandler.registerPolicy(in: controlRegistry)
+        DeviceHubHandler.registerPolicy(in: controlRegistry)
         reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendPointer(event, context: dispatcher)
@@ -270,6 +279,21 @@ class NetworkServer {
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendNav(action, context: dispatcher)
             }
+        }
+        reverseCastCoordinator.onCastWindowOpened = { [weak self] deviceId in
+            self?.onReverseCastStarted?(deviceId)
+        }
+        reverseCastCoordinator.physicalScreenSizeProvider = { [weak self] deviceId in
+            guard let self else { return nil }
+            if let telemetry = self.deviceTelemetry(for: deviceId),
+               telemetry.screenWidthPx > 0, telemetry.screenHeightPx > 0 {
+                return (telemetry.screenWidthPx, telemetry.screenHeightPx)
+            }
+            if let hello = self.hello(for: deviceId),
+               hello.widthPx > 0, hello.heightPx > 0 {
+                return (Int(hello.widthPx), Int(hello.heightPx))
+            }
+            return nil
         }
         let hevcBit: UInt8 = HostHevcSupport.isAvailable
             ? ReverseCastCapability.codecHevc : 0
@@ -309,6 +333,20 @@ class NetworkServer {
         let reverseInput = ReverseCastInputHandler { [weak self] deviceId, state in
             self?.reverseCastCoordinator.updateControlState(state, for: deviceId)
         }
+        let deviceHub = DeviceHubHandler(
+            onTelemetry: { [weak self] deviceId, telemetry in
+                guard let self else { return }
+                self.deviceTelemetryCache[deviceId] = telemetry
+                DispatchQueue.main.async { [weak self] in
+                    self?.onDeviceTelemetryChanged?(deviceId, telemetry)
+                }
+            },
+            onFeatureStatus: { [weak self] deviceId, status in
+                DispatchQueue.main.async { [weak self] in
+                    self?.onFeatureStartStatus?(deviceId, status)
+                }
+            }
+        )
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
@@ -318,7 +356,8 @@ class NetworkServer {
             ),
             fileHandler,
             reverse,
-            reverseInput
+            reverseInput,
+            deviceHub
         ]
         if let notificationHandler {
             handlers.append(notificationHandler)
@@ -416,6 +455,93 @@ class NetworkServer {
                 for: deviceId
             )
         }
+    }
+
+    // MARK: - Device Hub (0x0040)
+
+    func deviceTelemetry(for deviceId: Data) -> DeviceTelemetry? {
+        var result: DeviceTelemetry?
+        onQueue { result = self.deviceTelemetryCache[deviceId] }
+        return result
+    }
+
+    func latencyMs(for deviceId: Data) -> Int? {
+        var result: Int?
+        onQueue {
+            for session in self.sessions.values where session.deviceId == deviceId {
+                if let rtt = session.controlDispatcher?.lastRttMs {
+                    result = rtt
+                    break
+                }
+            }
+        }
+        return result
+    }
+
+    func isDeviceHubNegotiated(for deviceId: Data) -> Bool {
+        var negotiated = false
+        onQueue {
+            for session in self.sessions.values where session.deviceId == deviceId {
+                if let handler = session.controlDispatcher?.capabilityHandler(
+                    id: ControlCapabilityId.deviceHub
+                ) as? DeviceHubHandler, handler.negotiated {
+                    negotiated = true
+                    break
+                }
+            }
+        }
+        return negotiated
+    }
+
+    @MainActor
+    func isReverseCasting(deviceId: Data) -> Bool {
+        reverseCastCoordinator.isCasting(deviceId: deviceId)
+    }
+
+    @MainActor
+    func reverseCastWindowNumber(for deviceId: Data) -> Int? {
+        reverseCastCoordinator.windowNumber(for: deviceId)
+    }
+
+    @MainActor
+    func stopReverseCast(for deviceId: Data) {
+        reverseCastCoordinator.stopCast(for: deviceId)
+    }
+
+    /// Sends `FEATURE_START_REQUEST` over the Device Hub capability (`0x0040`).
+    /// Returns the allocated `requestId` if sent, or `nil` if the device is not connected
+    /// or does not support `0x0040`.
+    func requestFeatureStart(
+        _ feature: DeviceHubFeature,
+        deviceId: Data
+    ) -> UInt32? {
+        var requestId: UInt32?
+        onQueue {
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let hub = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.deviceHub
+                      ) as? DeviceHubHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if feature == .reverseCast,
+                   let reverse = dispatcher.capabilityHandler(
+                    id: ControlCapabilityId.reverseCast
+                   ) as? ReverseCastHandler {
+                    reverse.preauthorizeMacInitiatedRequest(
+                        deviceId: deviceId,
+                        nowMs: dispatcher.now
+                    )
+                }
+                if let id = hub.requestFeatureStart(feature, context: dispatcher) {
+                    requestId = id
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                    break
+                }
+            }
+        }
+        return requestId
     }
 
     func setClipboardMode(deviceId: Data, mode: ClipboardMode) {
@@ -1268,10 +1394,11 @@ class NetworkServer {
                 self.receiverIDs[key] = UUID().uuidString
                 self.startReceiving(connection)
             case .failed(let error):
-                print("Connection failed: \(error)")
+                DuetooLog.log("Connection failed: \(error)")
                 connection.cancel()
                 self.drop(connection, reason: .closed)
             case .cancelled:
+                DuetooLog.log("Connection cancelled")
                 self.drop(connection, reason: .closed)
             default:
                 break
@@ -1290,11 +1417,12 @@ class NetworkServer {
                 self.handleReceivedData(data, on: connection)
             }
             if let error = error {
-                print("Receive error: \(error)")
+                DuetooLog.log("Receive error: \(error)")
                 connection.cancel()
                 return
             }
             if isComplete {
+                DuetooLog.log("Receive EOF (peer closed)")
                 connection.cancel()
                 return
             }
@@ -1511,7 +1639,7 @@ class NetworkServer {
                         let key = ObjectIdentifier(connection)
                         self.pendingSendStarted.removeValue(forKey: key)
                         if error != nil {
-                            print("Send error: \(String(describing: error))")
+                            DuetooLog.log("Send error: \(String(describing: error))")
                             connection.cancel()
                         } else {
                             self.confirmSend(token: videoToken, on: connection)
@@ -1557,6 +1685,18 @@ class NetworkServer {
                     self.applyOutput(out, key: key, connection: connection)
                     if out.closeConnection { promoted = true }
                 }
+                if let dispatcher = session.controlDispatcher,
+                   dispatcher.channelState == .ready {
+                    let lastPing = self.lastPingSentNanos[key] ?? 0
+                    if now &- lastPing >= 5_000_000_000 {
+                        self.lastPingSentNanos[key] = now
+                        dispatcher.sendPing()
+                        let pingOut = session.flushControl()
+                        if !pingOut.framesToSend.isEmpty {
+                            self.applyOutput(pingOut, key: key, connection: connection)
+                        }
+                    }
+                }
             }
             if promoted {
                 self.emitPromotedIncomingPromptIfNeeded()
@@ -1577,7 +1717,7 @@ class NetworkServer {
     }
 
     private func cancelForSendTimeout(key: ObjectIdentifier, connection: NWConnection) {
-        print("Send ack watchdog timed out; dropping connection")
+        DuetooLog.log("Send ack watchdog timed out; dropping connection")
         timedOutKeys.insert(key)
         pendingSendStarted.removeValue(forKey: key)
         connection.cancel()

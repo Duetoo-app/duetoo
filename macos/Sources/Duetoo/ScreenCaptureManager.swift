@@ -429,7 +429,8 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         // Idle/blank SC frames often have no image buffer. Taking an encode
         // slot for those permanently stalls backpressure (inFlight never
         // clears) after the first real frame — phone freezes on one frame.
-        guard hasImage else { return }
+        guard let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        DevicePreviewCache.shared.recordPixelBuffer(imageBuffer, for: displayID)
         let decision = backpressure.onSampleArrived()
         switch decision {
         case .encodeNow:

@@ -12,6 +12,7 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
     private var negotiated = false
     private var peerParams: ReverseCastCapability.PhoneParams?
     private var sessions: [Data: ReverseCastSession] = [:]
+    private var macInitiatedDeadlines: [Data: Int] = [:]
     private var activeCount = 0
 
     public var descriptor: CapabilityDescriptor {
@@ -128,6 +129,16 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
         consentStore.clear(deviceId: deviceId)
     }
 
+    /// Marks the next incoming `CastRequest` from `deviceId` (within `ttlMs`) as
+    /// already approved because the Mac user initiated Reverse Cast from the Devices Hub.
+    public func preauthorizeMacInitiatedRequest(
+        deviceId: Data,
+        nowMs: Int,
+        ttlMs: Int = 30_000
+    ) {
+        macInitiatedDeadlines[deviceId] = nowMs + ttlMs
+    }
+
     public func userAccepted(
         deviceId: Data,
         remember: Bool,
@@ -166,10 +177,29 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
         session: inout ReverseCastSession
     ) -> [ReverseCastSession.Effect] {
         guard let request = CastRequest.decode(message.body) else { return [] }
-        let stored = consentStore.load(
-            deviceId: context.deviceId,
-            epoch: trustEpoch()
-        )
+        let macPreauthorized: Bool
+        if let deadline = macInitiatedDeadlines.removeValue(forKey: context.deviceId) {
+            macPreauthorized = context.now <= deadline
+        } else {
+            macPreauthorized = false
+        }
+        // If a previous attempt was left waiting in asking/accepted (never went live),
+        // reset it so a fresh cast request is not silently declined as already casting.
+        switch session.state {
+        case .asking, .ended:
+            session = ReverseCastSession()
+        case .accepted:
+            activeCount = max(0, activeCount - 1)
+            session = ReverseCastSession()
+        case .idle, .live:
+            break
+        }
+        let stored: CastConsent = macPreauthorized
+            ? .allowed
+            : consentStore.load(
+                deviceId: context.deviceId,
+                epoch: trustEpoch()
+            )
         let decision = CastConsentPolicy.decide(
             stored: stored,
             activeViewers: activeCount,

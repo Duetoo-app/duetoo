@@ -4,10 +4,17 @@ import SwiftUI
 struct DevicesView: View {
     @ObservedObject var store: ControlCenterStore
 
+    private static let heroQuickActions: [DeviceHubFeature] = [
+        .extendDisplay,
+        .reverseCast,
+        .fileDrop,
+        .sharedClipboard
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 26)
                 .padding(.top, 22)
                 .padding(.bottom, 16)
 
@@ -16,212 +23,394 @@ struct DevicesView: View {
                 .frame(height: 1)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if store.deviceRows.isEmpty {
-                        emptyState
-                    } else {
-                        ForEach(store.deviceRows, id: \.deviceId) { row in
-                            deviceCard(row)
+                VStack(alignment: .leading, spacing: 22) {
+                    if let hero = heroDevice {
+                        heroDeviceCard(hero)
+
+                        let others = store.deviceRows.filter { $0.deviceId != hero.deviceId }
+                        if !others.isEmpty {
+                            otherPairedDevicesSection(others)
                         }
+                    } else {
+                        emptyState
                     }
                 }
-                .padding(24)
+                .padding(26)
             }
         }
     }
 
+    private var heroDevice: DeviceRow? {
+        if let selectedId = store.selectedDeviceId,
+           let matched = store.deviceRows.first(where: { $0.deviceId == selectedId }) {
+            return matched
+        }
+        return store.deviceRows.first(where: { $0.status == .connected })
+            ?? store.deviceRows.first
+    }
+
+    // MARK: - Top Header
+
     private var header: some View {
-        HStack {
+        HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Devices")
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
 
-                Text("Manage trusted tablets, phones, permissions, and pairing")
+                Text("Manage paired hardware and instant interactions")
                     .font(.system(size: 12.5))
                     .foregroundStyle(BrandTheme.muted)
             }
 
             Spacer()
 
-            HStack(spacing: 10) {
-                Button {
-                    store.showQRCode()
-                } label: {
-                    Label("QR Code", systemImage: "qrcode")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(BrandTheme.cream)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8)
-                                .fill(BrandTheme.cardSurface)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8)
-                                .stroke(BrandTheme.hairline, lineWidth: 1)
-                        )
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    store.pairNewDevice()
-                } label: {
-                    Label(
+            Button {
+                store.pairNewDevice()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11.5, weight: .bold))
+                    Text(
                         store.pairingWindowRemaining > 0
                             ? "Pairing (\(store.pairingWindowRemaining)s)"
-                            : "Pair New Device",
-                        systemImage: "plus"
+                            : "Pair Device"
                     )
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(BrandTheme.onCopper)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(BrandTheme.warmCopperGradient)
-                    )
+                    .font(.system(size: 12.5, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .foregroundStyle(BrandTheme.onCopper)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(BrandTheme.warmCopperGradient)
+                )
+                .shadow(color: BrandTheme.copper.opacity(0.28), radius: 8, y: 2)
             }
+            .buttonStyle(.plain)
         }
     }
 
-    private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "laptopcomputer.and.ipad")
-                .font(.system(size: 28))
-                .foregroundStyle(BrandTheme.muted)
-            Text("No paired devices yet")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(BrandTheme.cream)
-            Text("Connect over USB-C or Wi-Fi and click Pair New Device to link your Android tablet or phone.")
-                .font(.system(size: 12.5))
-                .foregroundStyle(BrandTheme.muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 360)
+    // MARK: - Hero Device Card
+
+    private func heroDeviceCard(_ row: DeviceRow) -> some View {
+        let isConnected = row.status == .connected
+        let formFactor = store.formFactor(for: row)
+
+        return HStack(alignment: .center, spacing: 20) {
+            DeviceHardwarePreview(
+                formFactor: formFactor,
+                metrics: store.bezelMetrics(for: row),
+                isConnected: isConnected,
+                isLive: store.isPreviewLive(for: row),
+                isReverseCasting: store.isReverseCastingByDevice[row.deviceId] ?? false,
+                previewImage: store.previewImagesByDevice[row.deviceId]
+            ) {
+                store.triggerQuickAction(.reverseCast, for: row.deviceId)
+            }
+
+            heroCardDetails(row: row, formFactor: formFactor, isConnected: isConnected)
         }
-        .frame(maxWidth: .infinity, minHeight: 240)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 22)
         .background(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(BrandTheme.cardSurface)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(BrandTheme.hairline, lineWidth: 1)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(
+                    isConnected ? BrandTheme.copper.opacity(0.22) : BrandTheme.hairline,
+                    lineWidth: 1
+                )
         )
     }
 
-    private func deviceCard(_ row: DeviceRow) -> some View {
-        let isSelected = store.viewState.activeDeviceId == row.deviceId
-        return HStack(spacing: 14) {
-            Circle()
-                .fill(statusColor(for: row.status))
-                .frame(width: 9, height: 9)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 8) {
+    private func heroCardDetails(
+        row: DeviceRow,
+        formFactor: DeviceFormFactor,
+        isConnected: Bool
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text(row.name)
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: 23, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)
+                        .lineLimit(1)
 
-                    if let transport = row.transport {
-                        Text(ControlCenterPresenter.shortTransportLabel(transport))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(BrandTheme.sand)
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color(hex: 0x2A1F16)))
-                    }
+                    DeviceTelemetryPills(
+                        row: row,
+                        telemetry: store.telemetryByDevice[row.deviceId],
+                        latencyMs: store.latencyMsByDevice[row.deviceId]
+                    )
                 }
-                Text(row.subtitle)
-                    .font(.system(size: 12))
-                    .foregroundStyle(BrandTheme.muted)
+
+                Spacer()
+
+                heroOverflowMenu(for: row)
             }
 
-            Spacer()
+            Text(heroDescription(for: row, formFactor: formFactor))
+                .font(.system(size: 12.5))
+                .foregroundStyle(BrandTheme.muted)
+                .lineLimit(2)
 
-            deviceActions(for: row, isSelected: isSelected)
+            quickActionsRow(for: row, isConnected: isConnected)
         }
-        .padding(16)
-        .background(RoundedRectangle(cornerRadius: 14).fill(BrandTheme.cardSurface))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(isSelected ? BrandTheme.copper.opacity(0.45) : BrandTheme.hairline, lineWidth: 1)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func deviceActions(for row: DeviceRow, isSelected: Bool) -> some View {
-        HStack(spacing: 8) {
-            if row.status == .connected {
-                let fill: AnyShapeStyle = isSelected
-                    ? AnyShapeStyle(BrandTheme.warmCopperGradient)
-                    : AnyShapeStyle(Color.white.opacity(0.08))
-                actionPill(
-                    isSelected ? "Active" : "Select",
-                    foreground: isSelected ? BrandTheme.onCopper : BrandTheme.cream,
-                    fill: fill
+    private func heroDescription(
+        for row: DeviceRow,
+        formFactor: DeviceFormFactor
+    ) -> String {
+        let hardware = formFactor == .phone ? "phone" : "tablet"
+        switch row.status {
+        case .connected:
+            let modeText = row.displayMode == .extend
+                ? "extended display"
+                : "mirrored display"
+            return "Connected as \(modeText) and companion \(hardware) · Low latency link"
+        case .pendingApproval:
+            return "Waiting for pairing approval on this Mac"
+        case .trusted:
+            return "Paired \(hardware) in standby · Open Duetoo on device to connect"
+        }
+    }
+
+    private func quickActionsRow(
+        for row: DeviceRow,
+        isConnected: Bool
+    ) -> some View {
+        HStack(spacing: 9) {
+            ForEach(Self.heroQuickActions) { feature in
+                QuickActionTile(
+                    feature: feature,
+                    deviceName: row.name,
+                    launchState: store.quickActionState(
+                        for: row.deviceId,
+                        feature: feature
+                    ),
+                    isFeatureActive: isFeatureActive(feature, for: row),
+                    isEnabled: isConnected
                 ) {
-                    store.selectedDeviceId = row.deviceId
-                    store.refresh()
+                    store.triggerQuickAction(feature, for: row.deviceId)
                 }
             }
+        }
+    }
 
-            actionPill(
-                row.permission == .control ? "Control" : "View only",
-                foreground: BrandTheme.cream,
-                fill: AnyShapeStyle(Color.white.opacity(0.06)),
-                bordered: true
+    private func isFeatureActive(
+        _ feature: DeviceHubFeature,
+        for row: DeviceRow
+    ) -> Bool {
+        guard row.status == .connected else { return false }
+        switch feature {
+        case .extendDisplay:
+            return store.isStreaming && row.displayMode == .extend
+        case .reverseCast:
+            return false
+        case .fileDrop:
+            return row.filesEnabled
+        case .sharedClipboard:
+            return (store.clipboardModes[row.deviceId] ?? .off) != .off
+        case .notifications:
+            return store.notificationsEnabled[row.deviceId] ?? false
+        }
+    }
+
+    private func heroOverflowMenu(for row: DeviceRow) -> some View {
+        Menu {
+            if row.status == .connected {
+                Button("Request Notification Access") {
+                    store.triggerQuickAction(.notifications, for: row.deviceId)
+                }
+                Divider()
+            }
+
+            Button(
+                row.permission == .control
+                    ? "Switch to View Only"
+                    : "Allow Touch & Input Control"
             ) {
-                let next: DeviceRowAction = row.permission == .control ? .setViewOnly : .setControl
+                let next: DeviceRowAction = row.permission == .control
+                    ? .setViewOnly
+                    : .setControl
                 store.performDeviceAction(next, for: row.deviceId)
             }
 
+            Button("Show Pairing QR Code") {
+                store.showQRCode()
+            }
+
             if row.status == .connected {
-                actionPill(
-                    "Disconnect",
-                    foreground: BrandTheme.muted,
-                    fill: AnyShapeStyle(Color.white.opacity(0.04))
-                ) {
+                Divider()
+                Button("Disconnect") {
                     store.performDeviceAction(.disconnect, for: row.deviceId)
                 }
             }
 
-            actionPill(
-                "Forget",
-                foreground: Color.red.opacity(0.85),
-                fill: AnyShapeStyle(Color.red.opacity(0.1))
-            ) {
+            Divider()
+            Button("Forget Device", role: .destructive) {
                 store.performDeviceAction(.forget, for: row.deviceId)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(BrandTheme.muted)
+                .frame(width: 28, height: 28)
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(BrandTheme.inkRaised)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .stroke(BrandTheme.hairline, lineWidth: 1)
+                )
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    // MARK: - Helpers
+}
+
+private extension DevicesView {
+    // MARK: - Other Paired Devices Strip
+
+    private func otherPairedDevicesSection(_ others: [DeviceRow]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Other Paired Devices")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(BrandTheme.muted)
+
+            VStack(spacing: 10) {
+                ForEach(others, id: \.deviceId) { row in
+                    otherPairedDeviceRow(row)
+                }
             }
         }
     }
 
-    private func actionPill(
-        _ title: String,
-        foreground: Color,
-        fill: AnyShapeStyle,
-        bordered: Bool = false,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(title, action: action)
-            .font(.system(size: 11.5, weight: .medium))
-            .foregroundStyle(foreground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(fill))
-            .overlay(
-                RoundedRectangle(cornerRadius: 7)
-                    .stroke(bordered ? BrandTheme.hairline : Color.clear, lineWidth: 1)
-            )
-            .buttonStyle(.plain)
+    private func otherPairedDeviceRow(_ row: DeviceRow) -> some View {
+        let formFactor = store.formFactor(for: row)
+        let isConnected = row.status == .connected
+
+        return HStack(spacing: 14) {
+            Image(systemName: formFactor == .phone ? "iphone" : "ipad.landscape")
+                .font(.system(size: 19, weight: .light))
+                .foregroundStyle(isConnected ? BrandTheme.copper : BrandTheme.sand.opacity(0.65))
+                .frame(width: 28)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(row.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(BrandTheme.cream)
+
+                Text(
+                    isConnected
+                        ? "Connected · \(ControlCenterPresenter.shortTransportLabel(row.transport))"
+                        : "Ready to connect · Tap to wake"
+                )
+                .font(.system(size: 12))
+                .foregroundStyle(BrandTheme.muted)
+            }
+
+            Spacer()
+
+            connectStripButton(for: row, isConnected: isConnected)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(BrandTheme.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(BrandTheme.hairline, lineWidth: 1)
+        )
     }
 
-    private func statusColor(for status: DeviceRowStatus) -> Color {
-        switch status {
-        case .connected: return BrandTheme.emerald
-        case .pendingApproval: return BrandTheme.copper
-        case .trusted: return BrandTheme.muted.opacity(0.45)
+    private func connectStripButton(for row: DeviceRow, isConnected: Bool) -> some View {
+        Button {
+            store.selectDevice(row.deviceId, openDevicesTab: true)
+            if !isConnected {
+                store.pairNewDevice()
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: isConnected ? "checkmark.circle" : "wifi")
+                    .font(.system(size: 11.5, weight: .medium))
+                Text(isConnected ? "Inspect" : "Connect")
+                    .font(.system(size: 12, weight: .medium))
+            }
+            .foregroundStyle(BrandTheme.cream)
+            .padding(.horizontal, 13)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(BrandTheme.inkRaised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(BrandTheme.hairlineStrong, lineWidth: 1)
+            )
         }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Empty State
+
+    private var emptyState: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "laptopcomputer.and.ipad")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(BrandTheme.copperGradient)
+
+            Text("No paired devices yet")
+                .font(.system(size: 15.5, weight: .semibold))
+                .foregroundStyle(BrandTheme.cream)
+
+            Text(
+                "Connect your Android tablet or phone over USB-C or Wi-Fi "
+                    + "and click + Pair Device to link it with your Mac."
+            )
+            .font(.system(size: 12.5))
+            .foregroundStyle(BrandTheme.muted)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 380)
+
+            Button {
+                store.showQRCode()
+            } label: {
+                Label("Show QR Code", systemImage: "qrcode")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(BrandTheme.cream)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(BrandTheme.inkRaised)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(BrandTheme.hairline, lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 4)
+        }
+        .frame(maxWidth: .infinity, minHeight: 260)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(BrandTheme.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(BrandTheme.hairline, lineWidth: 1)
+        )
     }
 }

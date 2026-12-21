@@ -97,6 +97,29 @@ struct SettingsView: View {
         VStack(spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
+                    Text("Auto-start display on connect")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(BrandTheme.cream)
+                    Text("Automatically launch a virtual display when a device connects or reconnects")
+                        .font(.system(size: 12))
+                        .foregroundStyle(BrandTheme.muted)
+                }
+                Spacer()
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { store.autoStartDisplayOnConnect },
+                        set: { store.setAutoStartDisplayOnConnect($0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(CopperToggleStyle())
+            }
+
+            Rectangle().fill(BrandTheme.hairline).frame(height: 1)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("Latency Probe (Diagnostics)")
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)

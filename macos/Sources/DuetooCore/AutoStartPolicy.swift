@@ -22,9 +22,7 @@ public enum AutoStartPolicy {
         switch trigger {
         case .unapproved:
             return .none
-        case .trustedReconnect:
-            return .start
-        case .codeOrQrApproved:
+        case .trustedReconnect, .codeOrQrApproved:
             return startStreamingImmediately ? .start : .none
         }
     }

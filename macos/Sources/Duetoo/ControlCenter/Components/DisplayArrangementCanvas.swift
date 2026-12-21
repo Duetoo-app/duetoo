@@ -3,10 +3,22 @@ import SwiftUI
 
 struct DisplayArrangementCanvas: View {
     let hostDisplay: ControlCenterHostDisplay
-    let connectedDisplay: ControlCenterConnectedDisplay?
+    var externalDisplays: [ControlCenterExternalDisplay] = []
+    let connectedDisplays: [ControlCenterConnectedDisplay]
     let isStreaming: Bool
+    var physicalAnchorsProvider: () -> [DisplayArrangementGeometry.Anchor] = { [] }
+    var deviceBoundsProvider: (Data) -> DisplayArrangementGeometry.Rect? = { _ in nil }
+    let onSelectDevice: (Data) -> Void
+    var onMoveDisplay: (
+        Data,
+        Int32,
+        Int32,
+        DisplayArrangementGeometry.SavedPlacement?
+    ) -> Void = { _, _, _, _ in }
     let onToggleStreaming: () -> Void
     let onPairNewDevice: () -> Void
+
+    @State private var activeSnapEdge: DisplayArrangementGeometry.SnapEdge?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -35,7 +47,12 @@ struct DisplayArrangementCanvas: View {
 
                 Spacer()
 
-                if connectedDisplay != nil {
+                if let edge = activeSnapEdge {
+                    DisplayArrangementSnapGhost(edge: edge, compact: connectedDisplays.count > 1)
+                        .transition(.opacity)
+                }
+
+                if !connectedDisplays.isEmpty {
                     Button(action: onToggleStreaming) {
                         HStack(spacing: 5) {
                             Image(systemName: isStreaming ? "stop.fill" : "play.fill")
@@ -60,32 +77,88 @@ struct DisplayArrangementCanvas: View {
             .padding(.horizontal, 18)
             .padding(.top, 14)
 
-            // Center Display Pair
-            HStack(spacing: 0) {
-                Spacer(minLength: 16)
-
-                macDisplayTile
-
-                copperLinkBridge(active: connectedDisplay != nil)
-                    .padding(.horizontal, 4)
-                    .offset(y: -14)
-
-                if let connectedDisplay {
-                    tabletDisplayTile(connectedDisplay)
-                } else {
-                    waitingDisplayTile
-                }
-
-                Spacer(minLength: 16)
-            }
-            .padding(.top, 54)
-            .padding(.bottom, 24)
+            // Spatial real-bounds layout when an Extend display is active; otherwise horizontal row
+            arrangementContent
+                .padding(.top, 48)
+                .padding(.bottom, 18)
+                .padding(.horizontal, 26)
         }
         .frame(maxWidth: .infinity, minHeight: 270, maxHeight: 300)
         .overlay(
             RoundedRectangle(cornerRadius: 16)
                 .stroke(BrandTheme.hairline, lineWidth: 1)
         )
+    }
+
+    @ViewBuilder
+    private var arrangementContent: some View {
+        let anchors = physicalAnchorsProvider()
+        let hasExtend = connectedDisplays.contains { $0.modeBadge == "Extend" }
+        if hasExtend && !anchors.isEmpty {
+            DisplayArrangementSpatialStage(
+                hostDisplay: hostDisplay,
+                externalDisplays: externalDisplays,
+                connectedDisplays: connectedDisplays,
+                anchors: anchors,
+                deviceBoundsProvider: deviceBoundsProvider,
+                onSelectDevice: { deviceId in
+                    withAnimation(.easeInOut(duration: 0.16)) {
+                        onSelectDevice(deviceId)
+                    }
+                },
+                onSnapEdgeChanged: { edge in
+                    activeSnapEdge = edge
+                },
+                onMoveDisplay: onMoveDisplay
+            )
+        } else {
+            arrangementRow
+        }
+    }
+
+    private var arrangementRow: some View {
+        let totalCount = 1 + externalDisplays.count + connectedDisplays.count
+        let isMultiDisplay = totalCount > 2
+
+        return GeometryReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    Spacer(minLength: 12)
+
+                    macDisplayTile
+
+                    if !externalDisplays.isEmpty {
+                        HStack(spacing: 14) {
+                            ForEach(externalDisplays) { external in
+                                externalDisplayTile(external, compact: isMultiDisplay)
+                            }
+                        }
+                        .padding(.leading, 14)
+                    }
+
+                    copperLinkBridge(
+                        active: !connectedDisplays.isEmpty,
+                        compact: isMultiDisplay
+                    )
+                    .padding(.horizontal, isMultiDisplay ? 2 : 4)
+                    .offset(y: -14)
+
+                    if connectedDisplays.isEmpty {
+                        waitingDisplayTile
+                    } else {
+                        HStack(spacing: 14) {
+                            ForEach(connectedDisplays) { display in
+                                tabletDisplayTile(display, compact: isMultiDisplay)
+                            }
+                        }
+                    }
+
+                    Spacer(minLength: 12)
+                }
+                .padding(.vertical, 10)
+                .frame(minWidth: proxy.size.width, minHeight: proxy.size.height)
+            }
+        }
     }
 
     private var subtleGridBackground: some View {
@@ -148,31 +221,104 @@ struct DisplayArrangementCanvas: View {
         DisplayArrangementMacTile(hostDisplay: hostDisplay)
     }
 
-    private func tabletDisplayTile(_ display: ControlCenterConnectedDisplay) -> some View {
-        DisplayArrangementTabletTile(display: display)
+    private func externalDisplayTile(
+        _ display: ControlCenterExternalDisplay,
+        compact: Bool
+    ) -> some View {
+        DisplayArrangementExternalTile(display: display, compact: compact)
+    }
+
+    private func tabletDisplayTile(
+        _ display: ControlCenterConnectedDisplay,
+        compact: Bool
+    ) -> some View {
+        let isExtend = display.modeBadge == "Extend"
+        return DisplayArrangementInteractiveTile(
+            display: display,
+            compact: compact,
+            isDraggable: isExtend,
+            onSelect: {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    onSelectDevice(display.deviceId)
+                }
+            },
+            onDragChanged: { translation in
+                guard let snap = computeSnap(for: display.deviceId, translation: translation) else {
+                    activeSnapEdge = nil
+                    return
+                }
+                activeSnapEdge = snap.result.edge
+            },
+            onDragEnded: { translation in
+                activeSnapEdge = nil
+                guard let snap = computeSnap(for: display.deviceId, translation: translation) else {
+                    return
+                }
+                let saved = DisplayArrangementGeometry.makeSavedPlacement(
+                    snapped: snap.result,
+                    anchors: snap.anchors
+                )
+                onMoveDisplay(
+                    display.deviceId,
+                    snap.result.originX,
+                    snap.result.originY,
+                    saved
+                )
+            }
+        )
+    }
+
+    private func computeSnap(
+        for deviceId: Data,
+        translation: CGSize
+    ) -> (
+        result: DisplayArrangementGeometry.SnapResult,
+        anchors: [DisplayArrangementGeometry.Anchor]
+    )? {
+        let anchors = physicalAnchorsProvider()
+        guard !anchors.isEmpty else { return nil }
+        let current = deviceBoundsProvider(deviceId)
+            ?? DisplayArrangementGeometry.Rect(
+                x: anchors.map(\.rect.maxX).max() ?? 1512,
+                y: 0,
+                width: 1150,
+                height: 760
+            )
+        // Approximate 1pt drag ≈ 10 real display pixels for responsive edge snapping.
+        let scale: Double = 10.0
+        let target = DisplayArrangementGeometry.Point(
+            x: current.x + Double(translation.width) * scale,
+            y: current.y + Double(translation.height) * scale
+        )
+        guard let result = DisplayArrangementGeometry.snap(
+            movingSize: .init(width: current.width, height: current.height),
+            targetOrigin: target,
+            anchors: anchors
+        ) else { return nil }
+        return (result, anchors)
     }
 
     private var waitingDisplayTile: some View {
         DisplayArrangementWaitingTile(onPairNewDevice: onPairNewDevice)
     }
 
-    private func copperLinkBridge(active: Bool) -> some View {
+    private func copperLinkBridge(active: Bool, compact: Bool = false) -> some View {
         ZStack {
             if active {
                 Ellipse()
                     .fill(BrandTheme.copper.opacity(0.32))
-                    .frame(width: 108, height: 34)
+                    .frame(width: compact ? 64 : 108, height: 34)
                     .blur(radius: 12)
             }
 
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.left").font(.system(size: 11, weight: .semibold))
-                Image(systemName: "link").font(.system(size: 13, weight: .bold))
-                Image(systemName: "arrow.right").font(.system(size: 11, weight: .semibold))
+            HStack(spacing: compact ? 6 : 10) {
+                Image(systemName: "arrow.left").font(.system(size: compact ? 10 : 11, weight: .semibold))
+                Image(systemName: "link").font(.system(size: compact ? 11.5 : 13, weight: .bold))
+                Image(systemName: "arrow.right").font(.system(size: compact ? 10 : 11, weight: .semibold))
             }
             .foregroundStyle(active ? BrandTheme.sand : BrandTheme.muted.opacity(0.5))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, compact ? 9 : 14)
+            .padding(.vertical, compact ? 6 : 7)
             .background(
                 RoundedRectangle(cornerRadius: 8)
                     .fill(active ? Color(hex: 0x2A1F16).opacity(0.9) : Color.white.opacity(0.04))
@@ -182,7 +328,7 @@ struct DisplayArrangementCanvas: View {
                     .stroke(active ? BrandTheme.copper.opacity(0.55) : BrandTheme.hairline, lineWidth: 1)
             )
         }
-        .frame(width: 116)
+        .frame(width: compact ? 74 : 116)
     }
 }
 
@@ -235,47 +381,6 @@ private struct DisplayArrangementMacTile: View {
             }
 
             DisplayArrangementSpecPill(text: hostDisplay.specPill)
-        }
-    }
-}
-
-private struct DisplayArrangementTabletTile: View {
-    let display: ControlCenterConnectedDisplay
-
-    var body: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 11)
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(hex: 0x26201B), Color(hex: 0x14161B)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11)
-                            .stroke(Color.white.opacity(0.18), lineWidth: 1.5)
-                    )
-
-                VStack(spacing: 4) {
-                    Text("[2]")
-                        .font(.system(size: 16, weight: .semibold, design: .rounded))
-                        .foregroundStyle(BrandTheme.copperGradient)
-                    Text(display.modeTitle)
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(BrandTheme.cream)
-                }
-
-                VStack {
-                    HStack { Spacer(); DisplayArrangementBadge(text: display.modeBadge) }
-                    Spacer()
-                }
-                .padding(8)
-            }
-            .frame(width: 196, height: 128)
-
-            DisplayArrangementSpecPill(text: display.specPill)
         }
     }
 }
@@ -333,16 +438,28 @@ private struct DisplayArrangementBadge: View {
     }
 }
 
-private struct DisplayArrangementSpecPill: View {
+struct DisplayArrangementSpecPill: View {
     let text: String
+    var isHighlighted: Bool = false
 
     var body: some View {
         Text(text)
             .font(.system(size: 11, weight: .medium, design: .rounded))
-            .foregroundStyle(BrandTheme.muted)
+            .foregroundStyle(isHighlighted ? BrandTheme.sand : BrandTheme.muted)
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color.white.opacity(0.05)))
-            .overlay(Capsule().stroke(BrandTheme.hairline, lineWidth: 1))
+            .background(
+                Capsule().fill(
+                    isHighlighted
+                        ? Color(hex: 0x2A1F16).opacity(0.75)
+                        : Color.white.opacity(0.05)
+                )
+            )
+            .overlay(
+                Capsule().stroke(
+                    isHighlighted ? BrandTheme.copper.opacity(0.45) : BrandTheme.hairline,
+                    lineWidth: 1
+                )
+            )
     }
 }

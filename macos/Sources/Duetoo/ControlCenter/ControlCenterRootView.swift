@@ -8,6 +8,12 @@ struct ControlCenterRootView: View {
         HStack(spacing: 0) {
             ControlCenterSidebar(
                 selectedTab: $store.selectedTab,
+                isDevicesExpanded: $store.isDevicesSidebarExpanded,
+                deviceRows: store.deviceRows,
+                selectedDeviceId: store.selectedDeviceId ?? store.viewState.activeDeviceId,
+                onSelectDevice: { deviceId in
+                    store.selectDevice(deviceId, openDevicesTab: true)
+                },
                 footerStatus: store.viewState.footerStatus
             )
 
@@ -33,5 +39,8 @@ struct ControlCenterRootView: View {
         }
         .ignoresSafeArea(.all, edges: .top)
         .preferredColorScheme(.dark)
+        .onChange(of: store.selectedTab) {
+            store.refresh()
+        }
     }
 }

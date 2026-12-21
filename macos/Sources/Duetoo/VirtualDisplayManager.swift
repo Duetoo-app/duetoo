@@ -261,6 +261,25 @@ class VirtualDisplayManager { // swiftlint:disable:this type_body_length
         return .ok(displayID)
     }
 
+    /// Moves an active independent (Extend) virtual display to a new real pixel origin
+    /// in a single CoreGraphics transaction without disturbing physical displays.
+    @discardableResult
+    func moveDisplay(
+        displayID: CGDirectDisplayID,
+        originX: Int32,
+        originY: Int32
+    ) -> Bool {
+        guard let panel = panels.values.first(where: { $0.displayID == displayID }),
+              panel.placement == .independentExtend
+        else { return false }
+        return VirtualDisplayArranger.setDisplayOrigin(
+            displayID: displayID,
+            originX: originX,
+            originY: originY,
+            log: { DuetooLog.log($0) }
+        )
+    }
+
     func removeDisplay(key: String) {
         if ops.deferIfBusy(.remove(key: key)) {
             DuetooLog.log(

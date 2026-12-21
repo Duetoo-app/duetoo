@@ -287,6 +287,27 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         )
     }
 
+    /// Updates one virtual display's real CoreGraphics origin in a single clean
+    /// transaction without touching any physical display's mode or origin.
+    @discardableResult
+    static func setDisplayOrigin(
+        displayID: CGDirectDisplayID,
+        originX: Int32,
+        originY: Int32,
+        log: (String) -> Void
+    ) -> Bool {
+        var config: CGDisplayConfigRef?
+        guard CGBeginDisplayConfiguration(&config) == .success,
+              let config else {
+            log("setDisplayOrigin: CGBeginDisplayConfiguration failed")
+            return false
+        }
+        _ = CGConfigureDisplayOrigin(config, displayID, originX, originY)
+        let result = CGCompleteDisplayConfiguration(config, .forSession)
+        log("setDisplayOrigin id=\(displayID) origin=(\(originX),\(originY)) result=\(result.rawValue)")
+        return result == .success
+    }
+
     private static func logPlaceResults(
         panels: [PanelRef],
         mirrorTarget: CGDirectDisplayID,
@@ -401,16 +422,25 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
                 continue
             }
             let id = CGDirectDisplayID(snap.id)
-            _ = CGConfigureDisplayMirrorOfDisplay(config, id, noMirrorParent)
-            _ = CGConfigureDisplayOrigin(
-                config, id, Int32(pin.originX), Int32(pin.originY)
-            )
-            if pin.isBuiltin, let mode = builtInMode, id == builtIn {
+            let isCurrentlyMirrored = CGDisplayMirrorsDisplay(id) != kCGNullDirectDisplay
+            if isCurrentlyMirrored {
+                _ = CGConfigureDisplayMirrorOfDisplay(config, id, noMirrorParent)
+            }
+            let needsOrigin = snap.originX != pin.originX || snap.originY != pin.originY
+            if needsOrigin {
+                _ = CGConfigureDisplayOrigin(
+                    config, id, Int32(pin.originX), Int32(pin.originY)
+                )
+            }
+            if pin.isBuiltin, let mode = builtInMode, id == builtIn,
+               let liveMode = CGDisplayCopyDisplayMode(id),
+               liveMode.ioDisplayModeID != mode.ioDisplayModeID {
                 CGConfigureDisplayWithDisplayMode(config, id, mode, nil)
             }
             log(
                 "Pin \(pin.isBuiltin ? "builtin" : "external") " +
-                "id=\(id) origin=(\(pin.originX),\(pin.originY))"
+                "id=\(id) origin=(\(pin.originX),\(pin.originY)) " +
+                "changed=\(isCurrentlyMirrored || needsOrigin)"
             )
         }
     }
@@ -423,10 +453,14 @@ enum VirtualDisplayArranger { // swiftlint:disable:this type_body_length
         builtInOriginY: Int32?
     ) {
         if CGDisplayIsBuiltin(builtIn) != 0 {
-            if let ox = builtInOriginX, let oy = builtInOriginY {
+            let bounds = CGDisplayBounds(builtIn)
+            if let ox = builtInOriginX, let oy = builtInOriginY,
+               Int32(bounds.origin.x) != ox || Int32(bounds.origin.y) != oy {
                 _ = CGConfigureDisplayOrigin(config, builtIn, ox, oy)
             }
-            if let mode = builtInMode {
+            if let mode = builtInMode,
+               let liveMode = CGDisplayCopyDisplayMode(builtIn),
+               liveMode.ioDisplayModeID != mode.ioDisplayModeID {
                 CGConfigureDisplayWithDisplayMode(config, builtIn, mode, nil)
             }
         }

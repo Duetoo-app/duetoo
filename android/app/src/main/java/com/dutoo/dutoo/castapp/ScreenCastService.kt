@@ -153,7 +153,11 @@ class ScreenCastService : Service() {
         }
 
         override fun onCapturedContentResize(width: Int, height: Int) {
-            dispatch(ReverseCastController.Event.RotationOrSizeChange)
+            // API 34+ fires onCapturedContentResize immediately upon virtual display
+            // attach. Do not enter Reconfiguring (which clears frameListener without a
+            // live reconfigure pipeline); instead request an IDR on resize.
+            Log.i(TAG, "onCapturedContentResize ${width}x$height")
+            encoder?.requestSyncFrame()
         }
     }
 
@@ -175,13 +179,24 @@ class ScreenCastService : Service() {
         CastRuntime.frameListener = EncodedFrameListener { bytes, isKeyFrame, ptsUs ->
             val au = accessUnitBuilder.build(isKeyFrame, bytes)
             val nextSeq = frameSeq.incrementAndGet()
-            ReverseCastControl.activeHandler?.sendAccessUnit(
-                configSeq = seq,
-                frameSeq = nextSeq,
-                ptsMs = ptsUs / 1_000L,
-                isKey = isKeyFrame,
-                accessUnit = au
-            )
+            val guard = com.dutoo.dutoo.DeviceHubControl.controlGuard
+            val sendBlock = {
+                val sent = ReverseCastControl.activeHandler?.sendAccessUnit(
+                    configSeq = seq,
+                    frameSeq = nextSeq,
+                    ptsMs = ptsUs / 1_000L,
+                    isKey = isKeyFrame,
+                    accessUnit = au
+                ) ?: 0
+                if (nextSeq == 1L || nextSeq % 60L == 0L) {
+                    Log.i(
+                        TAG,
+                        "sent cast frame #$nextSeq key=$isKeyFrame bytes=${au.size} frags=$sent"
+                    )
+                }
+                Unit
+            }
+            if (guard != null) guard(sendBlock) else sendBlock()
         }
         val session = encoderFactory.create(
             EncoderConfig(
@@ -210,16 +225,20 @@ class ScreenCastService : Service() {
             handler = mainHandler
         )
         if (virtualDisplay != null) {
-            ReverseCastControl.activeHandler?.sendConfig(
-                CastConfig(
-                    configSeq = seq,
-                    codec = codecId,
-                    width = width,
-                    height = height,
-                    fps = fps,
-                    rotation = 0
-                )
+            val config = CastConfig(
+                configSeq = seq,
+                codec = codecId,
+                width = width,
+                height = height,
+                fps = fps,
+                rotation = 0
             )
+            val guard = com.dutoo.dutoo.DeviceHubControl.controlGuard
+            val sendConfigBlock = {
+                ReverseCastControl.activeHandler?.sendConfig(config)
+                Unit
+            }
+            if (guard != null) guard(sendConfigBlock) else sendConfigBlock()
             ReverseCastControl.activeHandler?.let { handler ->
                 val prev = handler.callbacks
                 handler.callbacks = prev.copy(

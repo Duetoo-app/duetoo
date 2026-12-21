@@ -25,8 +25,22 @@ struct DisplaysView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     DisplayArrangementCanvas(
                         hostDisplay: store.viewState.hostDisplay,
-                        connectedDisplay: store.viewState.connectedDisplay,
-                        isStreaming: store.isStreaming,
+                        externalDisplays: store.viewState.externalDisplays,
+                        connectedDisplays: store.viewState.connectedDisplays,
+                        isStreaming: store.viewState.isActiveDeviceStreaming,
+                        physicalAnchorsProvider: { store.physicalAnchors() },
+                        deviceBoundsProvider: { store.displayBounds(for: $0) },
+                        onSelectDevice: { deviceId in
+                            store.selectDevice(deviceId, openDevicesTab: false)
+                        },
+                        onMoveDisplay: { deviceId, originX, originY, placement in
+                            store.moveDisplay(
+                                deviceId: deviceId,
+                                toOriginX: originX,
+                                originY: originY,
+                                placement: placement
+                            )
+                        },
                         onToggleStreaming: { store.toggleStreaming() },
                         onPairNewDevice: { store.pairNewDevice() }
                     )

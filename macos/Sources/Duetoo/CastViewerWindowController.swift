@@ -2,20 +2,33 @@ import AppKit
 import AVFoundation
 import DuetooCore
 
-// swiftlint:disable type_body_length
+// swiftlint:disable file_length type_body_length
 /// Reverse-cast viewer window with Spec 025 interactive mouse/keyboard/nav input.
 @MainActor
 final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
+    private static let charcoal = NSColor(srgbRed: 16.0 / 255.0, green: 17.0 / 255.0, blue: 20.0 / 255.0, alpha: 1)
+    private static let hairline = NSColor.white.withAlphaComponent(0.08)
+    private static let headerHeight: CGFloat = 34
+    private static let dockedBarHeight: CGFloat = 38
+
     private let displayLayer = AVSampleBufferDisplayLayer()
-    private let statusLabel = NSTextField(labelWithString: "Waiting…")
-    private let badgeLabel = NSTextField(labelWithString: "View only")
-    private let navToolbar = NSStackView()
+    private let headerBar = NSView()
+    private let headerTitleLabel = NSTextField(labelWithString: "")
+    private let dockedNavBar = NSView()
+    private let navStack = NSStackView()
     private let enhancedBanner = NSStackView()
+    private var pinButton: CastViewerChromeButton?
+    private var rotateButton: CastViewerChromeButton?
+    private var backButton: CastViewerChromeButton?
+    private var homeButton: CastViewerChromeButton?
+    private var recentsButton: CastViewerChromeButton?
+    private var isAlwaysOnTop = false
     private var hostView: InteractiveLayerHostView?
     private var streamWidth: Double = 0
     private var streamHeight: Double = 0
     private var controlState = CastControlState(mode: .off, reason: .castInactive)
     private var dragging = false
+    private var deviceName: String = "Device"
 
     var onClose: (() -> Void)?
     var onPointerEvent: ((CastPointerEvent) -> Void)?
@@ -26,14 +39,20 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
 
     convenience init(deviceName: String) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 360, height: 640),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 700),
+            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "\(deviceName) — screen"
+        window.title = "Duetoo — \(deviceName)"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.backgroundColor = Self.charcoal
         window.collectionBehavior = [.fullScreenPrimary]
         self.init(window: window)
+        self.deviceName = deviceName
         window.delegate = self
         setupContent()
         CastViewerRegistry.shared.register(window)
@@ -43,8 +62,108 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         guard let content = window?.contentView else { return }
         let root = NSView(frame: content.bounds)
         root.autoresizingMask = [.width, .height]
+        root.wantsLayer = true
+        root.layer?.backgroundColor = Self.charcoal.cgColor
         content.addSubview(root)
 
+        setupHeaderBar(in: root)
+        setupVideoHost(in: root)
+        setupDockedNavBar(in: root)
+        setupEnhancedBanner(in: root)
+
+        let headerHairline = makeHairlineView(in: root)
+        let footerHairline = makeHairlineView(in: root)
+
+        guard let host = hostView else { return }
+        NSLayoutConstraint.activate([
+            headerBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            headerBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            headerBar.topAnchor.constraint(equalTo: root.topAnchor),
+            headerBar.heightAnchor.constraint(equalToConstant: Self.headerHeight),
+
+            headerHairline.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            headerHairline.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            headerHairline.topAnchor.constraint(equalTo: headerBar.bottomAnchor),
+            headerHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            host.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            host.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            host.topAnchor.constraint(equalTo: headerHairline.bottomAnchor),
+            host.bottomAnchor.constraint(equalTo: footerHairline.topAnchor),
+
+            footerHairline.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            footerHairline.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            footerHairline.heightAnchor.constraint(equalToConstant: 1),
+
+            dockedNavBar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            dockedNavBar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            dockedNavBar.topAnchor.constraint(equalTo: footerHairline.bottomAnchor),
+            dockedNavBar.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            dockedNavBar.heightAnchor.constraint(equalToConstant: Self.dockedBarHeight),
+
+            enhancedBanner.centerXAnchor.constraint(equalTo: host.centerXAnchor),
+            enhancedBanner.topAnchor.constraint(equalTo: host.topAnchor, constant: 10)
+        ])
+    }
+
+    private func makeHairlineView(in root: NSView) -> NSView {
+        let line = NSView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.wantsLayer = true
+        line.layer?.backgroundColor = Self.hairline.cgColor
+        root.addSubview(line)
+        return line
+    }
+
+    private func setupHeaderBar(in root: NSView) {
+        headerBar.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.wantsLayer = true
+        headerBar.layer?.backgroundColor = Self.charcoal.cgColor
+        root.addSubview(headerBar)
+
+        headerTitleLabel.stringValue = deviceName
+        headerTitleLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        headerTitleLabel.textColor = CastViewerChromeButton.cream
+        headerTitleLabel.lineBreakMode = .byTruncatingTail
+        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(headerTitleLabel)
+
+        let pin = CastViewerChromeButton(
+            symbolName: "pin",
+            accessibilityLabel: "Pin Always on Top",
+            target: self,
+            action: #selector(tapTogglePin),
+            pointSize: 11.5
+        )
+        let rotate = CastViewerChromeButton(
+            symbolName: "rotate.right",
+            accessibilityLabel: "Rotate / Fit View",
+            target: self,
+            action: #selector(tapRotate),
+            pointSize: 11.5
+        )
+        pin.translatesAutoresizingMaskIntoConstraints = false
+        rotate.translatesAutoresizingMaskIntoConstraints = false
+        headerBar.addSubview(pin)
+        headerBar.addSubview(rotate)
+        self.pinButton = pin
+        self.rotateButton = rotate
+
+        NSLayoutConstraint.activate([
+            headerTitleLabel.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor),
+            headerTitleLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            rotate.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor, constant: -10),
+            rotate.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            rotate.widthAnchor.constraint(equalToConstant: 24),
+            rotate.heightAnchor.constraint(equalToConstant: 22),
+            pin.trailingAnchor.constraint(equalTo: rotate.leadingAnchor, constant: -4),
+            pin.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            pin.widthAnchor.constraint(equalToConstant: 24),
+            pin.heightAnchor.constraint(equalToConstant: 22)
+        ])
+    }
+
+    private func setupVideoHost(in root: NSView) {
         displayLayer.videoGravity = .resizeAspect
         displayLayer.backgroundColor = NSColor.black.cgColor
         let host = InteractiveLayerHostView(layer: displayLayer)
@@ -54,62 +173,85 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         host.onMouseUp = { [weak self] point in self?.handleMouseUp(at: point) }
         host.onScroll = { [weak self] point, dx, dy in self?.handleScroll(at: point, dx: dx, dy: dy) }
         host.onKeyDown = { [weak self] event in self?.handleKey(event) }
-        host.onHoverChanged = { [weak self] hovered in self?.updateToolbarVisibility(hovered: hovered) }
         root.addSubview(host)
         self.hostView = host
+    }
 
-        statusLabel.translatesAutoresizingMaskIntoConstraints = false
-        statusLabel.textColor = .secondaryLabelColor
-        root.addSubview(statusLabel)
+    private func setupDockedNavBar(in root: NSView) {
+        dockedNavBar.translatesAutoresizingMaskIntoConstraints = false
+        dockedNavBar.wantsLayer = true
+        dockedNavBar.layer?.backgroundColor = Self.charcoal.cgColor
+        root.addSubview(dockedNavBar)
 
-        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
-        badgeLabel.textColor = .tertiaryLabelColor
-        root.addSubview(badgeLabel)
+        navStack.orientation = .horizontal
+        navStack.distribution = .equalSpacing
+        navStack.alignment = .centerY
+        navStack.spacing = 42
+        navStack.translatesAutoresizingMaskIntoConstraints = false
 
-        setupNavToolbar(in: root)
-        setupEnhancedBanner(in: root)
+        let recents = CastViewerChromeButton(
+            symbolName: "square",
+            accessibilityLabel: "Recents",
+            target: self,
+            action: #selector(tapRecents),
+            pointSize: 12.5
+        )
+        let home = CastViewerChromeButton(
+            symbolName: "circle",
+            accessibilityLabel: "Home",
+            target: self,
+            action: #selector(tapHome),
+            pointSize: 13
+        )
+        let back = CastViewerChromeButton(
+            symbolName: "chevron.left",
+            accessibilityLabel: "Back",
+            target: self,
+            action: #selector(tapBack),
+            pointSize: 13
+        )
+        for btn in [recents, home, back] {
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                btn.widthAnchor.constraint(equalToConstant: 40),
+                btn.heightAnchor.constraint(equalToConstant: 26)
+            ])
+            navStack.addArrangedSubview(btn)
+        }
+        self.recentsButton = recents
+        self.homeButton = home
+        self.backButton = back
 
+        dockedNavBar.addSubview(navStack)
         NSLayoutConstraint.activate([
-            host.leadingAnchor.constraint(equalTo: root.leadingAnchor),
-            host.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            host.topAnchor.constraint(equalTo: root.topAnchor),
-            host.bottomAnchor.constraint(equalTo: root.bottomAnchor),
-            statusLabel.leadingAnchor.constraint(
-                equalTo: root.leadingAnchor, constant: 12
-            ),
-            statusLabel.bottomAnchor.constraint(
-                equalTo: root.bottomAnchor, constant: -12
-            ),
-            badgeLabel.trailingAnchor.constraint(
-                equalTo: root.trailingAnchor, constant: -12
-            ),
-            badgeLabel.bottomAnchor.constraint(
-                equalTo: root.bottomAnchor, constant: -12
-            ),
-            navToolbar.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            navToolbar.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -10),
-            enhancedBanner.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-            enhancedBanner.topAnchor.constraint(equalTo: root.topAnchor, constant: 10)
+            navStack.centerXAnchor.constraint(equalTo: dockedNavBar.centerXAnchor),
+            navStack.centerYAnchor.constraint(equalTo: dockedNavBar.centerYAnchor)
         ])
     }
 
-    private func setupNavToolbar(in root: NSView) {
-        navToolbar.orientation = .horizontal
-        navToolbar.spacing = 8
-        navToolbar.edgeInsets = NSEdgeInsets(top: 4, left: 10, bottom: 4, right: 10)
-        navToolbar.translatesAutoresizingMaskIntoConstraints = false
-        navToolbar.wantsLayer = true
-        navToolbar.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.65).cgColor
-        navToolbar.layer?.cornerRadius = 12
-        navToolbar.isHidden = true
+    @objc private func tapTogglePin() {
+        toggleAlwaysOnTop()
+    }
 
-        let back = makeNavButton(title: "◀ Back", action: #selector(tapBack))
-        let home = makeNavButton(title: "● Home", action: #selector(tapHome))
-        let recents = makeNavButton(title: "■ Recents", action: #selector(tapRecents))
-        navToolbar.addArrangedSubview(back)
-        navToolbar.addArrangedSubview(home)
-        navToolbar.addArrangedSubview(recents)
-        root.addSubview(navToolbar)
+    @objc private func tapRotate() {
+        rotateAndFit()
+    }
+
+    func toggleAlwaysOnTop() {
+        isAlwaysOnTop.toggle()
+        window?.level = isAlwaysOnTop ? .floating : .normal
+        pinButton?.isCopperActive = isAlwaysOnTop
+        pinButton?.setSymbol(isAlwaysOnTop ? "pin.fill" : "pin", pointSize: 11.5)
+    }
+
+    func fitWindow() {
+        guard streamWidth > 0, streamHeight > 0 else { return }
+        applyLayout(streamWidth: Int(streamWidth), streamHeight: Int(streamHeight))
+    }
+
+    func rotateAndFit() {
+        guard streamWidth > 0, streamHeight > 0 else { return }
+        applyLayout(streamWidth: Int(streamHeight), streamHeight: Int(streamWidth))
     }
 
     private func makeNavButton(title: String, action: Selector) -> NSButton {
@@ -170,29 +312,19 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func setStatus(_ text: String) {
-        statusLabel.stringValue = text
+        let suffix = text.isEmpty || text == "Live" ? "" : " · \(text)"
+        headerTitleLabel.stringValue = "\(deviceName)\(suffix)"
     }
 
     func setControlState(_ state: CastControlState) {
         controlState = state
-        switch state.mode {
-        case .off:
-            badgeLabel.stringValue = "View only"
-        case .needsPermission:
-            badgeLabel.stringValue = "View only — Enable control on device"
-        case .standard:
-            badgeLabel.stringValue = "Control"
-        case .enhanced:
-            badgeLabel.stringValue = "Enhanced control"
-        }
-        if !state.mode.isInteractive {
+        let interactive = state.mode.isInteractive
+        backButton?.isEnabled = interactive
+        homeButton?.isEnabled = interactive
+        recentsButton?.isEnabled = interactive
+        if !interactive {
             dragging = false
-            navToolbar.isHidden = true
         }
-    }
-
-    private func updateToolbarVisibility(hovered: Bool) {
-        navToolbar.isHidden = !(hovered && controlState.mode.isInteractive)
     }
 
     func applyLayout(streamWidth: Int, streamHeight: Int) {
@@ -201,13 +333,15 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         guard let window,
               let screen = window.screen ?? NSScreen.main
         else { return }
+        let chromeHeight = Double(Self.headerHeight + Self.dockedBarHeight + 2)
         let visible = screen.visibleFrame
+        let availHeight = max(200, visible.size.height - chromeHeight)
         let layoutScreen = CastViewerLayout.Screen(
             visible: .init(
                 x: visible.origin.x,
                 y: visible.origin.y,
                 width: visible.size.width,
-                height: visible.size.height
+                height: availHeight
             ),
             backingScale: screen.backingScaleFactor
         )
@@ -216,16 +350,17 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
             streamHeight: streamHeight,
             screen: layoutScreen
         )
+        let totalWidth = frame.width
+        let totalHeight = frame.height + chromeHeight
+        let originY = max(visible.origin.y, visible.origin.y + (visible.size.height - totalHeight) / 2)
         window.setFrame(
-            NSRect(
-                x: frame.x, y: frame.y, width: frame.width, height: frame.height
-            ),
+            NSRect(x: frame.x, y: originY, width: totalWidth, height: totalHeight),
             display: true,
             animate: true
         )
         window.contentAspectRatio = NSSize(
-            width: max(1, streamWidth),
-            height: max(1, streamHeight)
+            width: max(1, totalWidth),
+            height: max(1, totalHeight)
         )
         displayLayer.contentsScale = screen.backingScaleFactor
     }
@@ -398,68 +533,3 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 // swiftlint:enable type_body_length
-
-private final class InteractiveLayerHostView: NSView {
-    var onMouseDown: ((NSPoint) -> Void)?
-    var onMouseDragged: ((NSPoint) -> Void)?
-    var onMouseUp: ((NSPoint) -> Void)?
-    var onScroll: ((NSPoint, CGFloat, CGFloat) -> Void)?
-    var onKeyDown: ((NSEvent) -> Void)?
-    var onHoverChanged: ((Bool) -> Void)?
-
-    init(layer: CALayer) {
-        super.init(frame: .zero)
-        self.wantsLayer = true
-        self.layer = layer
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        for area in trackingAreas { removeTrackingArea(area) }
-        addTrackingArea(
-            NSTrackingArea(
-                rect: bounds,
-                options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-                owner: self,
-                userInfo: nil
-            )
-        )
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        onHoverChanged?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        onHoverChanged?(false)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onMouseDown?(convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        onMouseDragged?(convert(event.locationInWindow, from: nil))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        onMouseUp?(convert(event.locationInWindow, from: nil))
-    }
-
-    override func scrollWheel(with event: NSEvent) {
-        onScroll?(
-            convert(event.locationInWindow, from: nil),
-            event.scrollingDeltaX,
-            event.scrollingDeltaY
-        )
-    }
-
-    override func keyDown(with event: NSEvent) {
-        onKeyDown?(event)
-    }
-}

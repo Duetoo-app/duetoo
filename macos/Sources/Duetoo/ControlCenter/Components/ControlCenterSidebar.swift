@@ -3,6 +3,10 @@ import SwiftUI
 
 struct ControlCenterSidebar: View {
     @Binding var selectedTab: ControlCenterTab
+    @Binding var isDevicesExpanded: Bool
+    let deviceRows: [DeviceRow]
+    let selectedDeviceId: Data?
+    let onSelectDevice: (Data) -> Void
     let footerStatus: ControlCenterFooterStatus
 
     var body: some View {
@@ -31,6 +35,10 @@ struct ControlCenterSidebar: View {
                 VStack(spacing: 4) {
                     ForEach(ControlCenterTab.allCases) { tab in
                         sidebarItem(tab)
+
+                        if tab == .devices, isDevicesExpanded, !deviceRows.isEmpty {
+                            pairedDevicesSublist
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -78,18 +86,48 @@ struct ControlCenterSidebar: View {
 
     private func sidebarItem(_ tab: ControlCenterTab) -> some View {
         let isActive = selectedTab == tab
-        return Button {
+        let showsChevron = tab == .devices && !deviceRows.isEmpty
+
+        return HStack(spacing: 0) {
+            sidebarItemButton(tab, isActive: isActive)
+            if showsChevron {
+                devicesChevronButton(isActive: isActive)
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, showsChevron ? 6 : 12)
+        .padding(.vertical, 8)
+        .background(
+            RoundedRectangle(cornerRadius: 9)
+                .fill(
+                    isActive
+                        ? AnyShapeStyle(BrandTheme.sidebarActiveFill)
+                        : AnyShapeStyle(Color.clear)
+                )
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9)
+                .stroke(
+                    isActive ? BrandTheme.copper.opacity(0.28) : Color.clear,
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private func sidebarItemButton(_ tab: ControlCenterTab, isActive: Bool) -> some View {
+        Button {
             withAnimation(.easeInOut(duration: 0.16)) {
                 selectedTab = tab
+                if tab == .devices, !isDevicesExpanded {
+                    isDevicesExpanded = true
+                }
             }
         } label: {
             HStack(spacing: 11) {
                 Image(systemName: tab.systemImage)
                     .font(.system(size: 14, weight: .medium))
                     .frame(width: 18)
-                    .foregroundStyle(
-                        isActive ? BrandTheme.copper : BrandTheme.muted
-                    )
+                    .foregroundStyle(isActive ? BrandTheme.copper : BrandTheme.muted)
 
                 Text(tab.title)
                     .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
@@ -97,26 +135,79 @@ struct ControlCenterSidebar: View {
 
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(
-                        isActive
-                            ? AnyShapeStyle(BrandTheme.sidebarActiveFill)
-                            : AnyShapeStyle(Color.clear)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9)
-                    .stroke(
-                        isActive ? BrandTheme.copper.opacity(0.28) : Color.clear,
-                        lineWidth: 1
-                    )
-            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func devicesChevronButton(isActive: Bool) -> some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.18)) {
+                isDevicesExpanded.toggle()
+            }
+        } label: {
+            Image(systemName: isDevicesExpanded ? "chevron.down" : "chevron.right")
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(isActive ? BrandTheme.sand : BrandTheme.muted)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var pairedDevicesSublist: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(deviceRows, id: \.deviceId) { row in
+                let isSelected = (selectedTab == .devices || selectedTab == .displays)
+                    && selectedDeviceId == row.deviceId
+                Button {
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        onSelectDevice(row.deviceId)
+                    }
+                } label: {
+                    HStack(spacing: 9) {
+                        Circle()
+                            .fill(dotColor(for: row.status))
+                            .frame(width: 7, height: 7)
+                            .shadow(
+                                color: row.status == .connected
+                                    ? BrandTheme.emerald.opacity(0.55)
+                                    : .clear,
+                                radius: 3
+                            )
+
+                        Text(row.name)
+                            .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
+                            .foregroundStyle(
+                                row.status == .connected || isSelected
+                                    ? BrandTheme.cream
+                                    : BrandTheme.muted
+                            )
+                            .lineLimit(1)
+
+                        Spacer()
+                    }
+                    .padding(.leading, 18)
+                    .padding(.trailing, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(isSelected ? Color.white.opacity(0.06) : Color.clear)
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func dotColor(for status: DeviceRowStatus) -> Color {
+        switch status {
+        case .connected: return BrandTheme.emerald
+        case .pendingApproval: return BrandTheme.copper
+        case .trusted: return BrandTheme.muted.opacity(0.45)
+        }
     }
 
     private var deviceFooter: some View {

@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 final class ControlCenterWindowController: NSWindowController, NSWindowDelegate {
     let store: ControlCenterStore
+    var onVisibilityChanged: (() -> Void)?
 
     init(appDelegate: AppDelegate) {
         self.store = ControlCenterStore(appDelegate: appDelegate)
@@ -52,6 +53,7 @@ final class ControlCenterWindowController: NSWindowController, NSWindowDelegate 
         store.startLiveUpdates()
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        onVisibilityChanged?()
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -62,6 +64,7 @@ final class ControlCenterWindowController: NSWindowController, NSWindowDelegate 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         store.stopLiveUpdates()
         sender.orderOut(nil)
+        onVisibilityChanged?()
         return false
     }
 }

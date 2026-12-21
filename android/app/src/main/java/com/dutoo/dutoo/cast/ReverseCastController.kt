@@ -377,4 +377,12 @@ class ReverseCastController {
 
     /** Ordered release effect count (for tests). */
     fun releaseStepCount(): Int = releaseEffects.size
+
+    /** Resets the state machine cleanly to [State.Idle] after teardown or cancellation. */
+    fun reset() {
+        state = State.Idle
+        releaseIndex = -1
+        lastAccept = null
+        stopReason = null
+    }
 }
