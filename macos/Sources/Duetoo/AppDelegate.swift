@@ -41,6 +41,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var incomingPrompt: IncomingRequestPromptController?
     private var incomingFilePrompt: IncomingFilePromptController?
     private var fileDropPanel: FileDropPanelController?
+    private var controlCenterController: ControlCenterWindowController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
     private var incomingRequestsPaused: Bool {
@@ -72,7 +73,84 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startNetworkServer()
         observeTestCommands()
         observeDisplayConfigurationChanges()
+        observeWindowVisibilityForDock()
+        AppMainMenuBuilder.install(target: self)
+        updateActivationPolicy()
         DuetooLog.log("Duetoo launched, listening on 7100")
+    }
+
+    private func observeWindowVisibilityForDock() {
+        let previous = CastViewerRegistry.shared.onChange
+        CastViewerRegistry.shared.onChange = { [weak self] in
+            previous?()
+            DispatchQueue.main.async {
+                self?.updateActivationPolicy()
+            }
+        }
+    }
+
+    func updateActivationPolicy() {
+        let controlCenterVisible = controlCenterController?.window?.isVisible == true
+        let castWindowVisible = CastViewerRegistry.shared.hasVisibleWindows
+        let shouldShowInDock = controlCenterVisible || castWindowVisible
+        let desired: NSApplication.ActivationPolicy = shouldShowInDock ? .regular : .accessory
+        if NSApp.activationPolicy() != desired {
+            NSApp.setActivationPolicy(desired)
+        }
+        if shouldShowInDock && !NSApp.isActive {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    func applicationShouldHandleReopen(
+        _ sender: NSApplication,
+        hasVisibleWindows flag: Bool
+    ) -> Bool {
+        if let castWindow = CastViewerRegistry.shared.primaryVisibleWindow {
+            castWindow.makeKeyAndOrderFront(nil)
+            return true
+        }
+        openControlCenter()
+        return true
+    }
+
+    @objc func showAboutFromMenu() {
+        showAboutFromUI()
+    }
+
+    @objc func quitFromMenu() {
+        quitFromUI()
+    }
+
+    @objc func selectQualityPresetFromMenu(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = QualityPreset(rawValue: raw)
+        else { return }
+        setQualityPresetFromUI(preset)
+    }
+
+    @MainActor
+    @objc func fitActiveCastWindow() {
+        if let controller = CastViewerRegistry.shared.primaryVisibleWindow?
+            .windowController as? CastViewerWindowController {
+            controller.fitWindow()
+        }
+    }
+
+    @MainActor
+    @objc func rotateActiveCastWindow() {
+        if let controller = CastViewerRegistry.shared.primaryVisibleWindow?
+            .windowController as? CastViewerWindowController {
+            controller.rotateAndFit()
+        }
+    }
+
+    @MainActor
+    @objc func toggleActiveCastWindowPin() {
+        if let controller = CastViewerRegistry.shared.primaryVisibleWindow?
+            .windowController as? CastViewerWindowController {
+            controller.toggleAlwaysOnTop()
+        }
     }
 
     deinit {
@@ -187,9 +265,123 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 deviceAction: #selector(deviceMenuAction(_:)),
                 toggleLatencyProbe: #selector(toggleLatencyProbe),
                 setQualityPreset: #selector(setQualityPreset(_:)),
-                showFileDrop: #selector(showFileDrop)
+                showFileDrop: #selector(showFileDrop),
+                openControlCenter: #selector(openControlCenter)
             )
         )
+        Task { @MainActor [weak self] in
+            self?.controlCenterController?.refresh()
+        }
+    }
+
+    @MainActor
+    @objc func openControlCenter() {
+        if controlCenterController == nil {
+            let controller = ControlCenterWindowController(appDelegate: self)
+            controller.onVisibilityChanged = { [weak self] in
+                self?.updateActivationPolicy()
+            }
+            controlCenterController = controller
+        }
+        controlCenterController?.present()
+    }
+
+    var isIncomingRequestsPaused: Bool { incomingRequestsPaused }
+
+    func setIncomingRequestsPausedFromUI(_ paused: Bool) {
+        incomingRequestsPaused = paused
+        networkServer?.setIncomingPaused(paused)
+        updateMenu()
+    }
+
+    func setQualityPresetFromUI(_ preset: QualityPreset) {
+        qualityPreset = preset
+        preset.persist()
+        updateMenu()
+        DuetooLog.log(
+            "Quality preset → \(preset.rawValue) (applies on next stream start)"
+        )
+    }
+
+    func applyDisplayModeFromUI(deviceId: Data, mode: DisplayMode) {
+        Task { @MainActor in
+            self.applyDisplayMode(deviceId: deviceId, mode: mode)
+        }
+    }
+
+    func startStreamingFromUI() { startStreamingMatched() }
+    func stopStreamingFromUI() { stopStreaming() }
+
+    @MainActor
+    func startStreamingFromUI(for deviceId: Data) {
+        networkServer?.stopReverseCast(for: deviceId)
+        if !isStreaming {
+            guard HostSupport.checkPermissions() else {
+                HostSupport.showPermissionAlert()
+                return
+            }
+            let plan = networkServer?.hello(for: deviceId).map(planForHello) ?? currentPlan()
+            sessionGeneration += 1
+            ensurePipelineHub()
+            _ = lifecycle.handle(.startRequested)
+            isStreaming = true
+            streamingPlan = plan
+            updateMenu()
+            DuetooLog.log(
+                "Streaming armed for device: \(plan.logicalWidth)x\(plan.logicalHeight) @ \(plan.scale)x"
+            )
+        }
+        if pipelineHub?.sourceId(for: deviceId) == nil,
+           let hello = networkServer?.hello(for: deviceId) {
+            bindReadyReceiver(deviceId: deviceId, hello: hello)
+        }
+    }
+
+    func stopStreamingFromUI(for deviceId: Data) {
+        guard isStreaming else { return }
+        if pipelineHub?.sourceId(for: deviceId) != nil {
+            pipelineHub?.release(deviceId: deviceId)
+            if (pipelineHub?.binder.readyReceiverCount ?? 0) == 0 {
+                stopDisplayPipelineKeepingConnections()
+            } else {
+                streamingPlan = pipelineHub?.binder.mirrorCoveringPlan() ?? streamingPlan
+                updateMenu()
+            }
+        } else if (pipelineHub?.binder.readyReceiverCount ?? 0) == 0 {
+            stopDisplayPipelineKeepingConnections()
+        }
+    }
+
+    /// Stops capture and removes virtual displays while keeping all TCP companion
+    /// sessions (Reverse Cast, Clipboard, File Drop, Notifications) alive.
+    private func stopDisplayPipelineKeepingConnections() {
+        let capture = screenCaptureManager
+        screenCaptureManager = nil
+        isStreaming = false
+        streamingPlan = nil
+        networkServer?.onTouchEvent = nil
+        updateMenu()
+        Task { @MainActor in
+            await pipelineHub?.stopAll()
+            pipelineHub = nil
+            await capture?.stopCapture()
+            virtualDisplayManager?.removeAllDisplays()
+            DuetooLog.log("Display stream stopped (companion session kept alive)")
+        }
+    }
+    func pairNewDeviceFromUI() { pairNewDevice() }
+    func showQRCodeFromUI() { showQRCode() }
+    func showAboutFromUI() { showAbout() }
+    func quitFromUI() { quit() }
+    func toggleLatencyProbeFromUI() { toggleLatencyProbe() }
+
+    func performDeviceActionFromUI(deviceId: Data, action: DeviceRowAction) {
+        let item = NSMenuItem()
+        item.representedObject = DeviceMenuCommand(
+            deviceId: deviceId,
+            action: action
+        )
+        deviceMenuAction(item)
     }
 
     @objc private func showFileDrop() {
@@ -287,6 +479,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.pendingStartStreamingImmediately = startStreaming
             self?.maybeAutoStart(trigger: trigger)
         }
+        server.onReverseCastStarted = { [weak self] deviceId in
+            self?.stopStreamingFromUI(for: deviceId)
+        }
         server.setIncomingPaused(incomingRequestsPaused)
         wireSecurityAndMouse(server)
         startPairingMenuRefreshTimer()
@@ -307,6 +502,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.codecsByDevice.removeValue(forKey: deviceId)
                 Task { @MainActor in
                     self.pipelineHub?.release(deviceId: deviceId)
+                    self.networkServer?.stopReverseCast(for: deviceId)
                 }
             }
             switch reason {
@@ -341,16 +537,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         pipelineHub?.requestKeyframe(for: source)
     }
 
-    private var pendingStartStreamingImmediately = true
+    private static let autoStartDisplayKey = "duetoo.autoStartDisplayOnConnect"
+
+    var autoStartDisplayOnConnect: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.autoStartDisplayKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.autoStartDisplayKey) }
+    }
+
+    private var pendingStartStreamingImmediately = false
 
     private func maybeAutoStart(trigger: AutoStartTrigger) {
+        let allowStart: Bool
+        switch trigger {
+        case .trustedReconnect:
+            allowStart = autoStartDisplayOnConnect
+        case .codeOrQrApproved:
+            allowStart = autoStartDisplayOnConnect && pendingStartStreamingImmediately
+        case .unapproved:
+            allowStart = false
+        }
         let decision = AutoStartPolicy.decide(
             trigger: trigger,
-            startStreamingImmediately: pendingStartStreamingImmediately,
+            startStreamingImmediately: allowStart,
             isStreaming: isStreaming
         )
         guard decision == .start else {
-            // Already streaming — still upgrade if this client needs more pixels.
             ensureStreamingCoversClients()
             return
         }
@@ -435,6 +646,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     @MainActor
     private func applyDisplayMode(deviceId: Data, mode: DisplayMode) {
+        networkServer?.stopReverseCast(for: deviceId)
         networkServer?.setDisplayMode(deviceId: deviceId, mode: mode)
         guard isStreaming else {
             updateMenu()
@@ -539,7 +751,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         syncQrPanelOptions(
             permission: .viewOnly,
             remember: true,
-            startStreaming: true
+            startStreaming: autoStartDisplayOnConnect
         )
     }
 

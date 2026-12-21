@@ -166,6 +166,8 @@ class NetworkClient(
         FileTransferControl.pendingFlusher = flusher
         FileTransferControl.controlGuard = { block -> machine.withControlLock(block) }
         ReverseCastControl.pendingFlusher = flusher
+        DeviceHubControl.pendingFlusher = flusher
+        DeviceHubControl.controlGuard = { block -> machine.withControlLock(block) }
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
@@ -363,6 +365,7 @@ class NetworkClient(
         if (ReverseCastControl.pendingFlusher != null) {
             ReverseCastControl.pendingFlusher = null
         }
+        DeviceHubControl.clearSession()
 
         try {
             inputStream?.close()
@@ -400,7 +403,9 @@ class NetworkClient(
             NotificationControl.install(registry, notificationBridge)
         FileTransferControl.registerPolicy(registry)
         val fileHandlers = FileTransferControl.handlers()
-        val combined = clipboardHandlers + notificationHandlers + fileHandlers
+        DeviceHubControl.registerPolicy(registry)
+        val deviceHubHandlers = DeviceHubControl.handlers()
+        val combined = clipboardHandlers + notificationHandlers + fileHandlers + deviceHubHandlers
         return ReverseCastControl.augment(
             handlers = combined,
             registry = registry

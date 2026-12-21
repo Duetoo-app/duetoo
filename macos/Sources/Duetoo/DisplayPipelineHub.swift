@@ -306,6 +306,13 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             return
         }
         ActiveDisplayCatalog.logInventory("acquire-\(sourceId.raw)")
+        if !sourceId.isMirrorSource {
+            restoreSavedPlacementIfNeeded(
+                sourceId: sourceId,
+                displayID: displayID,
+                plan: plan
+            )
+        }
         let captureID = sourceId.isMirrorSource
             ? ActiveDisplayCatalog.mirrorCaptureID()
             : displayID
@@ -320,6 +327,54 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
             virtualDisplayID: displayID,
             plan: plan,
             bounceSiblings: true
+        )
+    }
+
+    /// Restores the user's last dragged arrangement position for an Extend device.
+    /// Falls back silently to the default placement if no position is saved.
+    private func restoreSavedPlacementIfNeeded(
+        sourceId: DisplaySourceID,
+        displayID: CGDirectDisplayID,
+        plan: DisplayPlan
+    ) {
+        guard let deviceId = binder.allBindings()
+            .first(where: { $0.sourceId == sourceId })?.deviceId,
+              let saved = SavedDisplayPlacementStore.load(for: deviceId)
+        else { return }
+        let anchors = ActiveDisplayCatalog.snapshots()
+            .filter { $0.role != .duetooVirtual }
+            .map {
+                DisplayArrangementGeometry.Anchor(
+                    id: $0.id,
+                    rect: DisplayArrangementGeometry.Rect(
+                        x: Double($0.originX),
+                        y: Double($0.originY),
+                        width: Double($0.widthPoints),
+                        height: Double($0.heightPoints)
+                    )
+                )
+            }
+        guard !anchors.isEmpty else { return }
+        let bounds = CGDisplayBounds(displayID)
+        let movingWidth = bounds.size.width > 0 ? Double(bounds.size.width) : Double(plan.logicalWidth)
+        let movingHeight = bounds.size.height > 0 ? Double(bounds.size.height) : Double(plan.logicalHeight)
+        guard let origin = DisplayArrangementGeometry.preferredOrigin(
+            for: saved,
+            movingSize: DisplayArrangementGeometry.Size(width: movingWidth, height: movingHeight),
+            anchors: anchors
+        ) else { return }
+        let dx = abs(Double(origin.x) - Double(bounds.origin.x))
+        let dy = abs(Double(origin.y) - Double(bounds.origin.y))
+        guard dx >= 1 || dy >= 1 else { return }
+        let moved = virtualDisplayManager.moveDisplay(
+            displayID: displayID,
+            originX: origin.x,
+            originY: origin.y
+        )
+        DuetooLog.log(
+            "Restored saved placement \(sourceId.raw) id=\(displayID) " +
+            "edge=\(saved.edge.rawValue) anchor=\(saved.anchorDisplayId) " +
+            "origin=(\(origin.x),\(origin.y)) ok=\(moved)"
         )
     }
 

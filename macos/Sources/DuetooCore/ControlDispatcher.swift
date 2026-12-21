@@ -12,6 +12,8 @@ public final class ControlDispatcher: ControlHandlerContext {
     /// Owner-supplied snapshot of the send accounting; idle until the owner sets it.
     public var linkHealthProvider: () -> ControlLinkHealth = { .idle }
     public var linkHealth: ControlLinkHealth { linkHealthProvider() }
+    /// Most recent round-trip latency in milliseconds measured via core `PING`/`PONG`.
+    public private(set) var lastRttMs: Int?
 
     private let registry: ControlPolicyRegistry
     private let handlers: [UInt16: ControlCapabilityHandler]
@@ -21,6 +23,8 @@ public final class ControlDispatcher: ControlHandlerContext {
     private var pendingClose: ControlCloseReason?
     private var closeDelivered = false
     private var pumping = false
+    private var nextPingToken: UInt32 = 1
+    private var pendingPings: [UInt32: Int] = [:]
 
     public init(
         side: ControlSide,
@@ -72,6 +76,24 @@ public final class ControlDispatcher: ControlHandlerContext {
     public func tick() {
         channel.tick(now: clock())
         pump()
+    }
+
+    /// Queues a core `PING` to measure round-trip latency when the channel is ready.
+    @discardableResult
+    public func sendPing() -> ControlSendResult {
+        guard channel.state == .ready else { return .unavailable(.notReady) }
+        let token = nextPingToken
+        nextPingToken &+= 1
+        if nextPingToken == 0 { nextPingToken = 1 }
+        let sentAt = clock()
+        // Keep bounded to avoid unbounded growth if peer drops pongs.
+        if pendingPings.count >= 8 {
+            pendingPings.removeAll()
+        }
+        pendingPings[token] = sentAt
+        channel.sendPing(token: token)
+        pump()
+        return .queued
     }
 
     /// Messages the channel wants sent, in order; the owner schedules and seals them.
@@ -226,8 +248,16 @@ public final class ControlDispatcher: ControlHandlerContext {
             stateDidChange(state)
         case .streamReset(let id, let capabilityId, let code, let origin):
             handlers[capabilityId]?.streamDidReset(streamId: id, code: code, origin: origin)
-        case .pong, .peerError:
+        case .pong(let token):
+            recordPong(token: token)
+        case .peerError:
             break
+        }
+    }
+
+    private func recordPong(token: UInt32) {
+        if let sentAt = pendingPings.removeValue(forKey: token) {
+            lastRttMs = max(0, clock() - sentAt)
         }
     }
 

@@ -24,11 +24,22 @@ final class AutoStartPolicyTests: XCTestCase {
         )
     }
 
-    func test_trustedReconnectIdleStarts() {
+    func test_trustedReconnectOffDoesNotStart() {
         XCTAssertEqual(
             AutoStartPolicy.decide(
                 trigger: .trustedReconnect,
                 startStreamingImmediately: false,
+                isStreaming: false
+            ),
+            .none
+        )
+    }
+
+    func test_trustedReconnectOnStarts() {
+        XCTAssertEqual(
+            AutoStartPolicy.decide(
+                trigger: .trustedReconnect,
+                startStreamingImmediately: true,
                 isStreaming: false
             ),
             .start

@@ -23,6 +23,8 @@ struct StatusMenuActions {
     let setQualityPreset: Selector?
     /// Spec 021 — opens the File Drop panel (nil hides item).
     let showFileDrop: Selector?
+    /// Spec 030 — opens and focuses the Main Control Center Window (⌘O).
+    let openControlCenter: Selector?
 }
 
 struct StatusMenuModel {
@@ -48,6 +50,7 @@ enum StatusMenuBuilder {
         let keychainNotice = model.keychainNotice
         let incomingPaused = model.incomingRequestsPaused
         let menu = NSMenu()
+        appendOpenControlCenter(menu, actions: actions)
         if isStreaming {
             appendStreamingItems(menu, actions: actions)
         } else {
@@ -57,13 +60,7 @@ enum StatusMenuBuilder {
         appendLatencyProbeItem(menu, model: model, actions: actions)
         if let showFileDrop = actions.showFileDrop {
             menu.addItem(NSMenuItem.separator())
-            menu.addItem(
-                NSMenuItem(
-                    title: "File Drop…",
-                    action: showFileDrop,
-                    keyEquivalent: ""
-                )
-            )
+            menu.addItem(NSMenuItem(title: "File Drop…", action: showFileDrop, keyEquivalent: ""))
         }
         menu.addItem(NSMenuItem.separator())
         appendDevices(
@@ -83,13 +80,24 @@ enum StatusMenuBuilder {
         pauseItem.state = incomingPaused ? .on : .off
         menu.addItem(pauseItem)
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(
-            NSMenuItem(title: "About", action: actions.showAbout, keyEquivalent: "")
-        )
-        menu.addItem(
-            NSMenuItem(title: "Quit", action: actions.quit, keyEquivalent: "q")
-        )
+        menu.addItem(NSMenuItem(title: "About", action: actions.showAbout, keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Quit", action: actions.quit, keyEquivalent: "q"))
         return menu
+    }
+
+    private static func appendOpenControlCenter(
+        _ menu: NSMenu,
+        actions: StatusMenuActions
+    ) {
+        guard let openControlCenter = actions.openControlCenter else { return }
+        let openItem = NSMenuItem(
+            title: "Open Duetoo",
+            action: openControlCenter,
+            keyEquivalent: "o"
+        )
+        openItem.keyEquivalentModifierMask = [.command]
+        menu.addItem(openItem)
+        menu.addItem(NSMenuItem.separator())
     }
 
     private static func appendQualityItems(

@@ -24,6 +24,8 @@ class ScreenEncoder private constructor(
     private val listener: EncodedFrameListener?
 ) : EncoderSession {
     private val released = AtomicBoolean(false)
+    private var cachedCsd: ByteArray? = null
+    private var outCount = 0
     private val drainThread = Thread(::drainLoop, "cast-encoder-drain").also {
         it.isDaemon = true
         it.start()
@@ -101,8 +103,22 @@ class ScreenEncoder private constructor(
                                 buffer.position(info.offset)
                                 buffer.limit(info.offset + info.size)
                                 buffer.get(bytes)
-                                val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                                listener.onAccessUnit(bytes, key, info.presentationTimeUs)
+                                val isCodecConfig =
+                                    info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+                                outCount += 1
+                                if (outCount <= 5) {
+                                    Log.i(
+                                        TAG,
+                                        "out #$outCount size=${info.size} flags=${info.flags} csd=$isCodecConfig"
+                                    )
+                                }
+                                if (isCodecConfig) {
+                                    cachedCsd = bytes
+                                } else {
+                                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+                                    val payload = if (key) prependCsdIfNeeded(bytes) else bytes
+                                    listener.onAccessUnit(payload, key, info.presentationTimeUs)
+                                }
                             }
                         }
                     } finally {
@@ -116,6 +132,24 @@ class ScreenEncoder private constructor(
                 }
             }
         }
+    }
+
+    private fun prependCsdIfNeeded(frame: ByteArray): ByteArray {
+        val csd = cachedCsd ?: return frame
+        if (frame.size >= csd.size) {
+            var matches = true
+            for (i in csd.indices) {
+                if (frame[i] != csd[i]) {
+                    matches = false
+                    break
+                }
+            }
+            if (matches) return frame
+        }
+        val combined = ByteArray(csd.size + frame.size)
+        System.arraycopy(csd, 0, combined, 0, csd.size)
+        System.arraycopy(frame, 0, combined, csd.size, frame.size)
+        return combined
     }
 
     companion object {

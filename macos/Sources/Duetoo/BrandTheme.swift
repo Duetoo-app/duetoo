@@ -4,14 +4,40 @@ import SwiftUI
 /// Spec 012 Rev 2 brand tokens (aligned with Android `colors.xml`).
 enum BrandTheme {
     static let ink = Color(hex: 0x101114)
+    static let cardSurface = Color(hex: 0x17191E)
+    static let canvasSurface = Color(hex: 0x131519)
     static let inkRaised = Color(hex: 0x1C1F27)
     static let inkLine = Color(hex: 0x343846)
+    static let hairline = Color.white.opacity(0.08)
+    static let hairlineStrong = Color.white.opacity(0.14)
     static let cream = Color(hex: 0xF4F1EA)
     static let muted = Color(hex: 0xA8A59C)
     static let copper = Color(hex: 0xE7A15A)
     static let onCopper = Color(hex: 0x1A1208)
     static let bronze = Color(hex: 0xD4843E)
     static let sand = Color(hex: 0xF0C88C)
+    static let emerald = Color(hex: 0x34D399)
+
+    static let copperGradient = LinearGradient(
+        colors: [cream, copper],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let warmCopperGradient = LinearGradient(
+        colors: [Color(hex: 0xF0C88C), Color(hex: 0xD4843E)],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
+
+    static let sidebarActiveFill = LinearGradient(
+        colors: [
+            Color(hex: 0xE7A15A).opacity(0.28),
+            Color(hex: 0xD4843E).opacity(0.14)
+        ],
+        startPoint: .leading,
+        endPoint: .trailing
+    )
 
     static let cardRadius: CGFloat = 18
     static let controlRadius: CGFloat = 16

@@ -22,7 +22,13 @@ class ProjectionGatewayImpl : ProjectionGateway {
     override fun createCaptureIntent(context: Context): Intent {
         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
             as MediaProjectionManager
-        return manager.createScreenCaptureIntent()
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            manager.createScreenCaptureIntent(
+                android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+            )
+        } else {
+            manager.createScreenCaptureIntent()
+        }
     }
 
     override fun obtainProjection(

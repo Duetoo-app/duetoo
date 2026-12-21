@@ -35,8 +35,13 @@ import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.CapabilityGate
 import com.dutoo.dutoo.protocol.CastRequest
 import com.dutoo.dutoo.protocol.ClientAuthState
+import com.dutoo.dutoo.protocol.ClipboardControl
+import com.dutoo.dutoo.protocol.DeviceHubFeature
 import com.dutoo.dutoo.protocol.DevicePermission
+import com.dutoo.dutoo.protocol.FeatureStartRequest
+import com.dutoo.dutoo.protocol.FeatureStartStatusCode
 import com.dutoo.dutoo.protocol.PairingUiState
+import com.dutoo.dutoo.protocol.PrefsClipboardConsentStore
 import com.dutoo.dutoo.protocol.ReverseCastCapability
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.Dispatchers
@@ -103,22 +108,65 @@ class DisplayActivity : AppCompatActivity() {
     private var sharingScreen = false
     private var castCapabilityAvailable = false
     private var sessionApproved = false
+    private var pendingReverseCastRequestId: Long? = null
+    private var pendingNotificationRequestId: Long? = null
+
+    private val deviceHubDelegate = object : DeviceHubControl.FeatureRequestDelegate {
+        override fun onFeatureStartRequested(hostId: ByteArray, request: FeatureStartRequest) {
+            runOnUiThread {
+                handleMacFeatureStartRequest(hostId, request)
+            }
+        }
+    }
 
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val pendingReqId = pendingReverseCastRequestId
+        pendingReverseCastRequestId = null
         if (result.resultCode != Activity.RESULT_OK || result.data == null) {
-            CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentDenied)
+            CastRuntime.controller.reset()
             sharingScreen = false
             updateShareCastChip()
+            lifecycleScope.launch(Dispatchers.IO) {
+                val guard = DeviceHubControl.controlGuard
+                val stopBlock = {
+                    ReverseCastControl.activeHandler?.sendStop(
+                        com.dutoo.dutoo.protocol.ReverseCastReason.OS_CONSENT_DENIED
+                    )
+                    Unit
+                }
+                if (guard != null) guard(stopBlock) else stopBlock()
+            }
+            if (pendingReqId != null) {
+                DeviceHubControl.sendStatus(
+                    requestId = pendingReqId,
+                    feature = DeviceHubFeature.REVERSE_CAST,
+                    status = FeatureStartStatusCode.DENIED,
+                    detail = "Screen capture cancelled"
+                )
+            }
             return@registerForActivityResult
         }
         CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentGranted)
         val metrics = resources.displayMetrics
+        val isPhone = resources.configuration.smallestScreenWidthDp < 600
+        // DisplayActivity is locked to landscape, so phones return to portrait
+        // immediately after moveTaskToBack(true). Size phone capture in portrait.
+        val captureW = if (isPhone) {
+            minOf(metrics.widthPixels, metrics.heightPixels)
+        } else {
+            metrics.widthPixels
+        }
+        val captureH = if (isPhone) {
+            maxOf(metrics.widthPixels, metrics.heightPixels)
+        } else {
+            metrics.heightPixels
+        }
         val probe = EncoderProbe.probe()
         val plan = CastEncodePlan.plan(
-            screenWidth = metrics.widthPixels,
-            screenHeight = metrics.heightPixels,
+            screenWidth = captureW,
+            screenHeight = captureH,
             macMaxPixels = probe.maxPixels.coerceAtLeast(1L),
             phoneMaxPixels = probe.maxPixels.coerceAtLeast(1L),
             alignment = probe.alignment
@@ -134,6 +182,13 @@ class DisplayActivity : AppCompatActivity() {
         )
         sharingScreen = true
         updateShareCastChip()
+        if (pendingReqId != null) {
+            DeviceHubControl.sendStatus(
+                requestId = pendingReqId,
+                feature = DeviceHubFeature.REVERSE_CAST,
+                status = FeatureStartStatusCode.STARTED
+            )
+        }
         moveTaskToBack(true)
     }
 
@@ -182,6 +237,8 @@ class DisplayActivity : AppCompatActivity() {
 
         // Handler must be registered before connect so CAPS includes 0x0010.
         AndroidFileTransferBootstrap.start(this)
+        DeviceHubControl.attachContext(this)
+        DeviceHubControl.delegate = deviceHubDelegate
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         initViews()
         // A recreated Activity (rotation, system kill) re-attaches to the
@@ -190,9 +247,184 @@ class DisplayActivity : AppCompatActivity() {
         if (savedInstanceState == null) startStreaming()
     }
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        DeviceHubControl.pushTelemetryNow()
+    }
+
     override fun onStart() {
         super.onStart()
         if (sessionRequested) attachObserver()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        DeviceHubControl.pushTelemetryNow()
+        val pendingNotifId = pendingNotificationRequestId
+        if (pendingNotifId != null) {
+            pendingNotificationRequestId = null
+            if (isNotificationListenerGranted()) {
+                com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
+                DeviceHubControl.sendStatus(
+                    requestId = pendingNotifId,
+                    feature = DeviceHubFeature.NOTIFICATIONS,
+                    status = FeatureStartStatusCode.STARTED
+                )
+            } else {
+                DeviceHubControl.sendStatus(
+                    requestId = pendingNotifId,
+                    feature = DeviceHubFeature.NOTIFICATIONS,
+                    status = FeatureStartStatusCode.DENIED,
+                    detail = "Notification access not enabled"
+                )
+            }
+        }
+    }
+
+    private fun handleMacFeatureStartRequest(
+        hostId: ByteArray,
+        request: FeatureStartRequest
+    ) {
+        when (request.feature) {
+            DeviceHubFeature.EXTEND_DISPLAY -> {
+                DeviceHubControl.sendStatus(
+                    requestId = request.requestId,
+                    feature = request.feature,
+                    status = FeatureStartStatusCode.STARTED
+                )
+            }
+
+            DeviceHubFeature.REVERSE_CAST -> {
+                if (sharingScreen) {
+                    DeviceHubControl.sendStatus(
+                        requestId = request.requestId,
+                        feature = request.feature,
+                        status = FeatureStartStatusCode.ALREADY_ACTIVE
+                    )
+                    return
+                }
+                if (!castCapabilityAvailable) {
+                    DeviceHubControl.sendStatus(
+                        requestId = request.requestId,
+                        feature = request.feature,
+                        status = FeatureStartStatusCode.UNAVAILABLE,
+                        detail = "Reverse Cast unavailable"
+                    )
+                    return
+                }
+                pendingReverseCastRequestId = request.requestId
+                DeviceHubControl.sendStatus(
+                    requestId = request.requestId,
+                    feature = request.feature,
+                    status = FeatureStartStatusCode.AWAITING_PERMISSION
+                )
+                startReverseCastFlow()
+            }
+
+            DeviceHubFeature.FILE_DROP -> {
+                DeviceHubControl.sendStatus(
+                    requestId = request.requestId,
+                    feature = request.feature,
+                    status = FeatureStartStatusCode.STARTED
+                )
+            }
+
+            DeviceHubFeature.SHARED_CLIPBOARD -> {
+                val consent = PrefsClipboardConsentStore(this)
+                if (consent.allowed(hostId) == true) {
+                    DeviceHubControl.sendStatus(
+                        requestId = request.requestId,
+                        feature = request.feature,
+                        status = FeatureStartStatusCode.STARTED
+                    )
+                    return
+                }
+                DeviceHubControl.sendStatus(
+                    requestId = request.requestId,
+                    feature = request.feature,
+                    status = FeatureStartStatusCode.AWAITING_PERMISSION
+                )
+                androidx.appcompat.app.AlertDialog.Builder(this)
+                    .setTitle("Shared Clipboard")
+                    .setMessage(
+                        "Allow ${host.ifBlank { "your Mac" }} to sync clipboard text with this device?"
+                    )
+                    .setPositiveButton("Allow") { _, _ ->
+                        consent.setAllowed(hostId, true)
+                        ClipboardControl.sharedHandler?.setAllowed(hostId, true, null)
+                        DeviceHubControl.sendStatus(
+                            requestId = request.requestId,
+                            feature = request.feature,
+                            status = FeatureStartStatusCode.STARTED
+                        )
+                    }
+                    .setNegativeButton("Not Now") { _, _ ->
+                        DeviceHubControl.sendStatus(
+                            requestId = request.requestId,
+                            feature = request.feature,
+                            status = FeatureStartStatusCode.DENIED,
+                            detail = "Clipboard sync declined"
+                        )
+                    }
+                    .setOnCancelListener {
+                        DeviceHubControl.sendStatus(
+                            requestId = request.requestId,
+                            feature = request.feature,
+                            status = FeatureStartStatusCode.DENIED,
+                            detail = "Clipboard sync cancelled"
+                        )
+                    }
+                    .show()
+            }
+
+            DeviceHubFeature.NOTIFICATIONS -> {
+                if (isNotificationListenerGranted()) {
+                    com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
+                    DeviceHubControl.sendStatus(
+                        requestId = request.requestId,
+                        feature = request.feature,
+                        status = FeatureStartStatusCode.STARTED
+                    )
+                    return
+                }
+                pendingNotificationRequestId = request.requestId
+                DeviceHubControl.sendStatus(
+                    requestId = request.requestId,
+                    feature = request.feature,
+                    status = FeatureStartStatusCode.AWAITING_PERMISSION
+                )
+                runCatching {
+                    startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS
+                        )
+                    )
+                }.onFailure {
+                    pendingNotificationRequestId = null
+                    DeviceHubControl.sendStatus(
+                        requestId = request.requestId,
+                        feature = request.feature,
+                        status = FeatureStartStatusCode.UNAVAILABLE,
+                        detail = "Cannot open notification settings"
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isNotificationListenerGranted(): Boolean {
+        val component = android.content.ComponentName(
+            applicationContext,
+            com.dutoo.dutoo.notifications.DuetooNotificationListenerService::class.java
+        )
+        return android.provider.Settings.Secure.getString(
+            contentResolver,
+            "enabled_notification_listeners"
+        ).orEmpty()
+            .split(':')
+            .any { entry ->
+                entry == component.flattenToString() || entry == component.flattenToShortString()
+            }
     }
 
     private fun initViews() {
@@ -466,16 +698,44 @@ class DisplayActivity : AppCompatActivity() {
     private fun onShareCastChipClicked() {
         if (sharingScreen) {
             ScreenCastService.stop(this)
-            CastRuntime.controller.onEvent(ReverseCastController.Event.UserStop)
+            CastRuntime.controller.reset()
             sharingScreen = false
             updateShareCastChip()
             return
         }
+        if (!com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.cast_control_prompt_title)
+                .setMessage(R.string.cast_control_prompt_message)
+                .setPositiveButton(R.string.cast_control_open_settings) { _, _ ->
+                    startActivity(
+                        android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    )
+                }
+                .setNegativeButton(R.string.cast_control_view_only) { _, _ ->
+                    startReverseCastFlow()
+                }
+                .show()
+            return
+        }
+        startReverseCastFlow()
+    }
+
+    private fun startReverseCastFlow() {
         val handler = ReverseCastControl.activeHandler
+        android.util.Log.i(
+            "DuetooCast",
+            "startReverseCastFlow handler=${handler != null} negotiated=${handler?.negotiated != null} " +
+                "controllerState=${CastRuntime.controller.state}"
+        )
         if (handler != null && handler.negotiated != null) {
             handler.callbacks = ReverseCastHandler.Callbacks(
                 onAccept = { accept ->
                     runOnUiThread {
+                        android.util.Log.i(
+                            "DuetooCast",
+                            "onAccept received codec=${accept.codec} state=${CastRuntime.controller.state}"
+                        )
                         val step = CastRuntime.controller.onEvent(
                             ReverseCastController.Event.CastAcceptReceived(accept)
                         )
@@ -488,19 +748,27 @@ class DisplayActivity : AppCompatActivity() {
                 },
                 onDecline = { reason ->
                     runOnUiThread {
-                        CastRuntime.controller.onEvent(
-                            ReverseCastController.Event.CastDeclineReceived(reason)
-                        )
+                        android.util.Log.w("DuetooCast", "onDecline reason=$reason")
+                        CastRuntime.controller.reset()
                         sharingScreen = false
                         updateShareCastChip()
+                        val pendingReqId = pendingReverseCastRequestId
+                        pendingReverseCastRequestId = null
+                        if (pendingReqId != null) {
+                            DeviceHubControl.sendStatus(
+                                requestId = pendingReqId,
+                                feature = DeviceHubFeature.REVERSE_CAST,
+                                status = FeatureStartStatusCode.DENIED,
+                                detail = "Cast declined"
+                            )
+                        }
                     }
                 },
                 onRemoteStop = { reason ->
                     runOnUiThread {
+                        android.util.Log.i("DuetooCast", "onRemoteStop reason=$reason")
                         ScreenCastService.stop(this)
-                        CastRuntime.controller.onEvent(
-                            ReverseCastController.Event.RemoteStop(reason)
-                        )
+                        CastRuntime.controller.reset()
                         sharingScreen = false
                         updateShareCastChip()
                     }
@@ -508,9 +776,7 @@ class DisplayActivity : AppCompatActivity() {
                 onSessionClosed = {
                     runOnUiThread {
                         ScreenCastService.stop(this)
-                        CastRuntime.controller.onEvent(
-                            ReverseCastController.Event.SessionClosed
-                        )
+                        CastRuntime.controller.reset()
                         sharingScreen = false
                         updateShareCastChip()
                     }
@@ -519,6 +785,9 @@ class DisplayActivity : AppCompatActivity() {
             val metrics = resources.displayMetrics
             val probe = EncoderProbe.probe()
             val phoneParams = probe.toPhoneParams()
+            if (!sharingScreen) {
+                CastRuntime.controller.reset()
+            }
             val step = CastRuntime.controller.onEvent(
                 ReverseCastController.Event.UserTapsShare(
                     capabilityNegotiated = true,
@@ -535,7 +804,12 @@ class DisplayActivity : AppCompatActivity() {
                     flags = phoneParams?.flags ?: 0
                 )
                 lifecycleScope.launch(Dispatchers.IO) {
-                    handler.sendRequest(request)
+                    val guard = DeviceHubControl.controlGuard
+                    val sendBlock = {
+                        val sid = handler.sendRequest(request)
+                        android.util.Log.i("DuetooCast", "sendRequest streamId=$sid")
+                    }
+                    if (guard != null) guard(sendBlock) else sendBlock()
                 }
             }
             return
@@ -743,6 +1017,9 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (DeviceHubControl.delegate === deviceHubDelegate) {
+            DeviceHubControl.delegate = null
+        }
         detachObserver()
         videoDecoder?.release()
         if (isFinishing) {

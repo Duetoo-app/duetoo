@@ -9,22 +9,43 @@ final class CastViewerRegistry: @unchecked Sendable {
 
     private let lock = NSLock()
     private var windowNumbers: [ObjectIdentifier: CGWindowID] = [:]
+    private var windowsByID: [ObjectIdentifier: WeakWindow] = [:]
     var onChange: (() -> Void)?
+
+    private struct WeakWindow {
+        weak var value: NSWindow?
+    }
 
     private init() {}
 
     func register(_ window: NSWindow) {
         lock.lock()
-        windowNumbers[ObjectIdentifier(window)] = CGWindowID(window.windowNumber)
+        let key = ObjectIdentifier(window)
+        windowNumbers[key] = CGWindowID(window.windowNumber)
+        windowsByID[key] = WeakWindow(value: window)
         lock.unlock()
         onChange?()
     }
 
     func unregister(_ window: NSWindow) {
         lock.lock()
-        windowNumbers.removeValue(forKey: ObjectIdentifier(window))
+        let key = ObjectIdentifier(window)
+        windowNumbers.removeValue(forKey: key)
+        windowsByID.removeValue(forKey: key)
         lock.unlock()
         onChange?()
+    }
+
+    var hasVisibleWindows: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return windowsByID.values.contains { $0.value?.isVisible == true }
+    }
+
+    var primaryVisibleWindow: NSWindow? {
+        lock.lock()
+        defer { lock.unlock() }
+        return windowsByID.values.compactMap(\.value).first { $0.isVisible }
     }
 
     var trackedWindowNumbers: Set<CGWindowID> {
