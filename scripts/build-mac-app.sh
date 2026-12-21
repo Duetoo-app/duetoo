@@ -1,51 +1,49 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-cd "$(dirname "$0")/.."
+REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$REPO_ROOT"
+
+# Optional: DUETOO_SKIP_INSTALL=1 skips /Applications copy.
+# Optional: DUETOO_BUNDLE_DIR=/tmp/foo writes the .app there (default: SPM release dir).
+# Optional: DUETOO_SKIP_SIGN=1 skips codesign.
+# Optional: DUETOO_SIGN_IDENTITY overrides the Apple Development default.
+SKIP_INSTALL="${DUETOO_SKIP_INSTALL:-0}"
+
+# shellcheck source=lib/package-mac-app.sh
+source "$REPO_ROOT/scripts/lib/package-mac-app.sh"
 
 echo "🔨 Building macOS app..."
-cd macos
+cd "$REPO_ROOT/macos"
 swift build -c release
 
-echo "📦 Creating app bundle..."
-cd .build/release
-
-# Clean old bundle
-rm -rf Duetoo.app
-
-# Create bundle structure
-mkdir -p Duetoo.app/Contents/MacOS
-mkdir -p Duetoo.app/Contents/Resources
-
-# Copy binary (SPM product name is Duetoo)
-cp Duetoo Duetoo.app/Contents/MacOS/Duetoo
-
-# Single source of truth: repo macos/Info.plist
-cp ../../../macos/Info.plist Duetoo.app/Contents/Info.plist
-
-# Brand resources: app icon + menu bar template (1x/2x)
-cp ../../../macos/Resources/AppIcon.icns Duetoo.app/Contents/Resources/AppIcon.icns
-cp ../../../macos/Resources/MenuBarMarkTemplate.png \
-  Duetoo.app/Contents/Resources/MenuBarMarkTemplate.png
-cp ../../../macos/Resources/MenuBarMarkTemplate@2x.png \
-  "Duetoo.app/Contents/Resources/MenuBarMarkTemplate@2x.png"
-
-# Prefer iconutil-built icns on macOS when available
-if command -v iconutil >/dev/null 2>&1; then
-  iconutil -c icns ../../../macos/Resources/AppIcon.iconset \
-    -o Duetoo.app/Contents/Resources/AppIcon.icns
+# Prefer SPM's reported bin path (robust to layout changes); fall back to
+# resolving .build/release (often a symlink to out/Products/Release).
+RELEASE_DIR=""
+if SHOW_BIN="$(swift build -c release --show-bin-path 2>/dev/null)" \
+  && [ -n "$SHOW_BIN" ] && [ -f "$SHOW_BIN/Duetoo" ]; then
+  RELEASE_DIR="$(cd "$SHOW_BIN" && pwd -P)"
+elif [ -e "$REPO_ROOT/macos/.build/release" ]; then
+  RELEASE_DIR="$(cd "$REPO_ROOT/macos/.build/release" && pwd -P)"
+else
+  echo "ERROR: cannot locate SPM release products" >&2
+  exit 1
 fi
 
-echo "🔏 Code signing..."
-# Use Apple Development certificate
-codesign --force --deep --sign "Apple Development: mostafa.aboheaba.dev@gmail.com (7ZVVQ2N3YG)" Duetoo.app
+BUNDLE_PARENT="${DUETOO_BUNDLE_DIR:-$RELEASE_DIR}"
+mkdir -p "$BUNDLE_PARENT"
+APP_BUNDLE="$BUNDLE_PARENT/Duetoo.app"
 
-echo "✅ Verifying signature..."
-codesign -vv Duetoo.app
+package_duetoo_app "$REPO_ROOT" "$RELEASE_DIR" "$APP_BUNDLE"
+
+if [ "$SKIP_INSTALL" = "1" ]; then
+  echo "✨ Done! Bundle at $APP_BUNDLE (install skipped)"
+  exit 0
+fi
 
 echo "📲 Installing to /Applications..."
 rm -rf /Applications/Duetoo.app
-cp -R Duetoo.app /Applications/
+cp -R "$APP_BUNDLE" /Applications/
 
 echo "✨ Done! Duetoo.app is ready in /Applications"
 echo ""

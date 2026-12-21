@@ -1,0 +1,127 @@
+import DuetooCore
+import SwiftUI
+
+struct ClipboardView: View {
+    @ObservedObject var store: ControlCenterStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+                .padding(.horizontal, 24)
+                .padding(.top, 22)
+                .padding(.bottom, 16)
+
+            Rectangle()
+                .fill(BrandTheme.hairline)
+                .frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    BentoFeatureCard(
+                        icon: "pause.circle",
+                        title: "Pause Clipboard Sync",
+                        subtitle: "Temporarily stop sending and receiving clipboard text across all devices",
+                        isOn: Binding(
+                            get: { store.clipboardPaused },
+                            set: { store.setClipboardPaused($0) }
+                        )
+                    )
+
+                    Text("Per-Device Clipboard Direction")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(BrandTheme.cream)
+                        .padding(.top, 4)
+
+                    if store.deviceRows.isEmpty {
+                        emptyState
+                    } else {
+                        ForEach(store.deviceRows, id: \.deviceId) { row in
+                            deviceClipboardCard(row)
+                        }
+                    }
+                }
+                .padding(24)
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text("Clipboard")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(BrandTheme.cream)
+
+            Text("Control encrypted clipboard sharing direction per trusted device")
+                .font(.system(size: 12.5))
+                .foregroundStyle(BrandTheme.muted)
+        }
+    }
+
+    private var emptyState: some View {
+        Text("Pair or connect a device to configure clipboard sync.")
+            .font(.system(size: 12.5))
+            .foregroundStyle(BrandTheme.muted)
+            .frame(maxWidth: .infinity, minHeight: 120)
+            .background(
+                RoundedRectangle(cornerRadius: 14)
+                    .fill(BrandTheme.cardSurface)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(BrandTheme.hairline, lineWidth: 1)
+            )
+    }
+
+    private func deviceClipboardCard(_ row: DeviceRow) -> some View {
+        let currentMode = store.clipboardModes[row.deviceId] ?? .off
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(row.name)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(BrandTheme.cream)
+                Spacer()
+                Text(row.status.label)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(row.status == .connected ? BrandTheme.emerald : BrandTheme.muted)
+            }
+
+            HStack(spacing: 6) {
+                ForEach(ClipboardMode.allCases, id: \.rawValue) { mode in
+                    let selected = currentMode == mode
+                    Button(mode.label) {
+                        store.setClipboardMode(mode, for: row.deviceId)
+                    }
+                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.muted)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 7)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(
+                                selected
+                                    ? AnyShapeStyle(BrandTheme.warmCopperGradient)
+                                    : AnyShapeStyle(Color.black.opacity(0.28))
+                            )
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8)
+                            .stroke(
+                                selected ? Color.clear : BrandTheme.hairline,
+                                lineWidth: 1
+                            )
+                    )
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(BrandTheme.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(BrandTheme.hairline, lineWidth: 1)
+        )
+    }
+}

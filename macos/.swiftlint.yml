@@ -1,0 +1,41 @@
+# SwiftLint config for Spec 010. Existing findings live in .swiftlint.baseline.json.
+disabled_rules:
+  - todo
+
+opt_in_rules:
+  - empty_count
+
+included:
+  - Sources
+
+excluded:
+  - .build
+  - Tests
+
+line_length:
+  warning: 120
+  error: 200
+  ignores_comments: true
+  ignores_urls: true
+
+type_body_length:
+  warning: 300
+  error: 500
+
+file_length:
+  warning: 500
+  error: 1000
+
+identifier_name:
+  min_length:
+    warning: 2
+  max_length:
+    warning: 60
+  excluded:
+    - id
+    - x
+    - y
+    - dx
+    - dy
+
+reporter: "xcode"
