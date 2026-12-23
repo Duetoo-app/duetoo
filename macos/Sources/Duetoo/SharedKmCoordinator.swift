@@ -264,12 +264,12 @@ final class SharedKmCoordinator {
             lockPoint = CGPoint(x: lockX, y: lockY)
             CGAssociateMouseAndMouseCursorPosition(0)
             if !cursorHidden {
-                CGDisplayHideCursor(CGMainDisplayID())
+                CGDisplayHideCursor(kCGNullDirectDisplay)
                 cursorHidden = true
             }
         case let .releaseHostInput(restoreX, restoreY):
-            restoreHostCursorIfNeeded()
-            CGWarpMouseCursorPosition(CGPoint(x: restoreX, y: restoreY))
+            let restore = CGPoint(x: restoreX, y: restoreY)
+            restoreHostCursorIfNeeded(at: restore)
         case let .sendEnter(deviceId, enter):
             DuetooLog.log("SharedKm enter edge=\(enter.edge) entryNorm=\(enter.entryNorm)")
             onSendEnter?(deviceId, enter)
@@ -281,11 +281,27 @@ final class SharedKmCoordinator {
         }
     }
 
-    private func restoreHostCursorIfNeeded() {
+    private func restoreHostCursorIfNeeded(at restorePoint: CGPoint? = nil) {
         CGAssociateMouseAndMouseCursorPosition(1)
+        if let point = restorePoint {
+            CGWarpMouseCursorPosition(point)
+        }
         if cursorHidden {
+            CGDisplayShowCursor(kCGNullDirectDisplay)
             CGDisplayShowCursor(CGMainDisplayID())
             cursorHidden = false
+            DispatchQueue.main.async {
+                NSCursor.unhide()
+                NSCursor.arrow.set()
+            }
+        }
+        if let point = restorePoint {
+            CGEvent(
+                mouseEventSource: nil,
+                mouseType: .mouseMoved,
+                mouseCursorPosition: point,
+                mouseButton: .left
+            )?.post(tap: .cghidEventTap)
         }
     }
 
