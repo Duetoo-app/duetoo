@@ -4,16 +4,12 @@ package com.dutoo.dutoo.castapp
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.graphics.Path
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityNodeInfo
 import com.dutoo.dutoo.protocol.CastKeyEvent
 import com.dutoo.dutoo.protocol.CastNavAction
 import com.dutoo.dutoo.protocol.CastPointerEvent
@@ -26,14 +22,21 @@ import kotlin.math.hypot
 
 /**
  * Standard Mode input backend for Spec 025.
- * Only executes gestures/keys routed by [ReverseCastInputControl] while a Spec 024
- * reverse-cast session is live. Never inspects or transmits screen content.
+ *
+ * Strictly enforces `android:canRetrieveWindowContent="false"`: never reads window
+ * content, accessibility nodes, passwords, or clipboard. Only dispatches touch
+ * gestures and global navigation actions while a Spec 024 reverse-cast session is live.
  */
 class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInputInjector {
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val activePoints = ArrayList<Pair<Float, Float>>()
-    private var downTimeMs: Long = 0L
+    private var activeStroke: GestureDescription.StrokeDescription? = null
+    private var lastX: Float = 0f
+    private var lastY: Float = 0f
     private var lastScrollDispatchMs: Long = 0L
+
+    private val strokeWatchdog = Runnable {
+        finishActiveStroke(lastX, lastY)
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -41,11 +44,13 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        onCancelAll()
         ReverseCastInputControl.onAccessibilityDisconnected()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        onCancelAll()
         ReverseCastInputControl.onAccessibilityDisconnected()
         super.onDestroy()
     }
@@ -69,53 +74,76 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     }
 
     override fun onCancelAll() {
-        mainHandler.post { activePoints.clear() }
+        mainHandler.post {
+            mainHandler.removeCallbacks(strokeWatchdog)
+            finishActiveStroke(lastX, lastY)
+        }
     }
 
     private fun handlePointerOnMain(event: CastPointerEvent) {
         val (px, py) = toDisplayPixels(event.normX, event.normY)
         when (event.action) {
-            ReverseCastPointerAction.DOWN -> {
-                activePoints.clear()
-                activePoints.add(px to py)
-                downTimeMs = System.currentTimeMillis()
+            ReverseCastPointerAction.DOWN -> beginStroke(px, py)
+            ReverseCastPointerAction.MOVE -> continueStrokeTo(px, py)
+            ReverseCastPointerAction.UP -> finishActiveStroke(px, py)
+            ReverseCastPointerAction.CANCEL -> {
+                mainHandler.removeCallbacks(strokeWatchdog)
+                finishActiveStroke(lastX, lastY)
             }
-            ReverseCastPointerAction.MOVE -> {
-                if (activePoints.isEmpty()) return
-                val last = activePoints.last()
-                if (hypot(px - last.first, py - last.second) >= 4f && activePoints.size < MAX_PATH_POINTS) {
-                    activePoints.add(px to py)
-                }
-            }
-            ReverseCastPointerAction.UP -> {
-                if (activePoints.isEmpty()) return
-                activePoints.add(px to py)
-                val durationMs = (System.currentTimeMillis() - downTimeMs).coerceIn(45L, 1_500L)
-                dispatchStroke(ArrayList(activePoints), durationMs)
-                activePoints.clear()
-            }
-            ReverseCastPointerAction.CANCEL -> activePoints.clear()
             ReverseCastPointerAction.SCROLL -> dispatchScroll(px, py, event.deltaX, event.deltaY)
         }
     }
 
-    private fun dispatchStroke(points: List<Pair<Float, Float>>, durationMs: Long) {
-        if (points.isEmpty()) return
-        val first = points.first()
-        val last = points.last()
+    private fun beginStroke(px: Float, py: Float) {
+        if (activeStroke != null) {
+            finishActiveStroke(lastX, lastY)
+        }
+        lastX = px
+        lastY = py
+        val path = Path().apply { moveTo(px, py) }
+        val stroke = GestureDescription.StrokeDescription(
+            path,
+            0L,
+            CONTINUATION_STEP_MS,
+            true
+        )
+        activeStroke = stroke
+        armWatchdog()
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+    }
+
+    private fun continueStrokeTo(px: Float, py: Float) {
+        val current = activeStroke ?: return
+        armWatchdog()
+        if (hypot(px - lastX, py - lastY) < MIN_MOVE_PX) return
         val path = Path().apply {
-            moveTo(first.first, first.second)
-            if (hypot(last.first - first.first, last.second - first.second) >= TAP_SLOP_PX) {
-                for (index in 1 until points.size) {
-                    val p = points[index]
-                    lineTo(p.first, p.second)
-                }
+            moveTo(lastX, lastY)
+            lineTo(px, py)
+        }
+        val next = current.continueStroke(path, 0L, CONTINUATION_STEP_MS, true)
+        activeStroke = next
+        lastX = px
+        lastY = py
+        dispatchGesture(GestureDescription.Builder().addStroke(next).build(), null, null)
+    }
+
+    private fun finishActiveStroke(px: Float, py: Float) {
+        mainHandler.removeCallbacks(strokeWatchdog)
+        val current = activeStroke ?: return
+        activeStroke = null
+        val path = Path().apply {
+            moveTo(lastX, lastY)
+            if (hypot(px - lastX, py - lastY) >= MIN_MOVE_PX) {
+                lineTo(px, py)
             }
         }
-        val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
-            .build()
-        dispatchGesture(gesture, null, null)
+        val finalStroke = current.continueStroke(path, 0L, FINAL_STEP_MS, false)
+        dispatchGesture(GestureDescription.Builder().addStroke(finalStroke).build(), null, null)
+    }
+
+    private fun armWatchdog() {
+        mainHandler.removeCallbacks(strokeWatchdog)
+        mainHandler.postDelayed(strokeWatchdog, STROKE_WATCHDOG_MS)
     }
 
     private fun dispatchScroll(px: Float, py: Float, deltaX: Int, deltaY: Int) {
@@ -150,44 +178,11 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
 
     private fun handleKeyOnMain(event: CastKeyEvent) {
         if (event.action == ReverseCastKeyAction.UP) return
+        // Standard Mode never inspects window content or modifies clipboard (Spec 025 G3).
+        // Only Escape -> Back is dispatched via global action; full text entry uses Enhanced Mode.
         if (event.logicalKey == ReverseCastLogicalKey.ESCAPE) {
             performGlobalAction(GLOBAL_ACTION_BACK)
-            return
         }
-        val focused = findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return
-        try {
-            when {
-                event.action == ReverseCastKeyAction.TEXT && event.text.isNotEmpty() -> {
-                    pasteText(focused, event.text)
-                }
-                event.logicalKey == ReverseCastLogicalKey.BACKSPACE -> {
-                    deleteLastChar(focused)
-                }
-                event.logicalKey == ReverseCastLogicalKey.ENTER -> {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                    }
-                }
-            }
-        } finally {
-            focused.recycle()
-        }
-    }
-
-    private fun pasteText(node: AccessibilityNodeInfo, text: String) {
-        val cm = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-        cm.setPrimaryClip(ClipData.newPlainText("duetoo-key", text))
-        node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-    }
-
-    private fun deleteLastChar(node: AccessibilityNodeInfo) {
-        val existing = node.text?.toString() ?: return
-        if (existing.isEmpty()) return
-        val updated = existing.dropLast(1)
-        val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, updated)
-        }
-        node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
 
     private fun toDisplayPixels(normX: Int, normY: Int): Pair<Float, Float> {
@@ -210,8 +205,10 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     }
 
     companion object {
-        private const val MAX_PATH_POINTS = 64
-        private const val TAP_SLOP_PX = 14f
+        private const val MIN_MOVE_PX = 2f
+        private const val CONTINUATION_STEP_MS = 16L
+        private const val FINAL_STEP_MS = 20L
+        private const val STROKE_WATCHDOG_MS = 2_000L
         private const val SCROLL_COOLDOWN_MS = 130L
         private const val SCROLL_SCALE = 12f
     }

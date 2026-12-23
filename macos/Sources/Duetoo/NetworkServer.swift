@@ -1147,6 +1147,7 @@ class NetworkServer {
             self.clipboardPoller?.sync()
             let deleted = self.trustLifecycle.forget(deviceId: deviceId)
             self.fileTransferSettings.forget(deviceId: deviceId)
+            AdbInputBridge.clearOptIn(for: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)

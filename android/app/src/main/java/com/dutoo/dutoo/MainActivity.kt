@@ -89,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
+        com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
         AppHostTrust.broadcaster.register(
             { event ->
@@ -265,6 +266,28 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshSavedHosts()
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
+        promptNotificationAccessIfNeeded()
+    }
+
+    private var notificationAccessPrompted = false
+
+    private fun promptNotificationAccessIfNeeded() {
+        if (notificationAccessPrompted) return
+        if (com.dutoo.dutoo.notifications.NotificationListenerRebind.isAccessGranted(this)) return
+        if (hostPinStore.list().isEmpty()) return
+        notificationAccessPrompted = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.notif_access_prompt_title)
+            .setMessage(R.string.notif_access_prompt_message)
+            .setPositiveButton(R.string.notif_access_open_settings) { _, _ ->
+                runCatching {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    )
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
     }
 
     override fun onStart() {

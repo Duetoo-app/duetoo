@@ -110,6 +110,7 @@ class DisplayActivity : AppCompatActivity() {
     private var sessionApproved = false
     private var pendingReverseCastRequestId: Long? = null
     private var pendingNotificationRequestId: Long? = null
+    private var pendingCastAfterAccessibility = false
 
     private val deviceHubDelegate = object : DeviceHubControl.FeatureRequestDelegate {
         override fun onFeatureStartRequested(hostId: ByteArray, request: FeatureStartRequest) {
@@ -226,6 +227,7 @@ class DisplayActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
         setContentView(R.layout.activity_display)
+        com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
 
         host = intent.getStringExtra(EXTRA_HOST)
             ?: intent.getStringExtra("host")
@@ -260,6 +262,13 @@ class DisplayActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         DeviceHubControl.pushTelemetryNow()
+        if (pendingCastAfterAccessibility &&
+            com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()
+        ) {
+            pendingCastAfterAccessibility = false
+            com.dutoo.dutoo.castapp.ReverseCastInputControl.setUserEnabledForActiveHost(true)
+            startReverseCastFlow()
+        }
         val pendingNotifId = pendingNotificationRequestId
         if (pendingNotifId != null) {
             pendingNotificationRequestId = null
@@ -697,28 +706,80 @@ class DisplayActivity : AppCompatActivity() {
 
     private fun onShareCastChipClicked() {
         if (sharingScreen) {
-            ScreenCastService.stop(this)
-            CastRuntime.controller.reset()
-            sharingScreen = false
-            updateShareCastChip()
+            showActiveCastOptionsDialog()
             return
         }
-        if (!com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()) {
+        val inputControl = com.dutoo.dutoo.castapp.ReverseCastInputControl
+        if (!inputControl.isAccessibilityConnected()) {
             androidx.appcompat.app.AlertDialog.Builder(this)
                 .setTitle(R.string.cast_control_prompt_title)
                 .setMessage(R.string.cast_control_prompt_message)
                 .setPositiveButton(R.string.cast_control_open_settings) { _, _ ->
+                    pendingCastAfterAccessibility = true
                     startActivity(
                         android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
                     )
                 }
                 .setNegativeButton(R.string.cast_control_view_only) { _, _ ->
+                    inputControl.setUserEnabledForActiveHost(false)
+                    startReverseCastFlow()
+                }
+                .show()
+            return
+        }
+        if (!inputControl.hasConsentDecisionForActiveHost()) {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(R.string.cast_control_allow_title)
+                .setMessage(R.string.cast_control_allow_message)
+                .setPositiveButton(R.string.cast_control_allow_button) { _, _ ->
+                    inputControl.setUserEnabledForActiveHost(true)
+                    startReverseCastFlow()
+                }
+                .setNegativeButton(R.string.cast_control_view_only) { _, _ ->
+                    inputControl.setUserEnabledForActiveHost(false)
                     startReverseCastFlow()
                 }
                 .show()
             return
         }
         startReverseCastFlow()
+    }
+
+    private fun showActiveCastOptionsDialog() {
+        val inputControl = com.dutoo.dutoo.castapp.ReverseCastInputControl
+        val toggleLabel = if (inputControl.isUserEnabled()) {
+            getString(R.string.cast_control_toggle_off)
+        } else {
+            getString(R.string.cast_control_toggle_on)
+        }
+        val items = arrayOf(toggleLabel, getString(R.string.cast_stop_sharing))
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.cast_control_options_title)
+            .setItems(items) { _, which ->
+                if (which == 0) {
+                    val enable = !inputControl.isUserEnabled()
+                    if (enable && !inputControl.isAccessibilityConnected()) {
+                        startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                            )
+                        )
+                    } else {
+                        inputControl.setUserEnabledForActiveHost(enable)
+                    }
+                } else {
+                    stopReverseCastSharing()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun stopReverseCastSharing() {
+        ScreenCastService.stop(this)
+        CastRuntime.controller.reset()
+        sharingScreen = false
+        updateShareCastChip()
     }
 
     private fun startReverseCastFlow() {
