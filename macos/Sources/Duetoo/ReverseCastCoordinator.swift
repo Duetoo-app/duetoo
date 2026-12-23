@@ -15,10 +15,10 @@ final class ReverseCastCoordinator {
     private var streamCodecs: [Data: ReverseCastCodec] = [:]
     private var activeRoutes: [Data: EnhancedInputRoute] = [:]
     private var dismissedBanners: Set<Data> = []
+    private var attachedAdbDevices: [AdbDeviceDescriptor] = []
     private var transferPollTimers: [Data: Timer] = [:]
     private var transferPollGraceTicks: [Data: Int] = [:]
     private var lastLoggedTransferState: [Data: String] = [:]
-    private var currentAdbSerial: String?
     private var suspended: Set<Data> = []
     private weak var handler: ReverseCastHandler?
     var onLocalVideoSuspend: ((Data, Bool) -> Void)?
@@ -32,10 +32,10 @@ final class ReverseCastCoordinator {
     var transferSnapshotsProvider: ((Data) -> [TransferSnapshot])?
 
     init() {
-        adbBridge.onSerialChanged = { [weak self] serial in
+        adbBridge.onAttachedDevicesChanged = { [weak self] devices in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.currentAdbSerial = serial
+                self.attachedAdbDevices = devices
                 for deviceId in self.windows.keys {
                     self.recomputeInputMode(for: deviceId)
                 }
@@ -355,9 +355,13 @@ final class ReverseCastCoordinator {
     private func recomputeInputMode(for deviceId: Data) {
         let standard = controlStates[deviceId]
             ?? CastControlState(mode: .off, reason: .castInactive)
+        let matchedSerial = AdbSerialMatcher.match(
+            deviceName: deviceNames[deviceId] ?? "",
+            attached: attachedAdbDevices
+        )
         let decision = EnhancedInputModePolicy.evaluate(
             standardState: standard,
-            adbSerial: currentAdbSerial,
+            adbSerial: matchedSerial,
             enhancedOptIn: adbBridge.isOptedIn(for: deviceId),
             bannerDismissed: dismissedBanners.contains(deviceId)
         )

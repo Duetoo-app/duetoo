@@ -87,6 +87,7 @@ object ReverseCastControl {
      * Merges reverse-cast into an existing handler list / registry when the
      * probe allows listing.
      */
+    @Suppress("LongParameterList")
     fun augment(
         handlers: List<ControlCapabilityHandler>,
         registry: ControlPolicyRegistry,
@@ -242,16 +243,18 @@ class ReverseCastHandler(
         ) ?: return 0
         var count = 0
         for ((header, chunk) in frags) {
-            val msg = ReverseCastMessages.frame(streamId, header, chunk) ?: continue
-            val res = ctx.send(msg)
-            if (res == ControlSendResult.Queued) {
-                count += 1
-            } else {
-                android.util.Log.w(
-                    "ReverseCastControl",
-                    "sendAccessUnit dropped frag=${header.fragIndex} frame=$frameSeq res=$res"
-                )
-                break
+            val msg = ReverseCastMessages.frame(streamId, header, chunk)
+            if (msg != null) {
+                val res = ctx.send(msg)
+                if (res == ControlSendResult.Queued) {
+                    count += 1
+                } else {
+                    android.util.Log.w(
+                        "ReverseCastControl",
+                        "sendAccessUnit dropped frag=${header.fragIndex} frame=$frameSeq res=$res"
+                    )
+                    break
+                }
             }
         }
         if (count > 0) ReverseCastControl.flushPending()

@@ -506,6 +506,7 @@ class NotificationBridge(
         return ControlMessage(0, CAPABILITY_ID, NotificationMessageType.POST, 0L, body)
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun beginCatchUp(expectedGen: Long) {
         val snapshot = synchronized(lock) {
             if (sinkGeneration != expectedGen) return

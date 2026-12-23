@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dutoo.dutoo.filetransfer.PrefsFileTransferReceiveSettings
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.DiscoveredHost
 import com.dutoo.dutoo.protocol.DiscoverySavedMatch
@@ -27,7 +28,6 @@ import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.dutoo.dutoo.protocol.SavedHostRow
 import com.dutoo.dutoo.protocol.SavedHostsPresenter
 import com.dutoo.dutoo.protocol.TransportCrypto
-import com.dutoo.dutoo.filetransfer.PrefsFileTransferReceiveSettings
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
@@ -92,6 +92,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
+        com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
         val observer = HostTrustObserver { event ->
             when (event) {
@@ -273,6 +274,32 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshSavedHosts()
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
+        promptNotificationAccessIfNeeded()
+    }
+
+    private var notificationAccessPrompted = false
+
+    private fun promptNotificationAccessIfNeeded() {
+        if (notificationAccessPrompted) return
+        if (com.dutoo.dutoo.notifications.NotificationListenerRebind.isAccessGranted(this)) return
+        if (hostPinStore.list().isEmpty()) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIF_PROMPT_DISMISSED, false)) return
+        notificationAccessPrompted = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.notif_access_prompt_title)
+            .setMessage(R.string.notif_access_prompt_message)
+            .setPositiveButton(R.string.notif_access_open_settings) { _, _ ->
+                runCatching {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    )
+                }
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                prefs.edit().putBoolean(KEY_NOTIF_PROMPT_DISMISSED, true).apply()
+            }
+            .show()
     }
 
     override fun onStart() {
@@ -501,6 +528,10 @@ class MainActivity : AppCompatActivity() {
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }
+    }
+
+    companion object {
+        private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
     }
 }
 

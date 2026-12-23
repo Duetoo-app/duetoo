@@ -1,3 +1,5 @@
+@file:Suppress("ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 /** Pure helpers for LAN `/24` fallback discovery when mDNS multicast is blocked by a router. */

@@ -6,7 +6,6 @@ import com.dutoo.dutoo.protocol.ControlCloseReason
 import com.dutoo.dutoo.protocol.ControlHandlerContext
 import com.dutoo.dutoo.protocol.ControlMessage
 import com.dutoo.dutoo.protocol.ControlSendResult
-import com.dutoo.dutoo.protocol.ControlStreamOrigin
 import com.dutoo.dutoo.protocol.DeviceHubHandler
 import com.dutoo.dutoo.protocol.DeviceHubMessages
 import com.dutoo.dutoo.protocol.FileTransferControl

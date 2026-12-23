@@ -33,6 +33,8 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     private let viewportClipContainer = NSView()
     private let dropOverlay = CastDropOverlayView(frame: .zero)
     private let enhancedBanner = NSStackView()
+    private let typingHintBanner = NSStackView()
+    private var typingHintHideWorkItem: DispatchWorkItem?
     private var pinButton: CastViewerChromeButton?
     private var rotateButton: CastViewerChromeButton?
     private var backButton: CastViewerChromeButton?
@@ -44,6 +46,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     private var streamHeight: Double = 0
     private var controlState = CastControlState(mode: .off, reason: .castInactive)
     private var dragging = false
+    private var lastMoveSentMs: UInt32 = 0
     private var deviceName: String = "Device"
 
     private var isPointerInTopChrome = false
@@ -100,6 +103,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         setupViewport(in: root)
         setupBottomHoverAndNav(in: root)
         setupEnhancedBanner(in: root)
+        setupTypingHintBanner(in: root)
         activateChromeConstraints(in: root)
     }
 
@@ -139,7 +143,14 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
             dockedNavBar.bottomAnchor.constraint(equalTo: bottomHoverStrip.bottomAnchor),
 
             enhancedBanner.centerXAnchor.constraint(equalTo: viewportClipContainer.centerXAnchor),
-            enhancedBanner.topAnchor.constraint(equalTo: viewportClipContainer.topAnchor, constant: 10)
+            enhancedBanner.topAnchor.constraint(equalTo: viewportClipContainer.topAnchor, constant: 10),
+
+            typingHintBanner.centerXAnchor.constraint(equalTo: viewportClipContainer.centerXAnchor),
+            typingHintBanner.bottomAnchor.constraint(equalTo: viewportClipContainer.bottomAnchor, constant: -10),
+            typingHintBanner.widthAnchor.constraint(
+                lessThanOrEqualTo: viewportClipContainer.widthAnchor,
+                constant: -24
+            )
         ])
     }
 
@@ -613,6 +624,43 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         root.addSubview(enhancedBanner)
     }
 
+    private func setupTypingHintBanner(in root: NSView) {
+        typingHintBanner.orientation = .horizontal
+        typingHintBanner.spacing = 8
+        typingHintBanner.edgeInsets = NSEdgeInsets(top: 6, left: 12, bottom: 6, right: 10)
+        typingHintBanner.translatesAutoresizingMaskIntoConstraints = false
+        typingHintBanner.wantsLayer = true
+        typingHintBanner.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.84).cgColor
+        typingHintBanner.layer?.cornerRadius = 12
+        typingHintBanner.isHidden = true
+
+        let label = NSTextField(
+            wrappingLabelWithString: "Enable Developer Mode (USB Debugging) for Enhanced Mode " +
+                "to type from your Mac keyboard."
+        )
+        label.textColor = .white
+        label.font = .systemFont(ofSize: 11.5, weight: .regular)
+        let closeBtn = makeNavButton(title: "✕", action: #selector(tapDismissTypingHint))
+        typingHintBanner.addArrangedSubview(label)
+        typingHintBanner.addArrangedSubview(closeBtn)
+        root.addSubview(typingHintBanner)
+    }
+
+    @objc private func tapDismissTypingHint() {
+        typingHintHideWorkItem?.cancel()
+        typingHintBanner.isHidden = true
+    }
+
+    private func showTypingRequiresEnhancedHint() {
+        typingHintBanner.isHidden = false
+        typingHintHideWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.typingHintBanner.isHidden = true
+        }
+        typingHintHideWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: work)
+    }
+
     @objc private func tapEnableEnhanced() {
         enhancedBanner.isHidden = true
         onEnableEnhanced?()
@@ -640,6 +688,9 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         recentsButton?.isEnabled = interactive
         if !interactive {
             dragging = false
+        }
+        if state.mode == .enhanced {
+            tapDismissTypingHint()
         }
     }
 
@@ -712,6 +763,20 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        if dragging {
+            dragging = false
+            onPointerEvent?(
+                CastPointerEvent(
+                    action: .cancel,
+                    normX: 0,
+                    normY: 0,
+                    deltaX: 0,
+                    deltaY: 0,
+                    timestampMs: nowMs()
+                )
+            )
+        }
+        typingHintHideWorkItem?.cancel()
         hideWorkItem?.cancel()
         transferClearWorkItem?.cancel()
         if let window {
@@ -744,6 +809,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         }
         guard let mapped = mapPoint(point, clamp: false) else { return }
         dragging = true
+        lastMoveSentMs = nowMs()
         window?.makeFirstResponder(hostView)
         onPointerEvent?(
             CastPointerEvent(
@@ -765,6 +831,9 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
               controlState.mode.isInteractive,
               let mapped = mapPoint(point, clamp: true)
         else { return }
+        let now = nowMs()
+        if now &- lastMoveSentMs < 16 { return }
+        lastMoveSentMs = now
         onPointerEvent?(
             CastPointerEvent(
                 action: .move,
@@ -772,7 +841,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
                 normY: mapped.normY,
                 deltaX: 0,
                 deltaY: 0,
-                timestampMs: nowMs()
+                timestampMs: now
             )
         )
     }
@@ -833,6 +902,14 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
         guard controlState.mode.isInteractive else { return }
         if event.keyCode == 53 {
             onNavAction?(CastNavAction(action: .back))
+            return
+        }
+        let isLogical = mapLogicalKey(event.keyCode) != nil
+        let isPrintable = (event.characters?.isEmpty == false)
+            && !event.modifierFlags.contains(.command)
+            && !event.modifierFlags.contains(.control)
+        if controlState.mode == .standard && (isLogical || isPrintable) {
+            showTypingRequiresEnhancedHint()
             return
         }
         if let logical = mapLogicalKey(event.keyCode) {
