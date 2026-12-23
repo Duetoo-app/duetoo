@@ -70,6 +70,7 @@ class NetworkServer {
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
     private var tickTimer: DispatchSourceTimer?
+    let sharedKmCoordinator = SharedKmCoordinator()
     /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
     private var trustedCache: [TrustRecord] = []
     /// Latest hardware telemetry received from each device via Device Hub (`0x0040`).
@@ -264,7 +265,9 @@ class NetworkServer {
         )
         ReverseCastHandler.registerPolicy(in: controlRegistry)
         ReverseCastInputHandler.registerPolicy(in: controlRegistry)
+        SharedKmHandler.registerPolicy(in: controlRegistry)
         DeviceHubHandler.registerPolicy(in: controlRegistry)
+        wireSharedKmCoordinator()
         reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendPointer(event, context: dispatcher)
@@ -339,6 +342,14 @@ class NetworkServer {
         let reverseInput = ReverseCastInputHandler { [weak self] deviceId, state in
             self?.reverseCastCoordinator.updateControlState(state, for: deviceId)
         }
+        let sharedKm = SharedKmHandler(
+            onStateChanged: { [weak self] deviceId, state in
+                self?.sharedKmCoordinator.updateRemoteState(state, for: deviceId)
+            },
+            onRemoteLeave: { [weak self] deviceId, _ in
+                self?.sharedKmCoordinator.handleRemoteLeave(for: deviceId)
+            }
+        )
         let deviceHub = DeviceHubHandler(
             onTelemetry: { [weak self] deviceId, telemetry in
                 guard let self else { return }
@@ -363,6 +374,7 @@ class NetworkServer {
             fileHandler,
             reverse,
             reverseInput,
+            sharedKm,
             deviceHub
         ]
         if let notificationHandler {
@@ -426,6 +438,45 @@ class NetworkServer {
                 }
                 let out = session.flushControl()
                 self.applyOutput(out, key: key, connection: connection)
+            }
+        }
+    }
+
+    private func wireSharedKmCoordinator() {
+        sharedKmCoordinator.onSendEnter = { [weak self] deviceId, enter in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendEnter(enter, context: $1) }
+        }
+        sharedKmCoordinator.onSendLeave = { [weak self] deviceId, leave in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendLeave(leave, context: $1) }
+        }
+        sharedKmCoordinator.onSendPointer = { [weak self] deviceId, event in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendPointer(event, context: $1) }
+        }
+        sharedKmCoordinator.onSendKey = { [weak self] deviceId, event in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendKey(event, context: $1) }
+        }
+        sharedKmCoordinator.onSendNav = { [weak self] deviceId, action in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendNav(action, context: $1) }
+        }
+    }
+
+    private func sendSharedKm(
+        deviceId: Data,
+        action: @escaping (SharedKmHandler, ControlDispatcher) -> Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let kmHandler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.sharedKm
+                      ) as? SharedKmHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if action(kmHandler, dispatcher) {
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
             }
         }
     }

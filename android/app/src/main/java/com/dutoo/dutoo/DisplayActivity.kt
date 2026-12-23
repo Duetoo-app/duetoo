@@ -233,6 +233,8 @@ class DisplayActivity : AppCompatActivity() {
         hideSystemUI()
         setContentView(R.layout.activity_display)
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(true)
 
         host = intent.getStringExtra(EXTRA_HOST)
             ?: intent.getStringExtra("host")
@@ -1094,6 +1096,7 @@ class DisplayActivity : AppCompatActivity() {
         }
         AndroidFileTransferBootstrap.detachActivity(this)
         if (isFinishing) {
+            com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
             AndroidFileTransferBootstrap.stop()
         }
     }

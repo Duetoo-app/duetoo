@@ -133,7 +133,7 @@ object ReverseCastInputControl {
         )
         activeHandler = handler
         pushState()
-        return handlers + handler
+        return com.dutoo.dutoo.sharedkm.SharedKmControl.augment(handlers + handler, registry)
     }
 
     private fun onActiveHostChanged(hostId: ByteArray?) {

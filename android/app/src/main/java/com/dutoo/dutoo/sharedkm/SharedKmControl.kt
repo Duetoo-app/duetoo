@@ -1,0 +1,155 @@
+package com.dutoo.dutoo.sharedkm
+
+import android.content.Context
+import com.dutoo.dutoo.AppHostTrust
+import com.dutoo.dutoo.HostTrustEvent
+import com.dutoo.dutoo.protocol.CastKeyEvent
+import com.dutoo.dutoo.protocol.CastNavAction
+import com.dutoo.dutoo.protocol.ControlCapabilityHandler
+import com.dutoo.dutoo.protocol.ControlPolicyRegistry
+import com.dutoo.dutoo.protocol.InMemorySharedKmConsentStore
+import com.dutoo.dutoo.protocol.SharedKmConsentStore
+import com.dutoo.dutoo.protocol.SharedKmEnter
+import com.dutoo.dutoo.protocol.SharedKmHandler
+import com.dutoo.dutoo.protocol.SharedKmLeave
+import com.dutoo.dutoo.protocol.SharedKmPointerEvent
+import com.dutoo.dutoo.protocol.SharedKmReceiver
+
+/**
+ * Process-wide bridge for Spec 026 Shared Keyboard & Mouse (`0x0032 SHARED_KM`).
+ */
+object SharedKmControl {
+    @Volatile
+    private var activeReceiver: SharedKmReceiver? = null
+
+    @Volatile
+    private var userEnabled: Boolean = false
+
+    @Volatile
+    private var extendedDisplayActive: Boolean = false
+
+    @Volatile
+    private var screenLocked: Boolean = false
+
+    @Volatile
+    private var activeHostId: ByteArray? = null
+
+    @Volatile
+    private var consentStore: SharedKmConsentStore = InMemorySharedKmConsentStore()
+
+    @Volatile
+    private var initialized: Boolean = false
+
+    @Volatile
+    var activeHandler: SharedKmHandler? = null
+        private set
+
+    private val proxyReceiver = object : SharedKmReceiver {
+        override fun onEnter(enter: SharedKmEnter) {
+            activeReceiver?.onEnter(enter)
+        }
+
+        override fun onLeave(leave: SharedKmLeave) {
+            activeReceiver?.onLeave(leave)
+        }
+
+        override fun onPointer(event: SharedKmPointerEvent) {
+            activeReceiver?.onPointer(event)
+        }
+
+        override fun onKey(event: CastKeyEvent) {
+            activeReceiver?.onKey(event)
+        }
+
+        override fun onNav(action: CastNavAction) {
+            activeReceiver?.onNav(action)
+        }
+
+        override fun onCancelAll() {
+            activeReceiver?.onCancelAll()
+        }
+    }
+
+    fun ensureInitialized(context: Context) {
+        if (initialized) return
+        synchronized(this) {
+            if (initialized) return
+            consentStore = PrefsSharedKmConsentStore(context.applicationContext)
+            AppHostTrust.broadcaster.register(
+                { event ->
+                    when (event) {
+                        is HostTrustEvent.Forgotten -> clearConsent(event.hostId)
+                        is HostTrustEvent.Revoked -> clearConsent(event.hostId)
+                        is HostTrustEvent.Paired -> Unit
+                    }
+                },
+                "shared-km-consent"
+            )
+            initialized = true
+        }
+    }
+
+    fun onAccessibilityConnected(receiver: SharedKmReceiver) {
+        activeReceiver = receiver
+        pushState()
+    }
+
+    fun onAccessibilityDisconnected() {
+        activeReceiver = null
+        pushState()
+    }
+
+    fun setExtendedDisplayActive(active: Boolean) {
+        extendedDisplayActive = active
+        pushState()
+    }
+
+    fun setScreenLocked(locked: Boolean) {
+        screenLocked = locked
+        pushState()
+    }
+
+    fun setUserEnabledForActiveHost(enabled: Boolean) {
+        activeHostId?.let { consentStore.setAllowed(it, enabled) }
+        userEnabled = enabled
+        pushState()
+    }
+
+    fun clearConsent(hostId: ByteArray) {
+        consentStore.clear(hostId)
+        val current = activeHostId
+        if (current != null && current.contentEquals(hostId)) {
+            userEnabled = false
+            pushState()
+        }
+    }
+
+    fun augment(
+        handlers: List<ControlCapabilityHandler>,
+        registry: ControlPolicyRegistry
+    ): List<ControlCapabilityHandler> {
+        SharedKmHandler.registerPolicy(registry)
+        val handler = SharedKmHandler(
+            receiver = proxyReceiver,
+            onSessionHostChanged = { hostId -> onActiveHostChanged(hostId) }
+        )
+        activeHandler = handler
+        pushState()
+        return handlers + handler
+    }
+
+    private fun onActiveHostChanged(hostId: ByteArray?) {
+        activeHostId = hostId?.copyOf()
+        userEnabled = if (hostId != null) consentStore.isAllowed(hostId) else false
+        pushState()
+    }
+
+    private fun pushState() {
+        activeHandler?.updateState(
+            userEnabled = userEnabled,
+            extendedDisplayActive = extendedDisplayActive,
+            screenLocked = screenLocked,
+            accessibilityConnected = activeReceiver != null
+        )
+    }
+}
