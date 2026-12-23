@@ -30,12 +30,30 @@ import kotlin.math.hypot
 class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInputInjector {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeStroke: GestureDescription.StrokeDescription? = null
+    private var strokeInFlight: Boolean = false
+    private var pendingMove: Pair<Float, Float>? = null
+    private var pendingFinish: Pair<Float, Float>? = null
     private var lastX: Float = 0f
     private var lastY: Float = 0f
     private var lastScrollDispatchMs: Long = 0L
 
     private val strokeWatchdog = Runnable {
         finishActiveStroke(lastX, lastY)
+    }
+
+    private val strokeCallback = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            strokeInFlight = false
+            flushQueuedStroke()
+        }
+
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            strokeInFlight = false
+            pendingMove = null
+            pendingFinish = null
+            activeStroke = null
+            mainHandler.removeCallbacks(strokeWatchdog)
+        }
     }
 
     override fun onServiceConnected() {
@@ -98,6 +116,8 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         if (activeStroke != null) {
             finishActiveStroke(lastX, lastY)
         }
+        pendingMove = null
+        pendingFinish = null
         lastX = px
         lastY = py
         val path = Path().apply { moveTo(px, py) }
@@ -108,14 +128,27 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
             true
         )
         activeStroke = stroke
+        strokeInFlight = true
         armWatchdog()
-        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), strokeCallback, null)
     }
 
     private fun continueStrokeTo(px: Float, py: Float) {
         val current = activeStroke ?: return
         armWatchdog()
         if (hypot(px - lastX, py - lastY) < MIN_MOVE_PX) return
+        if (strokeInFlight) {
+            pendingMove = px to py
+            return
+        }
+        dispatchContinue(current, px, py)
+    }
+
+    private fun dispatchContinue(
+        current: GestureDescription.StrokeDescription,
+        px: Float,
+        py: Float
+    ) {
         val path = Path().apply {
             moveTo(lastX, lastY)
             lineTo(px, py)
@@ -124,13 +157,29 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         activeStroke = next
         lastX = px
         lastY = py
-        dispatchGesture(GestureDescription.Builder().addStroke(next).build(), null, null)
+        strokeInFlight = true
+        dispatchGesture(GestureDescription.Builder().addStroke(next).build(), strokeCallback, null)
     }
 
     private fun finishActiveStroke(px: Float, py: Float) {
         mainHandler.removeCallbacks(strokeWatchdog)
         val current = activeStroke ?: return
+        if (strokeInFlight) {
+            pendingMove = null
+            pendingFinish = px to py
+            return
+        }
+        dispatchFinal(current, px, py)
+    }
+
+    private fun dispatchFinal(
+        current: GestureDescription.StrokeDescription,
+        px: Float,
+        py: Float
+    ) {
         activeStroke = null
+        pendingMove = null
+        pendingFinish = null
         val path = Path().apply {
             moveTo(lastX, lastY)
             if (hypot(px - lastX, py - lastY) >= MIN_MOVE_PX) {
@@ -139,6 +188,23 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         }
         val finalStroke = current.continueStroke(path, 0L, FINAL_STEP_MS, false)
         dispatchGesture(GestureDescription.Builder().addStroke(finalStroke).build(), null, null)
+    }
+
+    private fun flushQueuedStroke() {
+        val current = activeStroke ?: return
+        val finish = pendingFinish
+        if (finish != null) {
+            pendingFinish = null
+            dispatchFinal(current, finish.first, finish.second)
+            return
+        }
+        val move = pendingMove
+        if (move != null) {
+            pendingMove = null
+            if (hypot(move.first - lastX, move.second - lastY) >= MIN_MOVE_PX) {
+                dispatchContinue(current, move.first, move.second)
+            }
+        }
     }
 
     private fun armWatchdog() {

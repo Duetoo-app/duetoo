@@ -275,6 +275,8 @@ class MainActivity : AppCompatActivity() {
         if (notificationAccessPrompted) return
         if (com.dutoo.dutoo.notifications.NotificationListenerRebind.isAccessGranted(this)) return
         if (hostPinStore.list().isEmpty()) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIF_PROMPT_DISMISSED, false)) return
         notificationAccessPrompted = true
         AlertDialog.Builder(this)
             .setTitle(R.string.notif_access_prompt_title)
@@ -286,7 +288,9 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
             }
-            .setNegativeButton(android.R.string.cancel, null)
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                prefs.edit().putBoolean(KEY_NOTIF_PROMPT_DISMISSED, true).apply()
+            }
             .show()
     }
 
@@ -510,6 +514,10 @@ class MainActivity : AppCompatActivity() {
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }
+    }
+
+    companion object {
+        private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
     }
 }
 
