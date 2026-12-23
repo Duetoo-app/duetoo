@@ -235,6 +235,29 @@ def write_menu_templates() -> None:
         shutil.copy2(MAC_RES / name, spm_res / name)
 
 
+def write_macos_brand_images() -> None:
+    """Render full-color macOS lockup and mark PNGs straight from source SVGs."""
+    MAC_RES.mkdir(parents=True, exist_ok=True)
+    spm_res = ROOT / "macos" / "Sources" / "Duetoo" / "Resources"
+    spm_res.mkdir(parents=True, exist_ok=True)
+
+    lockup_svg = SOURCE / "static-lockup-transparent.svg"
+    for scale, name in ((1, "BrandLockup.png"), (2, "BrandLockup@2x.png")):
+        w = LOCKUP_BASE[0] * scale
+        h = LOCKUP_BASE[1] * scale
+        out = MAC_RES / name
+        render_svg(lockup_svg, out, w, h)
+        shutil.copy2(out, spm_res / name)
+
+    mark_svg = DERIVED / "mark-only.svg"
+    for scale, name in ((1, "BrandMark.png"), (2, "BrandMark@2x.png")):
+        w = MARK_VIEWBOX[2] * scale
+        h = MARK_VIEWBOX[3] * scale
+        out = MAC_RES / name
+        render_svg(mark_svg, out, w, h)
+        shutil.copy2(out, spm_res / name)
+
+
 def write_iconset() -> None:
     mark_svg = DERIVED / "mark-only.svg"
     tmp = DERIVED / "mark-render-1024.png"
@@ -325,6 +348,7 @@ def main() -> None:
     write_lockup_densities()
     write_launcher()
     write_menu_templates()
+    write_macos_brand_images()
     write_iconset()
     write_android_gif()
     write_readme_hero()

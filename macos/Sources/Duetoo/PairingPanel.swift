@@ -93,7 +93,8 @@ struct PairingPanelView: View {
                 Image(nsImage: mark)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 32, height: 32)
+                    .scaledToFit()
+                    .frame(width: 42, height: 28)
                     .accessibilityHidden(true)
             }
             Spacer()

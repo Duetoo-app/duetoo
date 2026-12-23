@@ -53,29 +53,51 @@ enum BrandTheme {
 }
 
 enum BrandAssets {
-    /// Small mark from bundled menu-bar template or app icon (never recolored).
+    /// Full-color Duetoo lockup (`mark + wordmark` with interlocking `oo`),
+    /// rendered straight from `brand/source/static-lockup-transparent.svg`.
+    static func loadLockup() -> NSImage? {
+        loadBundledImage(baseName: "BrandLockup")
+    }
+
+    /// Full-color Duetoo mark-only, rendered straight from `brand/derived/mark-only.svg`.
     static func loadMark() -> NSImage? {
+        if let image = loadBundledImage(baseName: "BrandMark") {
+            return image
+        }
         if let image = HostSupport.loadMenuBarTemplate() {
             return image
         }
         if let image = NSImage(named: "AppIcon") {
             return image
         }
-        #if SWIFT_PACKAGE
-        let module = Bundle.module
-        for name in ["AppIcon", "MenuBarMarkTemplate"] {
-            if let url = module.url(forResource: name, withExtension: "png"),
-               let image = NSImage(contentsOf: url) {
-                return image
-            }
-        }
-        #endif
         let repoIcon = Bundle.main.url(
             forResource: "AppIcon",
             withExtension: "icns",
             subdirectory: nil
         )
         if let repoIcon, let image = NSImage(contentsOf: repoIcon) {
+            return image
+        }
+        return nil
+    }
+
+    private static func loadBundledImage(baseName: String) -> NSImage? {
+        let candidates = ["\(baseName)@2x", baseName]
+        #if SWIFT_PACKAGE
+        for name in candidates {
+            if let url = Bundle.module.url(forResource: name, withExtension: "png"),
+               let image = NSImage(contentsOf: url) {
+                return image
+            }
+        }
+        #endif
+        for name in candidates {
+            if let url = Bundle.main.url(forResource: name, withExtension: "png"),
+               let image = NSImage(contentsOf: url) {
+                return image
+            }
+        }
+        if let image = NSImage(named: baseName) {
             return image
         }
         return nil

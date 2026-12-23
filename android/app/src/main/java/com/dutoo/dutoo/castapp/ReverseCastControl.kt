@@ -37,6 +37,22 @@ object ReverseCastControl {
     @Volatile
     var pendingFlusher: (() -> Unit)? = null
 
+    private var activeOwner: Any? = null
+
+    @Synchronized
+    fun attachFlusher(owner: Any, flusher: () -> Unit) {
+        activeOwner = owner
+        pendingFlusher = flusher
+    }
+
+    @Synchronized
+    fun clearSession(owner: Any) {
+        if (activeOwner !== owner) return
+        activeOwner = null
+        pendingFlusher = null
+        activeHandler = null
+    }
+
     fun flushPending() {
         pendingFlusher?.invoke()
     }
@@ -44,7 +60,8 @@ object ReverseCastControl {
     fun handlers(
         apiLevel: Int = Build.VERSION.SDK_INT,
         probe: EncoderProbe.Result? = null,
-        sharingEnabled: Boolean = true
+        sharingEnabled: Boolean = true,
+        owner: Any? = null
     ): List<ControlCapabilityHandler> {
         if (!sharingEnabled || apiLevel < ReverseCastCapability.MIN_API_LEVEL) {
             return emptyList()
@@ -55,7 +72,10 @@ object ReverseCastControl {
             ?: return emptyList()
         val phoneParams = params ?: return emptyList()
         val handler = ReverseCastHandler(phoneParams, entry.params)
-        activeHandler = handler
+        synchronized(this) {
+            activeHandler = handler
+            if (owner != null) activeOwner = owner
+        }
         return listOf(handler)
     }
 
@@ -72,9 +92,10 @@ object ReverseCastControl {
         registry: ControlPolicyRegistry,
         apiLevel: Int = Build.VERSION.SDK_INT,
         probe: EncoderProbe.Result? = null,
-        sharingEnabled: Boolean = true
+        sharingEnabled: Boolean = true,
+        owner: Any? = null
     ): Pair<List<ControlCapabilityHandler>, ControlPolicyRegistry> {
-        val cast = handlers(apiLevel, probe, sharingEnabled)
+        val cast = handlers(apiLevel, probe, sharingEnabled, owner)
         if (cast.isNotEmpty()) {
             registerPolicy(registry)
             return ReverseCastInputControl.augment(handlers + cast, registry) to registry

@@ -34,6 +34,17 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     private val activePoints = ArrayList<Pair<Float, Float>>()
     private var downTimeMs: Long = 0L
     private var lastScrollDispatchMs: Long = 0L
+    private var gestureBusyUntilMs: Long = 0L
+
+    private val gestureCallback = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            gestureBusyUntilMs = 0L
+        }
+
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            gestureBusyUntilMs = 0L
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -115,27 +126,33 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0L, durationMs))
             .build()
-        dispatchGesture(gesture, null, null)
+        gestureBusyUntilMs = System.currentTimeMillis() + durationMs + GESTURE_SETTLE_MS
+        if (!dispatchGesture(gesture, gestureCallback, mainHandler)) {
+            gestureBusyUntilMs = 0L
+        }
     }
 
     private fun dispatchScroll(px: Float, py: Float, deltaX: Int, deltaY: Int) {
         val now = System.currentTimeMillis()
-        if (now - lastScrollDispatchMs < SCROLL_COOLDOWN_MS) return
-        lastScrollDispatchMs = now
+        if (now - lastScrollDispatchMs < SCROLL_COOLDOWN_MS || now < gestureBusyUntilMs) return
         val (w, h) = displaySize()
         val dx = (deltaX * SCROLL_SCALE).coerceIn(-w * 0.35f, w * 0.35f)
         val dy = (deltaY * SCROLL_SCALE).coerceIn(-h * 0.35f, h * 0.35f)
         val endX = (px + dx).coerceIn(1f, (w - 1).toFloat())
         val endY = (py + dy).coerceIn(1f, (h - 1).toFloat())
         if (hypot(endX - px, endY - py) < 4f) return
+        lastScrollDispatchMs = now
         val path = Path().apply {
             moveTo(px, py)
             lineTo(endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 120L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, SCROLL_DURATION_MS))
             .build()
-        dispatchGesture(gesture, null, null)
+        gestureBusyUntilMs = now + SCROLL_DURATION_MS + GESTURE_SETTLE_MS
+        if (!dispatchGesture(gesture, gestureCallback, mainHandler)) {
+            gestureBusyUntilMs = 0L
+        }
     }
 
     private fun handleNavOnMain(action: CastNavAction) {
@@ -212,7 +229,9 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     companion object {
         private const val MAX_PATH_POINTS = 64
         private const val TAP_SLOP_PX = 14f
-        private const val SCROLL_COOLDOWN_MS = 130L
+        private const val SCROLL_COOLDOWN_MS = 220L
+        private const val SCROLL_DURATION_MS = 90L
+        private const val GESTURE_SETTLE_MS = 40L
         private const val SCROLL_SCALE = 12f
     }
 }
