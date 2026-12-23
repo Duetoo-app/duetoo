@@ -117,6 +117,9 @@ object SharedKmControl {
 
     fun setExtendedDisplayActive(active: Boolean) {
         extendedDisplayActive = active
+        if (active) {
+            proxyReceiver.onCancelAll()
+        }
         pushState()
     }
 

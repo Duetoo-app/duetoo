@@ -134,8 +134,10 @@ class SharedKmHandler(
             accessibilityConnected = accessibilityConnected
         )
         val ctx = context
-        if (wasFocused && !next.mode.isReady) {
+        if (!next.mode.isReady) {
             receiver.onCancelAll()
+        }
+        if (wasFocused && !next.mode.isReady) {
             if (ctx != null && negotiated != null) {
                 val leaveReason = if (screenLocked) {
                     SharedKmLeaveReason.SCREEN_LOCKED
