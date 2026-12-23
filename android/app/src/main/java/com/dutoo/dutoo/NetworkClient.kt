@@ -133,6 +133,10 @@ class NetworkClient(
             outputStream = output
         }
 
+        if (closed) {
+            opened.close()
+            return@withContext
+        }
         val (handlers, registry) = makeControlSetup()
         val machine = ClientAuthMachine(
             keys = deviceKeys,
@@ -144,13 +148,9 @@ class NetworkClient(
             controlHandlers = handlers,
             controlRegistry = registry
         )
-        auth = machine
-        linkWatchdog.reset()
         val flushExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
             Thread(runnable, "duetoo-ctrl-flush").apply { isDaemon = true }
         }
-        controlFlushExecutor?.shutdownNow()
-        controlFlushExecutor = flushExecutor
         val flusher: () -> Unit = {
             if (!flushExecutor.isShutdown) {
                 flushExecutor.execute {
@@ -163,11 +163,29 @@ class NetworkClient(
                 }
             }
         }
-        FileTransferControl.pendingFlusher = flusher
-        FileTransferControl.controlGuard = { block -> machine.withControlLock(block) }
-        ReverseCastControl.pendingFlusher = flusher
-        DeviceHubControl.pendingFlusher = flusher
-        DeviceHubControl.controlGuard = { block -> machine.withControlLock(block) }
+        val guard: (() -> Unit) -> Unit = { block -> machine.withControlLock(block) }
+        val abortedBeforeAttach = synchronized(this) {
+            if (closed) {
+                true
+            } else {
+                auth = machine
+                linkWatchdog.reset()
+                controlFlushExecutor?.shutdownNow()
+                controlFlushExecutor = flushExecutor
+                FileTransferControl.attachSession(this, flusher, guard)
+                ReverseCastControl.attachFlusher(this, flusher)
+                DeviceHubControl.attachSession(this, flusher, guard)
+                false
+            }
+        }
+        if (abortedBeforeAttach) {
+            flushExecutor.shutdownNow()
+            FileTransferControl.clearSession(this)
+            ReverseCastControl.clearSession(this)
+            DeviceHubControl.clearSession(this)
+            disconnect()
+            return@withContext
+        }
         val start = machine.start(hello.copy(version = 3))
         writeAll(start.framesToSend)
         start.ui?.let {
@@ -356,16 +374,11 @@ class NetworkClient(
     fun disconnect() {
         closed = true
         isConnected = false
-        if (FileTransferControl.pendingFlusher != null) {
-            FileTransferControl.pendingFlusher = null
-        }
-        FileTransferControl.controlGuard = null
+        FileTransferControl.clearSession(this)
         controlFlushExecutor?.shutdownNow()
         controlFlushExecutor = null
-        if (ReverseCastControl.pendingFlusher != null) {
-            ReverseCastControl.pendingFlusher = null
-        }
-        DeviceHubControl.clearSession()
+        ReverseCastControl.clearSession(this)
+        DeviceHubControl.clearSession(this)
 
         try {
             inputStream?.close()
@@ -404,11 +417,12 @@ class NetworkClient(
         FileTransferControl.registerPolicy(registry)
         val fileHandlers = FileTransferControl.handlers()
         DeviceHubControl.registerPolicy(registry)
-        val deviceHubHandlers = DeviceHubControl.handlers()
+        val deviceHubHandlers = DeviceHubControl.handlers(owner = this)
         val combined = clipboardHandlers + notificationHandlers + fileHandlers + deviceHubHandlers
         return ReverseCastControl.augment(
             handlers = combined,
-            registry = registry
+            registry = registry,
+            owner = this
         )
     }
 

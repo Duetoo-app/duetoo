@@ -12,7 +12,8 @@ class FileTransferHandler(
     private val journal: JournalStore,
     private val videoHealth: VideoHealthSource = AlwaysHealthyVideo(),
     private val deviceLabel: String = "Device",
-    localParams: FileTransferParams = FileTransferParams.defaults
+    localParams: FileTransferParams = FileTransferParams.defaults,
+    private val askBeforeSaving: () -> Boolean = { true }
 ) : ControlCapabilityHandler {
     override val descriptor = CapabilityDescriptor(
         ControlCapabilityId.FILE_TRANSFER,
@@ -34,6 +35,9 @@ class FileTransferHandler(
     private var resumeNegotiated = false
     private var activeContext: ControlHandlerContext? = null
 
+    /** Invoked after a received file is hash-verified and published to storage. */
+    var onFilePublished: ((publishedName: String, mime: String) -> Unit)? = null
+
     override fun sessionDidNegotiate(capability: NegotiatedCapability, context: ControlHandlerContext) {
         activeContext = context
         negotiated = capability
@@ -48,8 +52,10 @@ class FileTransferHandler(
             freeSpace = freeSpace,
             prompter = prompter,
             journal = journal,
-            deviceLabel = deviceLabel
+            deviceLabel = deviceLabel,
+            askBeforeSaving = askBeforeSaving
         ).also { recv ->
+            recv.onFilePublished = { name, mime -> onFilePublished?.invoke(name, mime) }
             recv.onPromptOutbound = { outbound ->
                 val ctx = activeContext
                 if (ctx != null) {

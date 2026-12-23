@@ -31,7 +31,7 @@ final class AdbInputBridge {
         pollQueue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
-            self?.lastSerial = nil
+            self?.publishSerial(nil)
         }
         execQueue.async { [weak self] in
             self?.downNorm = nil
