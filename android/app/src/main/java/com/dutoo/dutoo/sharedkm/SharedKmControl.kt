@@ -23,6 +23,9 @@ object SharedKmControl {
     private var activeReceiver: SharedKmReceiver? = null
 
     @Volatile
+    private var globalToggleEnabled: Boolean = false
+
+    @Volatile
     private var userEnabled: Boolean = false
 
     @Volatile
@@ -75,6 +78,9 @@ object SharedKmControl {
         synchronized(this) {
             if (initialized) return
             consentStore = PrefsSharedKmConsentStore(context.applicationContext)
+            globalToggleEnabled = context.applicationContext
+                .getSharedPreferences("settings", Context.MODE_PRIVATE)
+                .getBoolean("shared_km_enabled", false)
             AppHostTrust.broadcaster.register(
                 { event ->
                     when (event) {
@@ -109,6 +115,25 @@ object SharedKmControl {
         pushState()
     }
 
+    fun isGlobalEnabled(context: Context): Boolean =
+        context.applicationContext
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .getBoolean("shared_km_enabled", false)
+
+    fun setGlobalEnabled(context: Context, enabled: Boolean) {
+        context.applicationContext
+            .getSharedPreferences("settings", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("shared_km_enabled", enabled)
+            .apply()
+        globalToggleEnabled = enabled
+        activeHostId?.let { consentStore.setAllowed(it, enabled) }
+        userEnabled = enabled
+        pushState()
+    }
+
+    fun isAccessibilityConnected(): Boolean = activeReceiver != null
+
     fun setUserEnabledForActiveHost(enabled: Boolean) {
         activeHostId?.let { consentStore.setAllowed(it, enabled) }
         userEnabled = enabled
@@ -140,7 +165,12 @@ object SharedKmControl {
 
     private fun onActiveHostChanged(hostId: ByteArray?) {
         activeHostId = hostId?.copyOf()
-        userEnabled = if (hostId != null) consentStore.isAllowed(hostId) else false
+        userEnabled = if (hostId != null) {
+            val saved = consentStore.decision(hostId)
+            saved ?: globalToggleEnabled
+        } else {
+            false
+        }
         pushState()
     }
 
