@@ -271,8 +271,10 @@ final class SharedKmCoordinator {
             restoreHostCursorIfNeeded()
             CGWarpMouseCursorPosition(CGPoint(x: restoreX, y: restoreY))
         case let .sendEnter(deviceId, enter):
+            DuetooLog.log("SharedKm enter edge=\(enter.edge) entryNorm=\(enter.entryNorm)")
             onSendEnter?(deviceId, enter)
         case let .sendLeave(deviceId, leave):
+            DuetooLog.log("SharedKm leave edge=\(leave.edge) reason=\(leave.reason)")
             onSendLeave?(deviceId, leave)
         case let .sendPointer(deviceId, event):
             onSendPointer?(deviceId, event)
@@ -299,23 +301,38 @@ final class SharedKmCoordinator {
         }
     }
 
-    private func mainScreenBounds() -> HostScreenBounds {
-        let rect = CGDisplayBounds(CGMainDisplayID())
-        return HostScreenBounds(
-            minX: Double(rect.minX),
-            minY: Double(rect.minY),
-            maxX: Double(rect.maxX),
-            maxY: Double(rect.maxY)
-        )
-    }
-
     private func isPanicHotkey(_ event: CGEvent) -> Bool {
         let keyCode = event.getIntegerValueField(.keyboardEventKeycode)
         let flags = event.flags
         return keyCode == 53 && flags.contains(.maskControl) && flags.contains(.maskAlternate)
     }
+}
 
-    private static func edgeFromSavedPlacement(
+private extension SharedKmCoordinator {
+    func mainScreenBounds() -> HostScreenBounds {
+        var displayCount: UInt32 = 0
+        var displayIds = [CGDirectDisplayID](repeating: 0, count: 8)
+        let err = CGGetActiveDisplayList(8, &displayIds, &displayCount)
+        guard err == .success, displayCount > 0 else {
+            let rect = CGDisplayBounds(CGMainDisplayID())
+            return HostScreenBounds(
+                minX: Double(rect.minX), minY: Double(rect.minY),
+                maxX: Double(rect.maxX), maxY: Double(rect.maxY)
+            )
+        }
+        var unionRect = CGDisplayBounds(displayIds[0])
+        for idx in 1..<Int(displayCount) {
+            unionRect = unionRect.union(CGDisplayBounds(displayIds[idx]))
+        }
+        return HostScreenBounds(
+            minX: Double(unionRect.minX),
+            minY: Double(unionRect.minY),
+            maxX: Double(unionRect.maxX),
+            maxY: Double(unionRect.maxY)
+        )
+    }
+
+    static func edgeFromSavedPlacement(
         _ placement: DisplayArrangementGeometry.SavedPlacement?
     ) -> SharedKmEdge {
         switch placement?.edge ?? .right {

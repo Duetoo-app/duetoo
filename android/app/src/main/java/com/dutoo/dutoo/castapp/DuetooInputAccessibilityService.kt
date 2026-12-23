@@ -131,6 +131,7 @@ class DuetooInputAccessibilityService :
         mainHandler.post {
             mainHandler.removeCallbacks(strokeWatchdog)
             finishActiveStroke(lastX, lastY)
+            cursorOverlay?.setPressed(false)
             cursorOverlay?.hide()
         }
     }
@@ -141,9 +142,16 @@ class DuetooInputAccessibilityService :
             cursorOverlay?.showAt(px, py)
             when (event.action) {
                 SharedKmPointerAction.MOVE -> if (activeStroke != null) continueStrokeTo(px, py)
-                SharedKmPointerAction.DOWN -> beginStroke(px, py)
-                SharedKmPointerAction.UP -> finishActiveStroke(px, py)
+                SharedKmPointerAction.DOWN -> {
+                    cursorOverlay?.setPressed(true)
+                    beginStroke(px, py)
+                }
+                SharedKmPointerAction.UP -> {
+                    cursorOverlay?.setPressed(false)
+                    finishActiveStroke(px, py)
+                }
                 SharedKmPointerAction.CANCEL -> {
+                    cursorOverlay?.setPressed(false)
                     mainHandler.removeCallbacks(strokeWatchdog)
                     finishActiveStroke(lastX, lastY)
                 }
@@ -165,6 +173,8 @@ class DuetooInputAccessibilityService :
         mainHandler.post {
             mainHandler.removeCallbacks(strokeWatchdog)
             finishActiveStroke(lastX, lastY)
+            cursorOverlay?.setPressed(false)
+            cursorOverlay?.hide()
         }
     }
 

@@ -2,7 +2,10 @@ package com.dutoo.dutoo.sharedkm
 
 import android.content.Context
 import com.dutoo.dutoo.AppHostTrust
+import com.dutoo.dutoo.AppSessionHolder
 import com.dutoo.dutoo.HostTrustEvent
+import com.dutoo.dutoo.SessionLease
+import com.dutoo.dutoo.SessionLeaseKind
 import com.dutoo.dutoo.protocol.CastKeyEvent
 import com.dutoo.dutoo.protocol.CastNavAction
 import com.dutoo.dutoo.protocol.ControlCapabilityHandler
@@ -41,6 +44,12 @@ object SharedKmControl {
     private var consentStore: SharedKmConsentStore = InMemorySharedKmConsentStore()
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var companionLease: SessionLease? = null
+
+    @Volatile
     private var initialized: Boolean = false
 
     @Volatile
@@ -77,6 +86,7 @@ object SharedKmControl {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
+            appContext = context.applicationContext
             consentStore = PrefsSharedKmConsentStore(context.applicationContext)
             globalToggleEnabled = context.applicationContext
                 .getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -175,11 +185,25 @@ object SharedKmControl {
     }
 
     private fun pushState() {
+        syncCompanionLease()
         activeHandler?.updateState(
             userEnabled = userEnabled,
             extendedDisplayActive = extendedDisplayActive,
             screenLocked = screenLocked,
             accessibilityConnected = activeReceiver != null
         )
+    }
+
+    private fun syncCompanionLease() {
+        val ctx = appContext ?: return
+        val shouldHold = activeHostId != null && userEnabled && activeReceiver != null
+        synchronized(this) {
+            if (shouldHold && companionLease == null) {
+                companionLease = AppSessionHolder.get(ctx).acquire(SessionLeaseKind.COMPANION)
+            } else if (!shouldHold && companionLease != null) {
+                companionLease?.release()
+                companionLease = null
+            }
+        }
     }
 }
