@@ -36,6 +36,17 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
     private var lastX: Float = 0f
     private var lastY: Float = 0f
     private var lastScrollDispatchMs: Long = 0L
+    private var gestureBusyUntilMs: Long = 0L
+
+    private val gestureCallback = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            gestureBusyUntilMs = 0L
+        }
+
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            gestureBusyUntilMs = 0L
+        }
+    }
 
     private val strokeWatchdog = Runnable {
         finishActiveStroke(lastX, lastY)
@@ -187,7 +198,11 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
             }
         }
         val finalStroke = current.continueStroke(path, 0L, FINAL_STEP_MS, false)
-        dispatchGesture(GestureDescription.Builder().addStroke(finalStroke).build(), null, null)
+        val gesture = GestureDescription.Builder().addStroke(finalStroke).build()
+        gestureBusyUntilMs = System.currentTimeMillis() + FINAL_STEP_MS + GESTURE_SETTLE_MS
+        if (!dispatchGesture(gesture, gestureCallback, mainHandler)) {
+            gestureBusyUntilMs = 0L
+        }
     }
 
     private fun flushQueuedStroke() {
@@ -214,22 +229,25 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
 
     private fun dispatchScroll(px: Float, py: Float, deltaX: Int, deltaY: Int) {
         val now = System.currentTimeMillis()
-        if (now - lastScrollDispatchMs < SCROLL_COOLDOWN_MS) return
-        lastScrollDispatchMs = now
+        if (now - lastScrollDispatchMs < SCROLL_COOLDOWN_MS || now < gestureBusyUntilMs) return
         val (w, h) = displaySize()
         val dx = (deltaX * SCROLL_SCALE).coerceIn(-w * 0.35f, w * 0.35f)
         val dy = (deltaY * SCROLL_SCALE).coerceIn(-h * 0.35f, h * 0.35f)
         val endX = (px + dx).coerceIn(1f, (w - 1).toFloat())
         val endY = (py + dy).coerceIn(1f, (h - 1).toFloat())
         if (hypot(endX - px, endY - py) < 4f) return
+        lastScrollDispatchMs = now
         val path = Path().apply {
             moveTo(px, py)
             lineTo(endX, endY)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0L, 120L))
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, SCROLL_DURATION_MS))
             .build()
-        dispatchGesture(gesture, null, null)
+        gestureBusyUntilMs = now + SCROLL_DURATION_MS + GESTURE_SETTLE_MS
+        if (!dispatchGesture(gesture, gestureCallback, mainHandler)) {
+            gestureBusyUntilMs = 0L
+        }
     }
 
     private fun handleNavOnMain(action: CastNavAction) {
@@ -275,7 +293,9 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         private const val CONTINUATION_STEP_MS = 16L
         private const val FINAL_STEP_MS = 20L
         private const val STROKE_WATCHDOG_MS = 2_000L
-        private const val SCROLL_COOLDOWN_MS = 130L
+        private const val SCROLL_COOLDOWN_MS = 220L
+        private const val SCROLL_DURATION_MS = 90L
+        private const val GESTURE_SETTLE_MS = 40L
         private const val SCROLL_SCALE = 12f
     }
 }

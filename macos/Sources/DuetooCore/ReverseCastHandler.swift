@@ -285,6 +285,7 @@ public final class ReverseCastHandler: ControlCapabilityHandler {
                 )
             case .grantCredit(let bytes):
                 context.grantCredit(streamId: sid, bytes: bytes)
+                context.grantCredit(streamId: 0, bytes: bytes)
             case .withholdCredit:
                 break
             case .closeWindow:

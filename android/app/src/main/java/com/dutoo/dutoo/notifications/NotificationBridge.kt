@@ -50,37 +50,19 @@ class NotificationBridge(
     private val maxApps: Int = 256,
     private val maxIconRequests: Int = 64
 ) {
-    @Volatile
+    private val lock = Any()
+
     private var sink: NotificationSink? = null
-
-    @Volatile
+    private var sinkGeneration: Long = 0L
     private var deviceId: ByteArray = ByteArray(0)
-
-    @Volatile
     private var channelReady: Boolean = false
-
-    @Volatile
     private var capabilityEnabled: Boolean = false
-
-    @Volatile
     private var accessActive: Boolean = false
-
-    @Volatile
     private var sourceStateCode: Int = NotificationSourceState.OFF_BY_USER
-
-    @Volatile
     private var sinkState: Int = NotificationSinkState.OFF
-
-    @Volatile
     private var wantCatchUp: Boolean = false
-
-    @Volatile
     private var contentMode: Int = NotificationContentMode.FULL
-
-    @Volatile
     private var source: ActiveNotificationSource? = null
-
-    @Volatile
     private var maxIconBytes: Int = 16_384
 
     private var nextAppId = 1
@@ -94,64 +76,132 @@ class NotificationBridge(
     private var catchUpActive = false
     private var syncEndPending = false
 
+    private data class PendingSend(
+        val sink: NotificationSink,
+        val messages: List<ControlMessage>
+    )
+
+    private data class AppMeta(
+        val label: String,
+        val iconHash: ByteArray
+    )
+
+    private data class PostWork(
+        val payload: ForwardPayload,
+        val notifId: Long,
+        val update: Boolean,
+        val catchUp: Boolean,
+        val gen: Long,
+        val needApp: Boolean,
+        val source: ActiveNotificationSource?
+    )
+
+    private data class IconReservation(
+        val token: String,
+        val pkg: String,
+        val gen: Long,
+        val sink: NotificationSink,
+        val source: ActiveNotificationSource?,
+        val maxBytes: Int
+    )
+
+    private data class CatchUpSnapshot(
+        val gen: Long,
+        val source: ActiveNotificationSource,
+        val gate: ForwardGate,
+        val settings: NotificationHostSettings
+    )
+
+    private data class FlushBatch(
+        val gen: Long,
+        val source: ActiveNotificationSource?,
+        val items: List<Triple<Long, ForwardPayload, Boolean>>, // (notifId, payload, catchUp)
+        val missingPackages: Set<String>,
+        val sendSyncEnd: Boolean
+    )
+
     fun attachSink(deviceId: ByteArray, sink: NotificationSink) {
-        this.deviceId = deviceId.copyOf()
-        this.sink = sink
+        synchronized(lock) {
+            this.deviceId = deviceId.copyOf()
+            this.sink = sink
+            sinkGeneration += 1
+        }
     }
 
     fun clearSink() {
-        sink = null
-        channelReady = false
-        capabilityEnabled = false
-        sinkState = NotificationSinkState.OFF
-        wantCatchUp = false
-        catchUpQueue.clear()
-        catchUpActive = false
-        syncEndPending = false
-        appByPackage.clear()
-        packageByAppId.clear()
-        nextAppId = 1
-        iconSent.clear()
-        iconPending.clear()
-        keyByNotifId.clear()
+        synchronized(lock) {
+            sink = null
+            sinkGeneration += 1
+            channelReady = false
+            capabilityEnabled = false
+            sinkState = NotificationSinkState.OFF
+            wantCatchUp = false
+            catchUpQueue.clear()
+            catchUpActive = false
+            syncEndPending = false
+            appByPackage.clear()
+            packageByAppId.clear()
+            nextAppId = 1
+            iconSent.clear()
+            iconPending.clear()
+            keyByNotifId.clear()
+        }
     }
 
     fun setActiveSource(source: ActiveNotificationSource?) {
-        this.source = source
+        synchronized(lock) {
+            this.source = source
+        }
     }
 
     fun setAccessActive(active: Boolean) {
-        accessActive = active
-        if (!active && sourceStateCode == NotificationSourceState.ACTIVE) {
-            sourceStateCode = NotificationSourceState.LISTENER_DISCONNECTED
-        } else if (active) {
-            sourceStateCode = NotificationSourceState.ACTIVE
+        val pending = synchronized(lock) {
+            accessActive = active
+            if (!active && sourceStateCode == NotificationSourceState.ACTIVE) {
+                sourceStateCode = NotificationSourceState.LISTENER_DISCONNECTED
+            } else if (active) {
+                sourceStateCode = NotificationSourceState.ACTIVE
+            }
+            if (channelReady && capabilityEnabled) buildSourceStateLocked() else null
         }
-        if (channelReady && capabilityEnabled) emitSourceState()
+        dispatch(pending)
     }
 
     /** Maps [ListenerAccessState] into SOURCE_STATE + gate access bit. */
     fun updateAccess(state: ListenerAccessState) {
-        sourceStateCode = when (state) {
-            is ListenerAccessState.FeatureOff -> NotificationSourceState.OFF_BY_USER
-            is ListenerAccessState.NeedsAccess -> NotificationSourceState.ACCESS_NOT_GRANTED
-            is ListenerAccessState.AccessGranted -> NotificationSourceState.LISTENER_DISCONNECTED
-            is ListenerAccessState.Active -> NotificationSourceState.ACTIVE
-            is ListenerAccessState.Disconnected -> NotificationSourceState.LISTENER_DISCONNECTED
+        val pending = synchronized(lock) {
+            sourceStateCode = when (state) {
+                is ListenerAccessState.FeatureOff -> NotificationSourceState.OFF_BY_USER
+                is ListenerAccessState.NeedsAccess -> NotificationSourceState.ACCESS_NOT_GRANTED
+                is ListenerAccessState.AccessGranted -> NotificationSourceState.LISTENER_DISCONNECTED
+                is ListenerAccessState.Active -> NotificationSourceState.ACTIVE
+                is ListenerAccessState.Disconnected -> NotificationSourceState.LISTENER_DISCONNECTED
+            }
+            accessActive = state is ListenerAccessState.Active
+            if (channelReady && capabilityEnabled) buildSourceStateLocked() else null
         }
-        accessActive = state is ListenerAccessState.Active
-        if (channelReady && capabilityEnabled) emitSourceState()
+        dispatch(pending)
     }
 
-    fun onCapabilityEnabled(enabled: Boolean, @Suppress("UNUSED_PARAMETER") peerFlags: Int, maxIconBytes: Int?) {
-        capabilityEnabled = enabled
-        if (maxIconBytes != null && maxIconBytes > 0) this.maxIconBytes = maxIconBytes
-        if (enabled && channelReady) emitSourceState()
+    fun onCapabilityEnabled(
+        enabled: Boolean,
+        @Suppress("UNUSED_PARAMETER") peerFlags: Int,
+        maxIconBytes: Int?
+    ) {
+        val pending = synchronized(lock) {
+            capabilityEnabled = enabled
+            if (maxIconBytes != null && maxIconBytes > 0) this.maxIconBytes = maxIconBytes
+            if (enabled && channelReady) buildSourceStateLocked() else null
+        }
+        dispatch(pending)
     }
 
     fun onChannelReady() {
-        channelReady = true
-        if (capabilityEnabled) emitSourceState()
+        val pending = synchronized(lock) {
+            channelReady = true
+            if (capabilityEnabled) buildSourceStateLocked() else null
+        }
+        dispatch(pending)
     }
 
     fun onChannelFailedOrClosed() {
@@ -159,19 +209,31 @@ class NotificationBridge(
     }
 
     fun onSinkState(state: Int, flags: Int) {
-        sinkState = state
-        wantCatchUp = flags and 0x01 != 0
-        if (isGateOpen() && wantCatchUp) {
-            beginCatchUp()
-        } else if (isGateOpen() && !wantCatchUp) {
+        val action = synchronized(lock) {
+            sinkState = state
+            wantCatchUp = flags and 0x01 != 0
+            if (isGateOpenLocked() && wantCatchUp) {
+                true to sinkGeneration
+            } else if (isGateOpenLocked() && !wantCatchUp) {
+                false to sinkGeneration
+            } else {
+                null
+            }
+        } ?: return
+        if (action.first) {
+            beginCatchUp(action.second)
+        } else {
             // First enable: SYNC_END with current set only (no history posts).
-            sendSyncEndOnly()
+            sendSyncEndOnly(action.second)
         }
     }
 
     fun setContentMode(mode: Int) {
-        contentMode = mode
-        if (channelReady && capabilityEnabled) emitSourceState()
+        val pending = synchronized(lock) {
+            contentMode = mode
+            if (channelReady && capabilityEnabled) buildSourceStateLocked() else null
+        }
+        dispatch(pending)
     }
 
     /**
@@ -180,187 +242,295 @@ class NotificationBridge(
      */
     fun canReadContent(): Boolean = isGateOpen()
 
-    fun gate(): ForwardGate = ForwardGate(
-        featureEnabled = settings().featureEnabled,
+    fun gate(): ForwardGate = synchronized(lock) { gateLocked() }
+
+    fun isGateOpen(): Boolean = synchronized(lock) { isGateOpenLocked() }
+
+    fun keyFor(notifId: Long): String? = synchronized(lock) { keyByNotifId[notifId] }
+
+    fun onPosted(snapshot: NotificationSnapshot) {
+        val work = synchronized(lock) {
+            if (!isGateOpenLocked()) return
+            val s = settingsLocked()
+            val g = gateLocked()
+            val decision = NotificationForwardPolicy.evaluate(
+                g,
+                snapshot,
+                s.copy(contentMode = contentMode)
+            )
+            if (decision is ForwardDecision.Drop) return
+            val payload = (decision as ForwardDecision.Forward).payload
+            val notifId = NotificationMessages.notifId(payload.key)
+            val limited = rateLimiter.evaluatePost(notifId, payload)
+            if (limited !is NotificationRateLimiter.LimitDecision.Allow) return
+            PostWork(
+                payload = limited.payload,
+                notifId = notifId,
+                update = limited.update,
+                catchUp = false,
+                gen = sinkGeneration,
+                needApp = !appByPackage.containsKey(limited.payload.packageName),
+                source = source
+            )
+        }
+        val fetched = if (work.needApp) fetchAppMeta(work.source, work.payload.packageName) else null
+        val pending = synchronized(lock) {
+            if (sinkGeneration != work.gen || sinkState != NotificationSinkState.ON) return@synchronized null
+            val out = sink ?: return@synchronized null
+            val messages = ArrayList<ControlMessage>(2)
+            val app = ensureAppInfoLocked(work.payload.packageName, fetched, messages)
+                ?: return@synchronized null
+            buildPostMessage(work.payload, work.notifId, app.appId, work.update, work.catchUp)
+                ?.let { messages += it }
+            if (messages.isEmpty()) return@synchronized null
+            keyByNotifId[work.notifId] = work.payload.key
+            trimKeyMapLocked()
+            PendingSend(out, messages)
+        }
+        dispatch(pending)
+    }
+
+    fun onRemoved(key: String) {
+        val notifId = NotificationMessages.notifId(key)
+        val pending = synchronized(lock) {
+            if (!rateLimiter.allowRemove(notifId)) return
+            val out = sink
+            val shouldSend = out != null &&
+                channelReady &&
+                capabilityEnabled &&
+                sinkState == NotificationSinkState.ON
+            val send = if (shouldSend) {
+                val body = NotificationMessages.encodeNotifId(notifId)
+                PendingSend(
+                    out!!,
+                    listOf(
+                        ControlMessage(0, CAPABILITY_ID, NotificationMessageType.REMOVE, 0L, body)
+                    )
+                )
+            } else {
+                null
+            }
+            keyByNotifId.remove(notifId)
+            rateLimiter.evictTracked(notifId)
+            send
+        }
+        dispatch(pending)
+    }
+
+    fun flush(nowMs: Long = now()) {
+        val batch = synchronized(lock) {
+            val items = ArrayList<Triple<Long, ForwardPayload, Boolean>>()
+            for ((notifId, payload) in rateLimiter.flush(nowMs)) {
+                items += Triple(notifId, payload, false)
+            }
+            val (catchUpItems, sendSyncEnd) = drainCatchUpLocked(nowMs)
+            items.addAll(catchUpItems)
+            val missing = items
+                .map { it.second.packageName }
+                .filter { !appByPackage.containsKey(it) }
+                .toSet()
+            FlushBatch(
+                gen = sinkGeneration,
+                source = source,
+                items = items,
+                missingPackages = missing,
+                sendSyncEnd = sendSyncEnd
+            )
+        }
+        val fetched = HashMap<String, AppMeta>(batch.missingPackages.size)
+        for (pkg in batch.missingPackages) {
+            fetched[pkg] = fetchAppMeta(batch.source, pkg)
+        }
+        val pending = if (batch.items.isNotEmpty()) {
+            synchronized(lock) {
+                if (sinkGeneration != batch.gen || sinkState != NotificationSinkState.ON) {
+                    return@synchronized null
+                }
+                val out = sink ?: return@synchronized null
+                val messages = ArrayList<ControlMessage>(batch.items.size * 2)
+                for ((notifId, payload, catchUp) in batch.items) {
+                    val app = ensureAppInfoLocked(
+                        payload.packageName,
+                        fetched[payload.packageName],
+                        messages
+                    ) ?: continue
+                    val update = !catchUp
+                    buildPostMessage(payload, notifId, app.appId, update, catchUp)?.let {
+                        messages += it
+                        keyByNotifId[notifId] = payload.key
+                        trimKeyMapLocked()
+                    }
+                }
+                if (messages.isEmpty()) null else PendingSend(out, messages)
+            }
+        } else {
+            null
+        }
+        dispatch(pending)
+        if (batch.sendSyncEnd) {
+            sendSyncEndOnly(batch.gen)
+        }
+    }
+
+    fun onIconRequest(appId: Int, iconHash: ByteArray): Boolean {
+        val reservation = synchronized(lock) {
+            val out = sink ?: return false
+            if (!capabilityEnabled) return false
+            val pkg = packageByAppId[appId] ?: return false
+            val info = appByPackage[pkg] ?: return false
+            if (!info.iconHash.contentEquals(iconHash)) return false
+            val token = "$appId:${iconHash.joinToString("") { "%02x".format(it) }}"
+            if (token in iconSent || token in iconPending) return false
+            if (iconSent.size + iconPending.size >= maxIconRequests) return false
+            iconPending.add(token)
+            IconReservation(token, pkg, sinkGeneration, out, source, maxIconBytes)
+        }
+        var succeeded = false
+        try {
+            val png = reservation.source?.appIconPng(reservation.pkg) ?: return false
+            if (png.size > reservation.maxBytes) return false
+            val hash = NotificationMessages.iconHash(png)
+            if (!hash.contentEquals(iconHash)) return false
+            val body = NotificationMessages.encodeIconData(
+                appId,
+                iconHash,
+                NotificationMessages.ICON_FORMAT_PNG,
+                png,
+                reservation.maxBytes
+            ) ?: return false
+            val streamId = reservation.sink.requestStream()
+            if (streamId == 0L) return false
+            val result = reservation.sink.send(
+                ControlMessage(
+                    ControlFlags.FLOW_CONTROLLED or ControlFlags.END_STREAM,
+                    CAPABILITY_ID,
+                    NotificationMessageType.ICON_DATA,
+                    streamId,
+                    body
+                )
+            )
+            succeeded = result is ControlSendResult.Queued
+            return succeeded
+        } finally {
+            synchronized(lock) {
+                iconPending.remove(reservation.token)
+                if (succeeded && sinkGeneration == reservation.gen) {
+                    iconSent.add(reservation.token)
+                }
+            }
+        }
+    }
+
+    fun localParams(): ByteArray =
+        NotificationParamsSource.encode(NotificationParamFlags.SOURCE or NotificationParamFlags.ICONS)
+
+    private fun gateLocked(): ForwardGate = ForwardGate(
+        featureEnabled = settingsLocked().featureEnabled,
         accessActive = accessActive,
         channelReady = channelReady,
         capabilityEnabled = capabilityEnabled,
         sinkOn = sinkState == NotificationSinkState.ON
     )
 
-    fun isGateOpen(): Boolean = gate().isOpen
+    private fun isGateOpenLocked(): Boolean = gateLocked().isOpen
 
-    fun keyFor(notifId: Long): String? = keyByNotifId[notifId]
-
-    fun onPosted(snapshot: NotificationSnapshot) {
-        if (!canReadContent()) return
-        val settings = settings()
-        val decision = NotificationForwardPolicy.evaluate(gate(), snapshot, settings.copy(contentMode = contentMode))
-        if (decision is ForwardDecision.Drop) return
-        val payload = (decision as ForwardDecision.Forward).payload
-        val notifId = NotificationMessages.notifId(payload.key)
-        when (val limited = rateLimiter.evaluatePost(notifId, payload)) {
-            is NotificationRateLimiter.LimitDecision.Allow ->
-                sendPost(limited.payload, notifId, update = limited.update, catchUp = false)
-            is NotificationRateLimiter.LimitDecision.Coalesce -> Unit
-            is NotificationRateLimiter.LimitDecision.Drop -> Unit
-        }
-    }
-
-    fun onRemoved(key: String) {
-        val notifId = NotificationMessages.notifId(key)
-        if (!rateLimiter.allowRemove(notifId)) return
-        if (sink == null || !channelReady || !capabilityEnabled) {
-            keyByNotifId.remove(notifId)
-            rateLimiter.evictTracked(notifId)
-            return
-        }
-        if (sinkState != NotificationSinkState.ON) {
-            keyByNotifId.remove(notifId)
-            rateLimiter.evictTracked(notifId)
-            return
-        }
-        val body = NotificationMessages.encodeNotifId(notifId)
-        sink?.send(
-            ControlMessage(
-                0,
-                CAPABILITY_ID,
-                NotificationMessageType.REMOVE,
-                0L,
-                body
-            )
-        )
-        keyByNotifId.remove(notifId)
-        rateLimiter.evictTracked(notifId)
-    }
-
-    fun flush(nowMs: Long = now()) {
-        for ((notifId, payload) in rateLimiter.flush(nowMs)) {
-            sendPost(payload, notifId, update = true, catchUp = false)
-        }
-        paceCatchUp(nowMs)
-    }
-
-    fun onIconRequest(appId: Int, iconHash: ByteArray): Boolean {
-        if (!capabilityEnabled || sink == null) return false
-        val pkg = packageByAppId[appId] ?: return false
-        val info = appByPackage[pkg] ?: return false
-        if (!info.iconHash.contentEquals(iconHash)) return false
-        val token = "$appId:${iconHash.joinToString("") { "%02x".format(it) }}"
-        if (token in iconSent || token in iconPending) return false
-        if (iconSent.size + iconPending.size >= maxIconRequests) return false
-        val png = source?.appIconPng(pkg) ?: return false
-        if (png.size > maxIconBytes) return false
-        val hash = NotificationMessages.iconHash(png)
-        if (!hash.contentEquals(iconHash)) return false
-        val body = NotificationMessages.encodeIconData(
-            appId,
-            iconHash,
-            NotificationMessages.ICON_FORMAT_PNG,
-            png,
-            maxIconBytes
-        ) ?: return false
-        val streamId = sink!!.requestStream()
-        if (streamId == 0L) return false
-        iconPending.add(token)
-        val result = sink!!.send(
-            ControlMessage(
-                ControlFlags.FLOW_CONTROLLED or ControlFlags.END_STREAM,
-                CAPABILITY_ID,
-                NotificationMessageType.ICON_DATA,
-                streamId,
-                body
-            )
-        )
-        iconPending.remove(token)
-        if (result is ControlSendResult.Queued) {
-            iconSent.add(token)
-            return true
-        }
-        return false
-    }
-
-    fun localParams(): ByteArray =
-        NotificationParamsSource.encode(NotificationParamFlags.SOURCE or NotificationParamFlags.ICONS)
-
-    private fun settings(): NotificationHostSettings =
+    private fun settingsLocked(): NotificationHostSettings =
         if (deviceId.isEmpty()) {
             NotificationHostSettings()
         } else {
-            settingsStore.settings(deviceId)
+            settingsStore.settings(deviceId.copyOf())
         }
 
-    private fun emitSourceState() {
-        val out = sink ?: return
+    private fun buildSourceStateLocked(): PendingSend? {
+        val out = sink ?: return null
         val state = when {
-            !settings().featureEnabled -> NotificationSourceState.OFF_BY_USER
+            !settingsLocked().featureEnabled -> NotificationSourceState.OFF_BY_USER
             else -> sourceStateCode
         }
         val body = NotificationMessages.encodeSourceState(state, contentMode, 0)
-        out.send(
-            ControlMessage(0, CAPABILITY_ID, NotificationMessageType.SOURCE_STATE, 0L, body)
+        return PendingSend(
+            out,
+            listOf(
+                ControlMessage(0, CAPABILITY_ID, NotificationMessageType.SOURCE_STATE, 0L, body)
+            )
         )
     }
 
-    private fun ensureAppInfo(packageName: String): AppSessionInfo? {
-        appByPackage[packageName]?.let { return it }
-        if (nextAppId > maxApps) return null
-        val label = source?.appLabel(packageName) ?: packageName
-        val png = source?.appIconPng(packageName)
+    private fun fetchAppMeta(src: ActiveNotificationSource?, packageName: String): AppMeta {
+        val label = src?.appLabel(packageName) ?: packageName
+        val png = src?.appIconPng(packageName)
         val hash = if (png != null) NotificationMessages.iconHash(png) else ByteArray(8)
+        return AppMeta(label, hash)
+    }
+
+    private fun ensureAppInfoLocked(
+        packageName: String,
+        fetched: AppMeta?,
+        messages: MutableList<ControlMessage>
+    ): AppSessionInfo? {
+        appByPackage[packageName]?.let { return it }
+        if (nextAppId > maxApps || fetched == null) return null
         val appId = nextAppId++
-        val info = AppSessionInfo(appId, packageName, label, hash)
+        val info = AppSessionInfo(appId, packageName, fetched.label, fetched.iconHash)
         appByPackage[packageName] = info
         packageByAppId[appId] = packageName
-        val body = NotificationMessages.encodeAppInfo(appId, hash, packageName, label) ?: return null
-        sink?.send(
-            ControlMessage(0, CAPABILITY_ID, NotificationMessageType.APP_INFO, 0L, body)
-        )
+        val body = NotificationMessages.encodeAppInfo(
+            appId,
+            fetched.iconHash,
+            packageName,
+            fetched.label
+        ) ?: return null
+        messages += ControlMessage(0, CAPABILITY_ID, NotificationMessageType.APP_INFO, 0L, body)
         return info
     }
 
-    private fun sendPost(
+    private fun buildPostMessage(
         payload: ForwardPayload,
         notifId: Long,
+        appId: Int,
         update: Boolean,
         catchUp: Boolean
-    ) {
-        val out = sink ?: return
-        if (sinkState != NotificationSinkState.ON) return
-        val app = ensureAppInfo(payload.packageName) ?: return
+    ): ControlMessage? {
         var flags = payload.flags
         if (update) flags = flags or NotificationPostFlags.UPDATE
         if (catchUp) flags = flags or NotificationPostFlags.CATCH_UP
         val body = NotificationMessages.encodePost(
             notifId,
-            app.appId,
+            appId,
             payload.postedAtMs,
             flags,
             payload.category,
             payload.title,
             payload.text
-        ) ?: return
-        out.send(
-            ControlMessage(0, CAPABILITY_ID, NotificationMessageType.POST, 0L, body)
-        )
-        keyByNotifId[notifId] = payload.key
-        trimKeyMap()
+        ) ?: return null
+        return ControlMessage(0, CAPABILITY_ID, NotificationMessageType.POST, 0L, body)
     }
 
-    private fun beginCatchUp() {
-        val src = source ?: run {
-            sendSyncEndOnly()
+    @Suppress("CyclomaticComplexMethod")
+    private fun beginCatchUp(expectedGen: Long) {
+        val snapshot = synchronized(lock) {
+            if (sinkGeneration != expectedGen) return
+            val src = source ?: run {
+                return@synchronized null
+            }
+            CatchUpSnapshot(
+                gen = expectedGen,
+                source = src,
+                gate = gateLocked(),
+                settings = settingsLocked().copy(contentMode = contentMode)
+            )
+        }
+        if (snapshot == null) {
+            sendSyncEndOnly(expectedGen)
             return
         }
-        val settings = settings().copy(contentMode = contentMode)
-        val gate = gate()
         val nowMs = now()
-        val eligible = src.activeEligible(gate, settings)
+        val eligible = snapshot.source.activeEligible(snapshot.gate, snapshot.settings)
             .asSequence()
             .filter { nowMs - it.postedAtMs <= catchUpMaxAgeMs }
             .sortedByDescending { it.postedAtMs }
             .mapNotNull { snap ->
-                when (val d = NotificationForwardPolicy.evaluate(gate, snap, settings)) {
+                when (val d = NotificationForwardPolicy.evaluate(snapshot.gate, snap, snapshot.settings)) {
                     is ForwardDecision.Forward -> d.payload
                     is ForwardDecision.Drop -> null
                 }
@@ -368,45 +538,91 @@ class NotificationBridge(
             .take(maxCatchUp)
             .toList()
             .asReversed() // oldest first for pacing
-        catchUpQueue.clear()
-        catchUpQueue.addAll(eligible)
-        catchUpActive = true
-        syncEndPending = true
-        lastCatchUpSendMs = 0L
-        paceCatchUp(nowMs)
+        val batch = synchronized(lock) {
+            if (sinkGeneration != snapshot.gen || !isGateOpenLocked()) return
+            catchUpQueue.clear()
+            catchUpQueue.addAll(eligible)
+            catchUpActive = true
+            syncEndPending = true
+            lastCatchUpSendMs = 0L
+            val (catchUpItems, sendSyncEnd) = drainCatchUpLocked(nowMs)
+            val missing = catchUpItems
+                .map { it.second.packageName }
+                .filter { !appByPackage.containsKey(it) }
+                .toSet()
+            FlushBatch(snapshot.gen, source, catchUpItems, missing, sendSyncEnd)
+        }
+        val fetched = HashMap<String, AppMeta>(batch.missingPackages.size)
+        for (pkg in batch.missingPackages) {
+            fetched[pkg] = fetchAppMeta(batch.source, pkg)
+        }
+        val pending = if (batch.items.isNotEmpty()) {
+            synchronized(lock) {
+                if (sinkGeneration != batch.gen || sinkState != NotificationSinkState.ON) {
+                    return@synchronized null
+                }
+                val out = sink ?: return@synchronized null
+                val messages = ArrayList<ControlMessage>(batch.items.size * 2)
+                for ((notifId, payload, catchUp) in batch.items) {
+                    val app = ensureAppInfoLocked(
+                        payload.packageName,
+                        fetched[payload.packageName],
+                        messages
+                    ) ?: continue
+                    buildPostMessage(payload, notifId, app.appId, false, catchUp)?.let {
+                        messages += it
+                        keyByNotifId[notifId] = payload.key
+                        trimKeyMapLocked()
+                    }
+                }
+                if (messages.isEmpty()) null else PendingSend(out, messages)
+            }
+        } else {
+            null
+        }
+        dispatch(pending)
+        if (batch.sendSyncEnd) {
+            sendSyncEndOnly(batch.gen)
+        }
     }
 
-    private fun paceCatchUp(nowMs: Long) {
-        if (!catchUpActive) return
-        if (sinkState != NotificationSinkState.ON) return
+    private fun drainCatchUpLocked(nowMs: Long): Pair<List<Triple<Long, ForwardPayload, Boolean>>, Boolean> {
+        if (!catchUpActive || sinkState != NotificationSinkState.ON) {
+            return emptyList<Triple<Long, ForwardPayload, Boolean>>() to false
+        }
+        val ready = ArrayList<Triple<Long, ForwardPayload, Boolean>>()
         while (catchUpQueue.isNotEmpty()) {
-            if (lastCatchUpSendMs != 0L && nowMs - lastCatchUpSendMs < catchUpPaceMs) return
+            if (lastCatchUpSendMs != 0L && nowMs - lastCatchUpSendMs < catchUpPaceMs) {
+                return ready to false
+            }
             val payload = catchUpQueue.removeAt(0)
             val notifId = NotificationMessages.notifId(payload.key)
-            sendPost(payload, notifId, update = false, catchUp = true)
             rateLimiter.rememberSent(
                 notifId,
                 payload.packageName,
                 NotificationRateLimiter.ContentFingerprint(payload.title, payload.text, payload.flags)
             )
             lastCatchUpSendMs = nowMs
+            ready += Triple(notifId, payload, true)
         }
         catchUpActive = false
-        if (syncEndPending) {
-            syncEndPending = false
-            sendSyncEndOnly()
-        }
+        val shouldSyncEnd = syncEndPending
+        syncEndPending = false
+        return ready to shouldSyncEnd
     }
 
-    private fun sendSyncEndOnly() {
-        val out = sink ?: return
-        if (sinkState != NotificationSinkState.ON) return
-        val settings = settings().copy(contentMode = contentMode)
-        val gate = gate()
-        val ids = source?.activeEligible(gate, settings)
+    private fun sendSyncEndOnly(expectedGen: Long) {
+        val snapshot = synchronized(lock) {
+            if (sinkGeneration != expectedGen || sink == null || sinkState != NotificationSinkState.ON) {
+                return
+            }
+            val src = source
+            Triple(src, gateLocked(), settingsLocked().copy(contentMode = contentMode))
+        }
+        val ids = snapshot.first?.activeEligible(snapshot.second, snapshot.third)
             ?.asSequence()
             ?.mapNotNull { snap ->
-                when (NotificationForwardPolicy.evaluate(gate, snap, settings)) {
+                when (NotificationForwardPolicy.evaluate(snapshot.second, snap, snapshot.third)) {
                     is ForwardDecision.Forward -> NotificationMessages.notifId(snap.key)
                     is ForwardDecision.Drop -> null
                 }
@@ -416,12 +632,29 @@ class NotificationBridge(
             ?.toLongArray()
             ?: longArrayOf()
         val body = NotificationMessages.encodeSyncEnd(ids) ?: return
-        out.send(
-            ControlMessage(0, CAPABILITY_ID, NotificationMessageType.SYNC_END, 0L, body)
-        )
+        val pending = synchronized(lock) {
+            if (sinkGeneration != expectedGen || sinkState != NotificationSinkState.ON) {
+                return@synchronized null
+            }
+            val out = sink ?: return@synchronized null
+            PendingSend(
+                out,
+                listOf(
+                    ControlMessage(0, CAPABILITY_ID, NotificationMessageType.SYNC_END, 0L, body)
+                )
+            )
+        }
+        dispatch(pending)
     }
 
-    private fun trimKeyMap() {
+    private fun dispatch(pending: PendingSend?) {
+        if (pending == null) return
+        for (message in pending.messages) {
+            pending.sink.send(message)
+        }
+    }
+
+    private fun trimKeyMapLocked() {
         while (keyByNotifId.size > 256) {
             val oldest = keyByNotifId.entries.iterator().next()
             keyByNotifId.remove(oldest.key)

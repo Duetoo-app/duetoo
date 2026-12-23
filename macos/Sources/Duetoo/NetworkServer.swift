@@ -280,6 +280,12 @@ class NetworkServer {
                 handler.sendNav(action, context: dispatcher)
             }
         }
+        reverseCastCoordinator.onDropFiles = { [weak self] deviceId, urls in
+            self?.offerFileURLsFromCastDrop(urls, toDeviceId: deviceId)
+        }
+        reverseCastCoordinator.transferSnapshotsProvider = { [weak self] deviceId in
+            self?.transferSnapshots(forDeviceId: deviceId) ?? []
+        }
         reverseCastCoordinator.onCastWindowOpened = { [weak self] deviceId in
             self?.onReverseCastStarted?(deviceId)
         }
@@ -1007,6 +1013,48 @@ class NetworkServer {
         return snaps
     }
 
+    func transferSnapshots(forDeviceId deviceId: Data) -> [TransferSnapshot] {
+        var snaps: [TransferSnapshot] = []
+        onQueue {
+            for session in self.sessions.values where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let handler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.fileTransfer
+                      ) as? FileTransferHandler
+                else { continue }
+                snaps.append(contentsOf: handler.transferSnapshots())
+            }
+        }
+        return snaps
+    }
+
+    func offerFileURLsFromCastDrop(_ urls: [URL], toDeviceId deviceId: Data) -> String? {
+        var error: String?
+        onQueue {
+            guard let session = self.sessions.values.first(
+                where: { $0.deviceId == deviceId && $0.isReady && !$0.isPendingApproval }
+            ) else {
+                error = "Device disconnected"
+                let shortId = deviceId.prefix(4).map { String(format: "%02x", $0) }.joined()
+                DuetooLog.log("FileDrop cast drop rejected: device disconnected (\(shortId))")
+                return
+            }
+            guard self.fileTransferNegotiated(on: session) else {
+                error = "File Drop unavailable on this device"
+                DuetooLog.log("FileDrop cast drop rejected: capability not negotiated for \(session.deviceName)")
+                return
+            }
+            guard self.fileTransferSettings.isEnabled(deviceId: deviceId) else {
+                error = "File Drop is disabled for this device"
+                DuetooLog.log("FileDrop cast drop rejected: disabled for \(session.deviceName)")
+                return
+            }
+            DuetooLog.log("FileDrop cast drop offering \(urls.count) file(s) to \(session.deviceName)")
+            self.offerFilesOnQueue(urls, session: session)
+        }
+        return error
+    }
+
     /// Offer local file URLs to one device, or every capable device when `deviceId` is empty.
     func offerFileURLs(_ urls: [URL], toDeviceId deviceId: Data) {
         onQueue {
@@ -1193,6 +1241,72 @@ class NetworkServer {
             )
         }
         return rows
+    }
+
+    /// Produces an immutable Control Center snapshot in one async queue pass (zero main-thread sync hops).
+    func fetchHostSnapshot(
+        extendCapReached: Bool,
+        completion: @escaping @Sendable (HostSnapshot) -> Void
+    ) {
+        queue.async { [weak self] in
+            guard let self else {
+                completion(.empty)
+                return
+            }
+            var sessionInputs: [HostSnapshotSessionInput] = []
+            for session in self.sessions.values {
+                guard let deviceId = session.deviceId, session.state != .closed else {
+                    continue
+                }
+                let fileHandler = session.controlDispatcher?.capabilityHandler(
+                    id: ControlCapabilityId.fileTransfer
+                ) as? FileTransferHandler
+                sessionInputs.append(
+                    HostSnapshotSessionInput(
+                        deviceId: deviceId,
+                        deviceName: session.deviceName,
+                        remoteAddress: session.remoteAddress,
+                        transport: session.transport,
+                        permission: session.permission,
+                        isPendingApproval: session.isPendingApproval,
+                        isReady: session.isReady,
+                        displayMode: session.displayMode,
+                        fileTransferNegotiated: self.fileTransferNegotiated(on: session),
+                        hello: session.hello,
+                        latencyMs: session.controlDispatcher?.lastRttMs,
+                        transferSnapshots: fileHandler?.transferSnapshots() ?? []
+                    )
+                )
+            }
+            let settings = self.fileTransferSettings!
+            let snapshot = HostSnapshot.build(
+                sessions: sessionInputs,
+                trusted: self.trustedCache,
+                extendCapReached: extendCapReached,
+                isClipboardPaused: self.clipboardHub.paused,
+                pairingWindowRemaining: self.policy.windowSnapshot(
+                    now: self.monotonic()
+                ).remainingSeconds,
+                telemetryByDevice: self.deviceTelemetryCache,
+                filesEnabled: { settings.isEnabled(deviceId: $0) },
+                clipboardMode: { deviceId, record in
+                    if let attached = self.clipboardHub.devices[deviceId] {
+                        return attached.mode
+                    }
+                    if let record {
+                        return self.clipboardConsent.mode(for: deviceId, record: record)
+                    }
+                    return .off
+                },
+                notificationsEnabled: { deviceId, record in
+                    self.notificationPreferences.consent(for: deviceId, record: record) == .on
+                },
+                notificationPreview: { deviceId in
+                    self.notificationPreferences.previewMode(for: deviceId)
+                }
+            )
+            completion(snapshot)
+        }
     }
 
     private func wireFileConsentPrompter() {

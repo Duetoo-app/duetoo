@@ -18,6 +18,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dutoo.dutoo.filetransfer.PrefsFileTransferReceiveSettings
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.DiscoveredHost
 import com.dutoo.dutoo.protocol.DiscoverySavedMatch
@@ -28,6 +29,7 @@ import com.dutoo.dutoo.protocol.SavedHostRow
 import com.dutoo.dutoo.protocol.SavedHostsPresenter
 import com.dutoo.dutoo.protocol.TransportCrypto
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,6 +53,7 @@ class MainActivity : AppCompatActivity() {
     private val hostPinStore by lazy { PrefsHostPinStore(this) }
     private val autoConnectSettings by lazy { PrefsAutoConnectSettings(this) }
     private var autoConnect: AutoConnectCoordinator? = null
+    private var hostTrustObserver: HostTrustObserver? = null
     private lateinit var savedHostsAdapter: SavedHostsAdapter
 
     private val qrScannerLauncher = registerForActivityResult(
@@ -91,23 +94,22 @@ class MainActivity : AppCompatActivity() {
         initViews()
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
-        AppHostTrust.broadcaster.register(
-            { event ->
-                when (event) {
-                    is HostTrustEvent.Paired -> {
-                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
-                        autoConnectSettings.markPaired(hex)
-                        autoConnectSettings.setNeedsPairing(hex, false)
-                    }
-                    is HostTrustEvent.Revoked -> {
-                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
-                        autoConnectSettings.setNeedsPairing(hex, true)
-                    }
-                    is HostTrustEvent.Forgotten -> Unit
+        val observer = HostTrustObserver { event ->
+            when (event) {
+                is HostTrustEvent.Paired -> {
+                    val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                    autoConnectSettings.markPaired(hex)
+                    autoConnectSettings.setNeedsPairing(hex, false)
                 }
-            },
-            "auto-connect-settings"
-        )
+                is HostTrustEvent.Revoked -> {
+                    val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                    autoConnectSettings.setNeedsPairing(hex, true)
+                }
+                is HostTrustEvent.Forgotten -> Unit
+            }
+        }
+        hostTrustObserver = observer
+        AppHostTrust.broadcaster.register(observer, "auto-connect-settings")
         handleIntent(intent)
     }
 
@@ -170,6 +172,12 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val savedIp = prefs.getString("last_ip", "")
         ipInput.setText(savedIp)
+
+        val askBeforeSavingSwitch = findViewById<MaterialSwitch>(R.id.askBeforeSavingSwitch)
+        askBeforeSavingSwitch.isChecked = PrefsFileTransferReceiveSettings.askBeforeSaving(this)
+        askBeforeSavingSwitch.setOnCheckedChangeListener { _, isChecked ->
+            PrefsFileTransferReceiveSettings.setAskBeforeSaving(this, isChecked)
+        }
     }
 
     private fun onCableButtonClicked() {
@@ -334,6 +342,12 @@ class MainActivity : AppCompatActivity() {
         autoConnect?.stop()
         unregisterReceiver(cableReceiver)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        hostTrustObserver?.let { AppHostTrust.broadcaster.unregister(it) }
+        hostTrustObserver = null
+        super.onDestroy()
     }
 
     private val cableReceiver = object : BroadcastReceiver() {

@@ -50,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicBoolean
 
 @SuppressLint("ClickableViewAccessibility")
 @Suppress("LargeClass")
@@ -77,6 +78,7 @@ class DisplayActivity : AppCompatActivity() {
     private var sessionRequested = false
     private var observerAttached = false
     private var videoDecoder: VideoDecoder? = null
+    private val decoderLock = Any()
     private var touchHandler: TouchHandler? = null
     private val touchGesturePolicy = TouchGesturePolicy()
     private var lastInVideoX = 0.5f
@@ -104,7 +106,7 @@ class DisplayActivity : AppCompatActivity() {
     private var pairingCountdownJob: Job? = null
     private var pairingDeadlineElapsedMs: Long = 0L
     private var streamConfigured = false
-    private var receivedVideoFrame = false
+    private val receivedVideoFrame = AtomicBoolean(false)
     private var waitingOverlayJob: Job? = null
     private var sharingScreen = false
     private var castCapabilityAvailable = false
@@ -112,6 +114,8 @@ class DisplayActivity : AppCompatActivity() {
     private var pendingReverseCastRequestId: Long? = null
     private var pendingNotificationRequestId: Long? = null
     private var pendingCastAfterAccessibility = false
+    private var reverseCastHandlerRef: ReverseCastHandler? = null
+    private var reverseCastCallbacks: ReverseCastHandler.Callbacks? = null
 
     private val deviceHubDelegate = object : DeviceHubControl.FeatureRequestDelegate {
         override fun onFeatureStartRequested(hostId: ByteArray, request: FeatureStartRequest) {
@@ -487,8 +491,10 @@ class DisplayActivity : AppCompatActivity() {
             override fun surfaceDestroyed(holder: SurfaceHolder) {
                 surfaceWidth = 0
                 surfaceHeight = 0
-                videoDecoder?.release()
-                videoDecoder = null
+                synchronized(decoderLock) {
+                    videoDecoder?.release()
+                    videoDecoder = null
+                }
             }
         })
 
@@ -538,14 +544,15 @@ class DisplayActivity : AppCompatActivity() {
         }
 
         override fun onVideoFrame(frame: ByteArray) {
-            if (!receivedVideoFrame) {
-                receivedVideoFrame = true
+            if (receivedVideoFrame.compareAndSet(false, true)) {
                 runOnUiThread {
                     waitingOverlayJob?.cancel()
                     waitingGroup.visibility = View.GONE
                 }
             }
-            videoDecoder?.decode(frame)
+            synchronized(decoderLock) {
+                videoDecoder?.decode(frame)
+            }
         }
 
         override fun onEnded(reason: SessionEndReason) {
@@ -598,12 +605,12 @@ class DisplayActivity : AppCompatActivity() {
                 if (WaitingForStreamPolicy.shouldShowOnApproved(
                         state = ui.state,
                         streamConfigured = streamConfigured,
-                        receivedVideoFrame = receivedVideoFrame
+                        receivedVideoFrame = receivedVideoFrame.get()
                     )
                 ) {
                     waitingGroup.visibility = View.VISIBLE
                 }
-                if (streamConfigured && !receivedVideoFrame) {
+                if (streamConfigured && !receivedVideoFrame.get()) {
                     scheduleWaitingForStreamOverlay()
                 }
             }
@@ -628,16 +635,16 @@ class DisplayActivity : AppCompatActivity() {
 
     private fun scheduleWaitingForStreamOverlay() {
         waitingOverlayJob?.cancel()
-        if (receivedVideoFrame) {
+        if (receivedVideoFrame.get()) {
             waitingGroup.visibility = View.GONE
             return
         }
         waitingOverlayJob = lifecycleScope.launch {
             delay(PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS)
-            if (!receivedVideoFrame &&
+            if (!receivedVideoFrame.get() &&
                 WaitingForStreamPolicy.shouldShowAfterHack(
                     millisSinceConfigured = PairingUiState.WAITING_FOR_STREAM_OVERLAY_MS,
-                    receivedVideoFrame = receivedVideoFrame
+                    receivedVideoFrame = receivedVideoFrame.get()
                 )
             ) {
                 waitingGroup.visibility = View.VISIBLE
@@ -782,7 +789,10 @@ class DisplayActivity : AppCompatActivity() {
                 "controllerState=${CastRuntime.controller.state}"
         )
         if (handler != null && handler.negotiated != null) {
-            handler.callbacks = buildReverseCastCallbacks()
+            val callbacks = buildReverseCastCallbacks()
+            reverseCastHandlerRef = handler
+            reverseCastCallbacks = callbacks
+            handler.callbacks = callbacks
             sendReverseCastRequestIfReady(handler)
             return
         }
@@ -917,15 +927,18 @@ class DisplayActivity : AppCompatActivity() {
         val holder = videoSurface.holder
         if (!holder.surface.isValid) return
         if (!decoderAttach.onSurface(surfaceGeneration, surfaceWidth, surfaceHeight)) return
-        videoDecoder?.release()
         val mime = if (negotiatedHevc) {
             android.media.MediaFormat.MIMETYPE_VIDEO_HEVC
         } else {
             android.media.MediaFormat.MIMETYPE_VIDEO_AVC
         }
-        val decoder = VideoDecoder(holder.surface, mime)
-        decoder.prepare(videoWidth, videoHeight)
-        videoDecoder = decoder
+        synchronized(decoderLock) {
+            videoDecoder?.release()
+            videoDecoder = null
+            val decoder = VideoDecoder(holder.surface, mime)
+            decoder.prepare(videoWidth, videoHeight)
+            videoDecoder = decoder
+        }
     }
 
     private fun handleTouch(event: MotionEvent) {
@@ -1067,8 +1080,19 @@ class DisplayActivity : AppCompatActivity() {
         if (DeviceHubControl.delegate === deviceHubDelegate) {
             DeviceHubControl.delegate = null
         }
+        val ownedCallbacks = reverseCastCallbacks
+        val castHandler = reverseCastHandlerRef ?: ReverseCastControl.activeHandler
+        if (ownedCallbacks != null && castHandler != null && castHandler.callbacks === ownedCallbacks) {
+            castHandler.callbacks = ReverseCastHandler.Callbacks()
+        }
+        reverseCastCallbacks = null
+        reverseCastHandlerRef = null
         detachObserver()
-        videoDecoder?.release()
+        synchronized(decoderLock) {
+            videoDecoder?.release()
+            videoDecoder = null
+        }
+        AndroidFileTransferBootstrap.detachActivity(this)
         if (isFinishing) {
             AndroidFileTransferBootstrap.stop()
         }

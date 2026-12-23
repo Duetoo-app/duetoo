@@ -1019,7 +1019,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             pairingPanel = nil
             touchInjector?.releaseIfDragging()
         }
-        updateMenu()
+        DispatchQueue.main.async { [weak self] in
+            self?.updateMenu()
+        }
     }
 
     @objc private func startStreamingMatched() {
