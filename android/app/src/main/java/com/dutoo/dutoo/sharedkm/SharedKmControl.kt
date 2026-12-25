@@ -197,15 +197,26 @@ object SharedKmControl {
         )
     }
 
+    fun disconnectFromNotification(context: Context) {
+        proxyReceiver.onCancelAll()
+        synchronized(this) {
+            companionLease?.release()
+            companionLease = null
+        }
+        AppSessionHolder.get(context.applicationContext).disconnect()
+    }
+
     private fun syncCompanionLease() {
         val ctx = appContext ?: return
         val shouldHold = activeHostId != null && userEnabled && activeReceiver != null
         synchronized(this) {
             if (shouldHold && companionLease == null) {
                 companionLease = AppSessionHolder.get(ctx).acquire(SessionLeaseKind.COMPANION)
+                SharedKmForegroundService.start(ctx)
             } else if (!shouldHold && companionLease != null) {
                 companionLease?.release()
                 companionLease = null
+                SharedKmForegroundService.stop(ctx)
             }
         }
     }
