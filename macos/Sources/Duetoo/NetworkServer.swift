@@ -79,6 +79,9 @@ class NetworkServer {
 
     /// Touch events include the authenticated deviceId when known.
     var onTouchEvent: ((TouchEvent, Data?) -> Void)?
+    /// Spec 028 — Pro Stylus events (`0x0034 PEN_STYLUS`) with authenticated deviceId.
+    var onPenEvent: ((PenEvent, Data) -> Void)?
+    var onPenRelease: ((Data) -> Void)?
     /// Includes authenticated deviceId when known (Spec 016 per-session codec).
     var onNegotiated: ((HelloMessage, HandshakeReply, Data?) -> Void)?
     var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
@@ -266,6 +269,7 @@ class NetworkServer {
         ReverseCastHandler.registerPolicy(in: controlRegistry)
         ReverseCastInputHandler.registerPolicy(in: controlRegistry)
         SharedKmHandler.registerPolicy(in: controlRegistry)
+        PenStylusHandler.registerPolicy(in: controlRegistry)
         DeviceHubHandler.registerPolicy(in: controlRegistry)
         wireSharedKmCoordinator()
         reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
@@ -364,6 +368,14 @@ class NetworkServer {
                 }
             }
         )
+        let penStylus = PenStylusHandler(
+            onPenEvent: { [weak self] deviceId, event in
+                self?.onPenEvent?(event, deviceId)
+            },
+            onRelease: { [weak self] deviceId in
+                self?.onPenRelease?(deviceId)
+            }
+        )
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
@@ -375,6 +387,7 @@ class NetworkServer {
             reverse,
             reverseInput,
             sharedKm,
+            penStylus,
             deviceHub
         ]
         if let notificationHandler {
