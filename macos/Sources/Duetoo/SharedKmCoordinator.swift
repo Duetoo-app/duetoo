@@ -131,8 +131,13 @@ final class SharedKmCoordinator {
             return Unmanaged.passUnretained(event)
         }
         if type == .keyDown && isPanicHotkey(event) {
-            forceReturnToHost(reason: .hotkey, notifyPeer: true)
-            return nil
+            lock.lock()
+            let shouldConsume = controller.activeDeviceId() != nil || cursorHidden
+            lock.unlock()
+            if shouldConsume {
+                forceReturnToHost(reason: .hotkey, notifyPeer: true)
+                return nil
+            }
         }
         switch type {
         case .mouseMoved, .leftMouseDragged:

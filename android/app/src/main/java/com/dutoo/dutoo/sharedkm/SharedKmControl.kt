@@ -1,6 +1,10 @@
 package com.dutoo.dutoo.sharedkm
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import com.dutoo.dutoo.AppHostTrust
 import com.dutoo.dutoo.AppSessionHolder
 import com.dutoo.dutoo.HostTrustEvent
@@ -86,11 +90,15 @@ object SharedKmControl {
         if (initialized) return
         synchronized(this) {
             if (initialized) return
-            appContext = context.applicationContext
-            consentStore = PrefsSharedKmConsentStore(context.applicationContext)
-            globalToggleEnabled = context.applicationContext
+            val ctx = context.applicationContext
+            appContext = ctx
+            consentStore = PrefsSharedKmConsentStore(ctx)
+            globalToggleEnabled = ctx
                 .getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .getBoolean("shared_km_enabled", false)
+            val keyguard = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            screenLocked = keyguard?.isKeyguardLocked == true
+            registerScreenLockReceiver(ctx)
             AppHostTrust.broadcaster.register(
                 { event ->
                     when (event) {
@@ -179,12 +187,29 @@ object SharedKmControl {
     private fun onActiveHostChanged(hostId: ByteArray?) {
         activeHostId = hostId?.copyOf()
         userEnabled = if (hostId != null) {
-            val saved = consentStore.decision(hostId)
-            saved ?: globalToggleEnabled
+            globalToggleEnabled && consentStore.isAllowed(hostId)
         } else {
             false
         }
         pushState()
+    }
+
+    private fun registerScreenLockReceiver(ctx: Context) {
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        ctx.registerReceiver(
+            object : BroadcastReceiver() {
+                override fun onReceive(context: Context?, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_SCREEN_OFF -> setScreenLocked(true)
+                        Intent.ACTION_USER_PRESENT -> setScreenLocked(false)
+                    }
+                }
+            },
+            filter
+        )
     }
 
     private fun pushState() {
