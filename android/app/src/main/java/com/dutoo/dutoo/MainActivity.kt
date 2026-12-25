@@ -1,5 +1,6 @@
 package com.dutoo.dutoo
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -28,6 +30,9 @@ import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.dutoo.dutoo.protocol.SavedHostRow
 import com.dutoo.dutoo.protocol.SavedHostsPresenter
 import com.dutoo.dutoo.protocol.TransportCrypto
+import com.dutoo.dutoo.protocol.WebcamDeclineReason
+import com.dutoo.dutoo.protocol.WebcamRequest
+import com.dutoo.dutoo.webcam.WebcamControl
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
@@ -55,6 +60,24 @@ class MainActivity : AppCompatActivity() {
     private var autoConnect: AutoConnectCoordinator? = null
     private var hostTrustObserver: HostTrustObserver? = null
     private lateinit var savedHostsAdapter: SavedHostsAdapter
+    private var pendingWebcamRequest: Pair<ByteArray, WebcamRequest>? = null
+    private val webcamPrompter = object : WebcamControl.UiPrompter {
+        override fun promptCameraConsent(hostId: ByteArray, request: WebcamRequest) {
+            runOnUiThread { handleWebcamConsentRequest(hostId, request) }
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingWebcamRequest ?: return@registerForActivityResult
+        pendingWebcamRequest = null
+        if (granted) {
+            showWebcamConsentDialog(pending.first, pending.second)
+        } else {
+            WebcamControl.declineRequest(WebcamDeclineReason.NO_PERMISSION)
+        }
+    }
 
     private val qrScannerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -93,7 +116,8 @@ class MainActivity : AppCompatActivity() {
 
         initViews()
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
-        com.dutoo.dutoo.webcam.WebcamControl.ensureInitialized(this)
+        WebcamControl.ensureInitialized(this)
+        WebcamControl.uiPrompter = webcamPrompter
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
         val observer = HostTrustObserver { event ->
             when (event) {
@@ -346,6 +370,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (WebcamControl.uiPrompter === webcamPrompter) {
+            WebcamControl.uiPrompter = null
+        }
         hostTrustObserver?.let { AppHostTrust.broadcaster.unregister(it) }
         hostTrustObserver = null
         super.onDestroy()
@@ -529,6 +556,42 @@ class MainActivity : AppCompatActivity() {
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }
+    }
+
+    private fun handleWebcamConsentRequest(hostId: ByteArray, request: WebcamRequest) {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            pendingWebcamRequest = hostId.copyOf() to request
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        showWebcamConsentDialog(hostId, request)
+    }
+
+    private fun showWebcamConsentDialog(hostId: ByteArray, request: WebcamRequest) {
+        if (isFinishing || isDestroyed) {
+            WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.webcam_consent_title)
+            .setMessage(R.string.webcam_consent_message)
+            .setPositiveButton(R.string.webcam_allow_once) { _, _ ->
+                WebcamControl.approveRequest(hostId, request, remember = false)
+            }
+            .setNeutralButton(R.string.webcam_always_allow) { _, _ ->
+                WebcamControl.approveRequest(hostId, request, remember = true)
+            }
+            .setNegativeButton(R.string.webcam_decline) { _, _ ->
+                WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            }
+            .setOnCancelListener {
+                WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            }
+            .show()
     }
 
     companion object {

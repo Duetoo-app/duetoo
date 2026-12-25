@@ -223,6 +223,9 @@ struct DevicesView: View {
     private func heroOverflowMenu(for row: DeviceRow) -> some View {
         Menu {
             if row.status == .connected {
+                Button("Use as Webcam") {
+                    store.requestWebcam(for: row.deviceId)
+                }
                 Button("Request Notification Access") {
                     store.triggerQuickAction(.notifications, for: row.deviceId)
                 }

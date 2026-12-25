@@ -27,6 +27,9 @@ object WebcamControl {
     private var appContext: Context? = null
 
     @Volatile
+    private var activeHostId: ByteArray? = null
+
+    @Volatile
     private var consentStore: WebcamConsentStore = InMemoryWebcamConsentStore()
 
     @Volatile
@@ -42,19 +45,24 @@ object WebcamControl {
     private val delegate = object : WebcamDeviceDelegate {
         override fun onCameraRequested(hostId: ByteArray, request: WebcamRequest) {
             val ctx = appContext ?: return
+            activeHostId = hostId.copyOf()
             val hasCameraPerm = ContextCompat.checkSelfPermission(
                 ctx,
                 Manifest.permission.CAMERA
             ) == PackageManager.PERMISSION_GRANTED
+            val prompter = uiPrompter
             if (!hasCameraPerm) {
-                activeHandler?.sendDecline(WebcamDeclineReason.NO_PERMISSION)
+                if (prompter != null) {
+                    prompter.promptCameraConsent(hostId, request)
+                } else {
+                    activeHandler?.sendDecline(WebcamDeclineReason.NO_PERMISSION)
+                }
                 return
             }
             if (consentStore.alwaysAllow(hostId)) {
                 WebcamForegroundService.start(ctx, request)
                 return
             }
-            val prompter = uiPrompter
             if (prompter != null) {
                 prompter.promptCameraConsent(hostId, request)
             } else {
@@ -68,11 +76,13 @@ object WebcamControl {
         }
 
         override fun onRemoteStop(reason: WebcamStopReason) {
+            activeHostId = null
             val ctx = appContext ?: return
             WebcamForegroundService.stop(ctx)
         }
 
         override fun onSessionClosed() {
+            activeHostId = null
             val ctx = appContext ?: return
             WebcamForegroundService.stop(ctx)
         }
@@ -87,8 +97,8 @@ object WebcamControl {
             AppHostTrust.broadcaster.register(
                 { event ->
                     when (event) {
-                        is HostTrustEvent.Forgotten -> consentStore.clear(event.hostId)
-                        is HostTrustEvent.Revoked -> consentStore.clear(event.hostId)
+                        is HostTrustEvent.Forgotten -> revokeHost(event.hostId)
+                        is HostTrustEvent.Revoked -> revokeHost(event.hostId)
                         is HostTrustEvent.Paired -> Unit
                     }
                 },
@@ -98,7 +108,17 @@ object WebcamControl {
         }
     }
 
+    private fun revokeHost(hostId: ByteArray) {
+        consentStore.clear(hostId)
+        val current = activeHostId
+        if (current != null && current.contentEquals(hostId)) {
+            activeHostId = null
+            appContext?.let { WebcamForegroundService.stop(it) }
+        }
+    }
+
     fun approveRequest(hostId: ByteArray, request: WebcamRequest, remember: Boolean) {
+        activeHostId = hostId.copyOf()
         if (remember) {
             consentStore.setAlwaysAllow(hostId, true)
         }
@@ -107,6 +127,7 @@ object WebcamControl {
     }
 
     fun declineRequest(reason: WebcamDeclineReason = WebcamDeclineReason.USER_DENIED) {
+        activeHostId = null
         activeHandler?.sendDecline(reason)
     }
 
