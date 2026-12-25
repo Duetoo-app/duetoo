@@ -953,7 +953,8 @@ class DisplayActivity : AppCompatActivity() {
     private fun handleStylusOrPalmRejection(event: MotionEvent): Boolean {
         if (PenStylusControl.isStylusEvent(event)) {
             val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return true
-            return PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+            val sent = PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+            return sent || PenStylusControl.activeHandler?.negotiated != null
         }
         return PenStylusControl.shouldSuppressFingerTouch(event.eventTime)
     }

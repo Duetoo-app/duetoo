@@ -633,10 +633,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let displayID = self.pipelineHub?.displayID(for: deviceId)
                 ?? self.virtualDisplayManager?.displayID
             guard let displayID else { return }
-            self.penStylusInjector.inject(event, displayID: displayID)
+            self.penStylusInjector.inject(event, deviceId: deviceId, displayID: displayID)
         }
-        networkServer?.onPenRelease = { [weak self] _ in
-            self?.penStylusInjector.releaseIfActive()
+        networkServer?.onPenRelease = { [weak self] deviceId in
+            self?.penStylusInjector.releaseIfActive(for: deviceId)
         }
     }
 

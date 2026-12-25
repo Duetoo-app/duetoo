@@ -6,57 +6,57 @@ import DuetooCore
 /// Injects Spec 028 `PenEvent` samples into macOS as native CoreGraphics
 /// tablet-point events with linear 16-bit pressure and X/Y tilt.
 final class PenStylusInjector {
-    private var lastPosition: CGPoint = .zero
-    private var isTipDown = false
-    private var activeButton: CGMouseButton = .left
+    private struct DevicePenState {
+        var lastPosition: CGPoint = .zero
+        var isTipDown = false
+        var activeButton: CGMouseButton = .left
+    }
+
+    private let lock = NSLock()
+    private var states: [Data: DevicePenState] = [:]
     private let source: CGEventSource? = {
         let source = CGEventSource(stateID: .hidSystemState)
         source?.localEventsSuppressionInterval = 0
         return source
     }()
 
-    func inject(_ event: PenEvent, displayID: CGDirectDisplayID) {
+    func inject(_ event: PenEvent, deviceId: Data, displayID: CGDirectDisplayID) {
         let bounds = CGDisplayBounds(displayID)
         guard bounds.width > 0, bounds.height > 0 else { return }
         let position = mapPoint(event: event, bounds: bounds)
-        lastPosition = position
 
-        switch event.action {
-        case .hoverEnter, .hoverMove:
-            postTabletMouse(type: .mouseMoved, position: position, button: .left, event: event)
-        case .hoverExit:
-            break
-        case .down:
-            let button: CGMouseButton = (event.buttons & PenButtonMask.primaryBarrel) != 0 ? .right : .left
-            activeButton = button
-            isTipDown = true
-            let mouseType: CGEventType = button == .right ? .rightMouseDown : .leftMouseDown
+        lock.lock()
+        var state = states[deviceId] ?? DevicePenState()
+        state.lastPosition = position
+        let postSpec = transition(state: &state, event: event)
+        states[deviceId] = state
+        lock.unlock()
+
+        if let (mouseType, button) = postSpec {
             postTabletMouse(type: mouseType, position: position, button: button, event: event)
-        case .move:
-            if isTipDown {
-                let mouseType: CGEventType = activeButton == .right ? .rightMouseDragged : .leftMouseDragged
-                postTabletMouse(type: mouseType, position: position, button: activeButton, event: event)
-            } else {
-                postTabletMouse(type: .mouseMoved, position: position, button: .left, event: event)
-            }
-        case .up, .cancel:
-            if isTipDown {
-                let mouseType: CGEventType = activeButton == .right ? .rightMouseUp : .leftMouseUp
-                postTabletMouse(type: mouseType, position: position, button: activeButton, event: event)
-                isTipDown = false
-            }
         }
     }
 
-    /// Releases any held stylus tip so a View-only downgrade or disconnect cannot leave a stroke stuck.
-    func releaseIfActive() {
-        guard isTipDown else { return }
-        let mouseType: CGEventType = activeButton == .right ? .rightMouseUp : .leftMouseUp
+    /// Releases any held stylus tip for `deviceId` so a View-only downgrade or
+    /// disconnect cannot leave another device's stroke affected or stuck.
+    func releaseIfActive(for deviceId: Data) {
+        lock.lock()
+        guard var state = states[deviceId], state.isTipDown else {
+            lock.unlock()
+            return
+        }
+        let position = state.lastPosition
+        let button = state.activeButton
+        state.isTipDown = false
+        states[deviceId] = state
+        lock.unlock()
+
+        let mouseType: CGEventType = button == .right ? .rightMouseUp : .leftMouseUp
         if let cgEvent = CGEvent(
             mouseEventSource: source,
             mouseType: mouseType,
-            mouseCursorPosition: lastPosition,
-            mouseButton: activeButton
+            mouseCursorPosition: position,
+            mouseButton: button
         ) {
             cgEvent.setIntegerValueField(
                 .mouseEventSubtype,
@@ -65,7 +65,35 @@ final class PenStylusInjector {
             cgEvent.setDoubleValueField(.tabletEventPointPressure, value: 0.0)
             cgEvent.post(tap: .cghidEventTap)
         }
-        isTipDown = false
+    }
+
+    private func transition(
+        state: inout DevicePenState,
+        event: PenEvent
+    ) -> (CGEventType, CGMouseButton)? {
+        switch event.action {
+        case .hoverEnter, .hoverMove:
+            return (.mouseMoved, .left)
+        case .hoverExit:
+            return nil
+        case .down:
+            let button: CGMouseButton = (event.buttons & PenButtonMask.primaryBarrel) != 0 ? .right : .left
+            state.activeButton = button
+            state.isTipDown = true
+            return (button == .right ? .rightMouseDown : .leftMouseDown, button)
+        case .move:
+            if state.isTipDown {
+                let mouseType: CGEventType = state.activeButton == .right
+                    ? .rightMouseDragged : .leftMouseDragged
+                return (mouseType, state.activeButton)
+            }
+            return (.mouseMoved, .left)
+        case .up, .cancel:
+            guard state.isTipDown else { return nil }
+            state.isTipDown = false
+            let mouseType: CGEventType = state.activeButton == .right ? .rightMouseUp : .leftMouseUp
+            return (mouseType, state.activeButton)
+        }
     }
 
     private func mapPoint(event: PenEvent, bounds: CGRect) -> CGPoint {
