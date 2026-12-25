@@ -1,5 +1,6 @@
 package com.dutoo.dutoo
 
+import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -15,9 +16,11 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.dutoo.dutoo.filetransfer.PrefsFileTransferReceiveSettings
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.DiscoveredHost
 import com.dutoo.dutoo.protocol.DiscoverySavedMatch
@@ -27,7 +30,11 @@ import com.dutoo.dutoo.protocol.QrPairingPayload
 import com.dutoo.dutoo.protocol.SavedHostRow
 import com.dutoo.dutoo.protocol.SavedHostsPresenter
 import com.dutoo.dutoo.protocol.TransportCrypto
+import com.dutoo.dutoo.protocol.WebcamDeclineReason
+import com.dutoo.dutoo.protocol.WebcamRequest
+import com.dutoo.dutoo.webcam.WebcamControl
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.textfield.TextInputEditText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -51,7 +58,26 @@ class MainActivity : AppCompatActivity() {
     private val hostPinStore by lazy { PrefsHostPinStore(this) }
     private val autoConnectSettings by lazy { PrefsAutoConnectSettings(this) }
     private var autoConnect: AutoConnectCoordinator? = null
+    private var hostTrustObserver: HostTrustObserver? = null
     private lateinit var savedHostsAdapter: SavedHostsAdapter
+    private var pendingWebcamRequest: Pair<ByteArray, WebcamRequest>? = null
+    private val webcamPrompter = object : WebcamControl.UiPrompter {
+        override fun promptCameraConsent(hostId: ByteArray, request: WebcamRequest) {
+            runOnUiThread { handleWebcamConsentRequest(hostId, request) }
+        }
+    }
+
+    private val cameraPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val pending = pendingWebcamRequest ?: return@registerForActivityResult
+        pendingWebcamRequest = null
+        if (granted) {
+            showWebcamConsentDialog(pending.first, pending.second)
+        } else {
+            WebcamControl.declineRequest(WebcamDeclineReason.NO_PERMISSION)
+        }
+    }
 
     private val qrScannerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -89,24 +115,27 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
 
         initViews()
+        com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.ensureInitialized(this)
+        WebcamControl.ensureInitialized(this)
+        WebcamControl.uiPrompter = webcamPrompter
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
-        AppHostTrust.broadcaster.register(
-            { event ->
-                when (event) {
-                    is HostTrustEvent.Paired -> {
-                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
-                        autoConnectSettings.markPaired(hex)
-                        autoConnectSettings.setNeedsPairing(hex, false)
-                    }
-                    is HostTrustEvent.Revoked -> {
-                        val hex = event.hostId.joinToString("") { "%02x".format(it) }
-                        autoConnectSettings.setNeedsPairing(hex, true)
-                    }
-                    is HostTrustEvent.Forgotten -> Unit
+        val observer = HostTrustObserver { event ->
+            when (event) {
+                is HostTrustEvent.Paired -> {
+                    val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                    autoConnectSettings.markPaired(hex)
+                    autoConnectSettings.setNeedsPairing(hex, false)
                 }
-            },
-            "auto-connect-settings"
-        )
+                is HostTrustEvent.Revoked -> {
+                    val hex = event.hostId.joinToString("") { "%02x".format(it) }
+                    autoConnectSettings.setNeedsPairing(hex, true)
+                }
+                is HostTrustEvent.Forgotten -> Unit
+            }
+        }
+        hostTrustObserver = observer
+        AppHostTrust.broadcaster.register(observer, "auto-connect-settings")
         handleIntent(intent)
     }
 
@@ -169,6 +198,30 @@ class MainActivity : AppCompatActivity() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val savedIp = prefs.getString("last_ip", "")
         ipInput.setText(savedIp)
+
+        val askBeforeSavingSwitch = findViewById<MaterialSwitch>(R.id.askBeforeSavingSwitch)
+        askBeforeSavingSwitch.isChecked = PrefsFileTransferReceiveSettings.askBeforeSaving(this)
+        askBeforeSavingSwitch.setOnCheckedChangeListener { _, isChecked ->
+            PrefsFileTransferReceiveSettings.setAskBeforeSaving(this, isChecked)
+        }
+
+        val sharedKmSwitch = findViewById<MaterialSwitch>(R.id.sharedKmSwitch)
+        sharedKmSwitch.isChecked = com.dutoo.dutoo.sharedkm.SharedKmControl.isGlobalEnabled(this)
+        sharedKmSwitch.setOnCheckedChangeListener { _, isChecked ->
+            com.dutoo.dutoo.sharedkm.SharedKmControl.setGlobalEnabled(this, isChecked)
+            if (isChecked && !com.dutoo.dutoo.sharedkm.SharedKmControl.isAccessibilityConnected()) {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.cast_control_prompt_title)
+                    .setMessage(R.string.cast_control_prompt_message)
+                    .setPositiveButton(R.string.cast_control_open_settings) { _, _ ->
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
+        }
     }
 
     private fun onCableButtonClicked() {
@@ -265,6 +318,32 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshSavedHosts()
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
+        promptNotificationAccessIfNeeded()
+    }
+
+    private var notificationAccessPrompted = false
+
+    private fun promptNotificationAccessIfNeeded() {
+        if (notificationAccessPrompted) return
+        if (com.dutoo.dutoo.notifications.NotificationListenerRebind.isAccessGranted(this)) return
+        if (hostPinStore.list().isEmpty()) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_NOTIF_PROMPT_DISMISSED, false)) return
+        notificationAccessPrompted = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.notif_access_prompt_title)
+            .setMessage(R.string.notif_access_prompt_message)
+            .setPositiveButton(R.string.notif_access_open_settings) { _, _ ->
+                runCatching {
+                    startActivity(
+                        Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                    )
+                }
+            }
+            .setNegativeButton(android.R.string.cancel) { _, _ ->
+                prefs.edit().putBoolean(KEY_NOTIF_PROMPT_DISMISSED, true).apply()
+            }
+            .show()
     }
 
     override fun onStart() {
@@ -307,6 +386,15 @@ class MainActivity : AppCompatActivity() {
         autoConnect?.stop()
         unregisterReceiver(cableReceiver)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (WebcamControl.uiPrompter === webcamPrompter) {
+            WebcamControl.uiPrompter = null
+        }
+        hostTrustObserver?.let { AppHostTrust.broadcaster.unregister(it) }
+        hostTrustObserver = null
+        super.onDestroy()
     }
 
     private val cableReceiver = object : BroadcastReceiver() {
@@ -487,6 +575,46 @@ class MainActivity : AppCompatActivity() {
         if (loading) {
             statusLine.text = getString(R.string.connecting)
         }
+    }
+
+    private fun handleWebcamConsentRequest(hostId: ByteArray, request: WebcamRequest) {
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            pendingWebcamRequest = hostId.copyOf() to request
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            return
+        }
+        showWebcamConsentDialog(hostId, request)
+    }
+
+    private fun showWebcamConsentDialog(hostId: ByteArray, request: WebcamRequest) {
+        if (isFinishing || isDestroyed) {
+            WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.webcam_consent_title)
+            .setMessage(R.string.webcam_consent_message)
+            .setPositiveButton(R.string.webcam_allow_once) { _, _ ->
+                WebcamControl.approveRequest(hostId, request, remember = false)
+            }
+            .setNeutralButton(R.string.webcam_always_allow) { _, _ ->
+                WebcamControl.approveRequest(hostId, request, remember = true)
+            }
+            .setNegativeButton(R.string.webcam_decline) { _, _ ->
+                WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            }
+            .setOnCancelListener {
+                WebcamControl.declineRequest(WebcamDeclineReason.USER_DENIED)
+            }
+            .show()
+    }
+
+    companion object {
+        private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
     }
 }
 

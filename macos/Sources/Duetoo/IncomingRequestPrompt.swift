@@ -31,7 +31,8 @@ struct IncomingRequestPromptView: View {
                     Image(nsImage: mark)
                         .resizable()
                         .interpolation(.high)
-                        .frame(width: 28, height: 28)
+                        .scaledToFit()
+                        .frame(width: 36, height: 24)
                         .accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 4) {

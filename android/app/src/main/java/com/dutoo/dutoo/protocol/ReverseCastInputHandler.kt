@@ -12,13 +12,15 @@ interface ReverseCastInputInjector {
 
 /** Android `ControlCapabilityHandler` for `0x0031 REVERSE_CAST_INPUT` (Spec 025). */
 class ReverseCastInputHandler(
-    private val injector: ReverseCastInputInjector
+    private val injector: ReverseCastInputInjector,
+    private val onSessionHostChanged: ((ByteArray?) -> Unit)? = null
 ) : ControlCapabilityHandler {
     override val descriptor = CapabilityDescriptor(
         id = ControlCapabilityId.REVERSE_CAST_INPUT,
         maxRevision = 1,
         roles = CapabilityRoles.ALL,
-        params = ByteArray(0),
+        // TLV 0x01 supportedModes = [0x01 STANDARD], TLV 0x02 activeMode = [0x00 OFF].
+        params = byteArrayOf(0x01, 0x01, 0x01, 0x02, 0x01, 0x00),
         priority = ControlPriority.INTERACTIVE
     )
 
@@ -34,6 +36,7 @@ class ReverseCastInputHandler(
     override fun sessionDidNegotiate(capability: NegotiatedCapability, context: ControlHandlerContext) {
         this.negotiated = capability
         this.context = context
+        onSessionHostChanged?.invoke(context.deviceId)
         sendState(router.currentState, context)
     }
 
@@ -47,21 +50,25 @@ class ReverseCastInputHandler(
         }
         return when (message.messageType) {
             ReverseCastInputMessageType.POINTER_EVENT -> {
-                CastPointerEvent.decode(message.body)?.let { event ->
-                    if (event.action == ReverseCastPointerAction.CANCEL) {
-                        injector.onCancelAll()
-                    } else {
-                        injector.onPointer(event)
-                    }
+                val event = CastPointerEvent.decode(message.body)
+                    ?: return ControlHandleOutcome.HANDLED
+                if (event.action == ReverseCastPointerAction.CANCEL) {
+                    injector.onCancelAll()
+                } else {
+                    injector.onPointer(event)
                 }
                 ControlHandleOutcome.HANDLED
             }
             ReverseCastInputMessageType.KEY_EVENT -> {
-                CastKeyEvent.decode(message.body)?.let(injector::onKey)
+                val event = CastKeyEvent.decode(message.body)
+                    ?: return ControlHandleOutcome.HANDLED
+                injector.onKey(event)
                 ControlHandleOutcome.HANDLED
             }
             ReverseCastInputMessageType.NAV_ACTION -> {
-                CastNavAction.decode(message.body)?.let(injector::onNav)
+                val action = CastNavAction.decode(message.body)
+                    ?: return ControlHandleOutcome.HANDLED
+                injector.onNav(action)
                 ControlHandleOutcome.HANDLED
             }
             else -> ControlHandleOutcome.UNSUPPORTED_TYPE
@@ -85,6 +92,7 @@ class ReverseCastInputHandler(
         )
         negotiated = null
         context = null
+        onSessionHostChanged?.invoke(null)
     }
 
     fun updateState(

@@ -11,6 +11,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var pipelineHub: DisplayPipelineHub?
     var networkServer: NetworkServer?
     private var touchInjector: TouchInjector?
+    private let penStylusInjector = PenStylusInjector()
 
     var isStreaming = false
     private var lastHello: HelloMessage?
@@ -623,6 +624,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.touchInjector?.injectTouch(event, displayID: displayID)
         }
+        wirePenStylusInput()
+    }
+
+    private func wirePenStylusInput() {
+        networkServer?.onPenEvent = { [weak self] event, deviceId in
+            guard let self else { return }
+            let displayID = self.pipelineHub?.displayID(for: deviceId)
+                ?? self.virtualDisplayManager?.displayID
+            guard let displayID else { return }
+            self.penStylusInjector.inject(event, deviceId: deviceId, displayID: displayID)
+        }
+        networkServer?.onPenRelease = { [weak self] deviceId in
+            self?.penStylusInjector.releaseIfActive(for: deviceId)
+        }
     }
 
     private func bindReadyReceiver(deviceId: Data, hello: HelloMessage) {
@@ -1019,7 +1034,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             pairingPanel = nil
             touchInjector?.releaseIfDragging()
         }
-        updateMenu()
+        DispatchQueue.main.async { [weak self] in
+            self?.updateMenu()
+        }
     }
 
     @objc private func startStreamingMatched() {

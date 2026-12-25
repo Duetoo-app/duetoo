@@ -1,0 +1,120 @@
+{
+  "version": 1,
+  "capabilityId": 49,
+  "messages": [
+    {
+      "name": "control-state-standard-user",
+      "hex": "010000310001000000000100",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0100",
+      "expected": {
+        "mode": 1,
+        "reason": 0
+      }
+    },
+    {
+      "name": "control-state-standard-fallback",
+      "hex": "010000310001000000000101",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0101",
+      "expected": {
+        "mode": 1,
+        "reason": 1
+      }
+    },
+    {
+      "name": "pointer-down",
+      "hex": "01000031000200000000008000400000000000000003e8",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "008000400000000000000003e8",
+      "expected": {
+        "action": 0,
+        "normX": 32768,
+        "normY": 16384,
+        "deltaX": 0,
+        "deltaY": 0,
+        "timestampMs": 1000
+      }
+    },
+    {
+      "name": "pointer-scroll-negative",
+      "hex": "010000310002000000000480004000fff4ffd301020304",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "0480004000fff4ffd301020304",
+      "expected": {
+        "action": 4,
+        "normX": 32768,
+        "normY": 16384,
+        "deltaX": -12,
+        "deltaY": -45,
+        "timestampMs": 16909060
+      }
+    },
+    {
+      "name": "key-text-english",
+      "hex": "0100003100030000000002000000000c48656c6c6f20447565746f6f",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 3,
+      "streamId": 0,
+      "bodyHex": "02000000000c48656c6c6f20447565746f6f",
+      "expected": {
+        "action": 2,
+        "logicalKey": 0,
+        "modifiers": 0,
+        "text": "Hello Duetoo"
+      }
+    },
+    {
+      "name": "key-text-arabic",
+      "hex": "0100003100030000000002000000000ad985d8b1d8add8a8d8a7",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 3,
+      "streamId": 0,
+      "bodyHex": "02000000000ad985d8b1d8add8a8d8a7",
+      "expected": {
+        "action": 2,
+        "logicalKey": 0,
+        "modifiers": 0,
+        "text": "مرحبا"
+      }
+    },
+    {
+      "name": "nav-back",
+      "hex": "0100003100040000000001",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "01",
+      "expected": {
+        "action": 1
+      }
+    },
+    {
+      "name": "nav-notifications",
+      "hex": "0100003100040000000004",
+      "flags": 0,
+      "capabilityId": 49,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "04",
+      "expected": {
+        "action": 4
+      }
+    }
+  ]
+}

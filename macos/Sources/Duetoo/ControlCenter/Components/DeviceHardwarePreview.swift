@@ -168,11 +168,10 @@ struct DeviceHardwarePreview: View {
         let markHeight = markWidth * 0.74
         if let mark = BrandAssets.loadMark() {
             Image(nsImage: mark)
-                .renderingMode(.template)
                 .resizable()
+                .interpolation(.high)
                 .scaledToFit()
                 .frame(width: markWidth, height: markHeight)
-                .foregroundStyle(BrandTheme.copperGradient)
                 .opacity(opacity)
                 .shadow(
                     color: BrandTheme.copper.opacity(isConnected ? 0.35 : 0),

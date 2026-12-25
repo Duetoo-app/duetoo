@@ -323,6 +323,34 @@ def verify_menu_template(f: Failures) -> None:
         f.check(chromatic == 0, f"{name} has {chromatic} chromatic pixels")
 
 
+def verify_macos_brand_images(f: Failures) -> None:
+    src_svg = SOURCE / "static-lockup-transparent.svg"
+    mark_svg = BRAND_DERIVED / "mark-only.svg"
+    spm_res = ROOT / "macos" / "Sources" / "Duetoo" / "Resources"
+    for scale, name in ((1, "BrandLockup.png"), (2, "BrandLockup@2x.png")):
+        tw, th = LOCKUP_BASE[0] * scale, LOCKUP_BASE[1] * scale
+        for base in (MAC_RES, spm_res):
+            path = base / name
+            if not f.require(path):
+                continue
+            got = Image.open(path).convert("RGBA")
+            f.check(got.size == (tw, th), f"{name} size {got.size} != {(tw, th)}")
+            ref = render_svg(src_svg, tw, th)
+            f.check(alpha_iou(got, ref) >= 0.99, f"{name} alpha IoU < 0.99")
+            f.check(max_channel_delta(got, ref) <= 2, f"{name} color Δ > 2")
+    for scale, name in ((1, "BrandMark.png"), (2, "BrandMark@2x.png")):
+        tw, th = int(MARK_VIEWBOX[2]) * scale, int(MARK_VIEWBOX[3]) * scale
+        for base in (MAC_RES, spm_res):
+            path = base / name
+            if not f.require(path):
+                continue
+            got = Image.open(path).convert("RGBA")
+            f.check(got.size == (tw, th), f"{name} size {got.size} != {(tw, th)}")
+            ref = render_svg(mark_svg, tw, th)
+            f.check(alpha_iou(got, ref) >= 0.99, f"{name} alpha IoU < 0.99")
+            f.check(max_channel_delta(got, ref) <= 2, f"{name} color Δ > 2")
+
+
 def verify_app_icon(f: Failures) -> None:
     iconset = MAC_RES / "AppIcon.iconset"
     required = [
@@ -457,6 +485,7 @@ def main() -> int:
     verify_lockup_pngs(f)
     verify_launcher(f)
     verify_menu_template(f)
+    verify_macos_brand_images(f)
     verify_app_icon(f)
     verify_android_raw_gif(f)
     verify_colors_xml(f)

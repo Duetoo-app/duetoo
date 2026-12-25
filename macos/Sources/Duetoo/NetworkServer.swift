@@ -70,6 +70,8 @@ class NetworkServer {
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
     private var tickTimer: DispatchSourceTimer?
+    let sharedKmCoordinator = SharedKmCoordinator()
+    let webcamCoordinator = WebcamCoordinator()
     /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
     private var trustedCache: [TrustRecord] = []
     /// Latest hardware telemetry received from each device via Device Hub (`0x0040`).
@@ -78,6 +80,9 @@ class NetworkServer {
 
     /// Touch events include the authenticated deviceId when known.
     var onTouchEvent: ((TouchEvent, Data?) -> Void)?
+    /// Spec 028 — Pro Stylus events (`0x0034 PEN_STYLUS`) with authenticated deviceId.
+    var onPenEvent: ((PenEvent, Data) -> Void)?
+    var onPenRelease: ((Data) -> Void)?
     /// Includes authenticated deviceId when known (Spec 016 per-session codec).
     var onNegotiated: ((HelloMessage, HandshakeReply, Data?) -> Void)?
     var onReceiverDisconnected: ((ReceiverID, Data?, ReceiverDisconnectReason) -> Void)?
@@ -264,7 +269,12 @@ class NetworkServer {
         )
         ReverseCastHandler.registerPolicy(in: controlRegistry)
         ReverseCastInputHandler.registerPolicy(in: controlRegistry)
+        SharedKmHandler.registerPolicy(in: controlRegistry)
+        WebcamHandler.registerPolicy(in: controlRegistry)
+        PenStylusHandler.registerPolicy(in: controlRegistry)
         DeviceHubHandler.registerPolicy(in: controlRegistry)
+        wireSharedKmCoordinator()
+        wireWebcamCoordinator()
         reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendPointer(event, context: dispatcher)
@@ -279,6 +289,12 @@ class NetworkServer {
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendNav(action, context: dispatcher)
             }
+        }
+        reverseCastCoordinator.onDropFiles = { [weak self] deviceId, urls in
+            self?.offerFileURLsFromCastDrop(urls, toDeviceId: deviceId)
+        }
+        reverseCastCoordinator.transferSnapshotsProvider = { [weak self] deviceId in
+            self?.transferSnapshots(forDeviceId: deviceId) ?? []
         }
         reverseCastCoordinator.onCastWindowOpened = { [weak self] deviceId in
             self?.onReverseCastStarted?(deviceId)
@@ -333,6 +349,20 @@ class NetworkServer {
         let reverseInput = ReverseCastInputHandler { [weak self] deviceId, state in
             self?.reverseCastCoordinator.updateControlState(state, for: deviceId)
         }
+        let sharedKm = SharedKmHandler(
+            onStateChanged: { [weak self] deviceId, state in
+                self?.sharedKmCoordinator.updateRemoteState(state, for: deviceId)
+            },
+            onRemoteLeave: { [weak self] deviceId, _ in
+                self?.sharedKmCoordinator.handleRemoteLeave(for: deviceId)
+            }
+        )
+        let webcam = WebcamHandler { [weak self] deviceId, effects in
+            guard let self else { return }
+            let label = self.trustedCache.first { $0.deviceId == deviceId }?.name ?? "Device"
+            self.webcamCoordinator.setDeviceName(label, for: deviceId)
+            self.webcamCoordinator.handleEffects(deviceId: deviceId, effects: effects)
+        }
         let deviceHub = DeviceHubHandler(
             onTelemetry: { [weak self] deviceId, telemetry in
                 guard let self else { return }
@@ -347,6 +377,14 @@ class NetworkServer {
                 }
             }
         )
+        let penStylus = PenStylusHandler(
+            onPenEvent: { [weak self] deviceId, event in
+                self?.onPenEvent?(event, deviceId)
+            },
+            onRelease: { [weak self] deviceId in
+                self?.onPenRelease?(deviceId)
+            }
+        )
         var handlers: [ControlCapabilityHandler] = [
             ClipboardHandler(
                 hub: clipboardHub,
@@ -357,6 +395,9 @@ class NetworkServer {
             fileHandler,
             reverse,
             reverseInput,
+            sharedKm,
+            webcam,
+            penStylus,
             deviceHub
         ]
         if let notificationHandler {
@@ -420,6 +461,79 @@ class NetworkServer {
                 }
                 let out = session.flushControl()
                 self.applyOutput(out, key: key, connection: connection)
+            }
+        }
+    }
+
+    private func wireSharedKmCoordinator() {
+        sharedKmCoordinator.onSendEnter = { [weak self] deviceId, enter in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendEnter(enter, context: $1) }
+        }
+        sharedKmCoordinator.onSendLeave = { [weak self] deviceId, leave in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendLeave(leave, context: $1) }
+        }
+        sharedKmCoordinator.onSendPointer = { [weak self] deviceId, event in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendPointer(event, context: $1) }
+        }
+        sharedKmCoordinator.onSendKey = { [weak self] deviceId, event in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendKey(event, context: $1) }
+        }
+        sharedKmCoordinator.onSendNav = { [weak self] deviceId, action in
+            self?.sendSharedKm(deviceId: deviceId) { $0.sendNav(action, context: $1) }
+        }
+    }
+
+    private func sendSharedKm(
+        deviceId: Data,
+        action: @escaping (SharedKmHandler, ControlDispatcher) -> Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let kmHandler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.sharedKm
+                      ) as? SharedKmHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if action(kmHandler, dispatcher) {
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
+            }
+        }
+    }
+
+    private func wireWebcamCoordinator() {
+        webcamCoordinator.onSendConfig = { [weak self] deviceId, config in
+            self?.sendWebcam(deviceId: deviceId) { $0.sendConfig(config, context: $1) }
+        }
+        webcamCoordinator.onSendStop = { [weak self] deviceId, reason in
+            self?.sendWebcam(deviceId: deviceId) { $0.sendStop(reason, context: $1) }
+        }
+    }
+
+    func requestWebcam(deviceId: Data, request: WebcamRequest = WebcamRequest()) {
+        sendWebcam(deviceId: deviceId) { $0.sendRequest(request, context: $1) }
+    }
+
+    private func sendWebcam(
+        deviceId: Data,
+        action: @escaping (WebcamHandler, ControlDispatcher) -> Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let webcamHandler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.webcamMic
+                      ) as? WebcamHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if action(webcamHandler, dispatcher) {
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
             }
         }
     }
@@ -1007,6 +1121,48 @@ class NetworkServer {
         return snaps
     }
 
+    func transferSnapshots(forDeviceId deviceId: Data) -> [TransferSnapshot] {
+        var snaps: [TransferSnapshot] = []
+        onQueue {
+            for session in self.sessions.values where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let handler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.fileTransfer
+                      ) as? FileTransferHandler
+                else { continue }
+                snaps.append(contentsOf: handler.transferSnapshots())
+            }
+        }
+        return snaps
+    }
+
+    func offerFileURLsFromCastDrop(_ urls: [URL], toDeviceId deviceId: Data) -> String? {
+        var error: String?
+        onQueue {
+            guard let session = self.sessions.values.first(
+                where: { $0.deviceId == deviceId && $0.isReady && !$0.isPendingApproval }
+            ) else {
+                error = "Device disconnected"
+                let shortId = deviceId.prefix(4).map { String(format: "%02x", $0) }.joined()
+                DuetooLog.log("FileDrop cast drop rejected: device disconnected (\(shortId))")
+                return
+            }
+            guard self.fileTransferNegotiated(on: session) else {
+                error = "File Drop unavailable on this device"
+                DuetooLog.log("FileDrop cast drop rejected: capability not negotiated for \(session.deviceName)")
+                return
+            }
+            guard self.fileTransferSettings.isEnabled(deviceId: deviceId) else {
+                error = "File Drop is disabled for this device"
+                DuetooLog.log("FileDrop cast drop rejected: disabled for \(session.deviceName)")
+                return
+            }
+            DuetooLog.log("FileDrop cast drop offering \(urls.count) file(s) to \(session.deviceName)")
+            self.offerFilesOnQueue(urls, session: session)
+        }
+        return error
+    }
+
     /// Offer local file URLs to one device, or every capable device when `deviceId` is empty.
     func offerFileURLs(_ urls: [URL], toDeviceId deviceId: Data) {
         onQueue {
@@ -1147,6 +1303,7 @@ class NetworkServer {
             self.clipboardPoller?.sync()
             let deleted = self.trustLifecycle.forget(deviceId: deviceId)
             self.fileTransferSettings.forget(deviceId: deviceId)
+            AdbInputBridge.clearOptIn(for: deviceId)
             for (key, session) in self.sessions where session.deviceId == deviceId {
                 if let connection = self.connections[key] {
                     let out = session.disconnect(reason: .trustRevoked)
@@ -1192,6 +1349,72 @@ class NetworkServer {
             )
         }
         return rows
+    }
+
+    /// Produces an immutable Control Center snapshot in one async queue pass (zero main-thread sync hops).
+    func fetchHostSnapshot(
+        extendCapReached: Bool,
+        completion: @escaping @Sendable (HostSnapshot) -> Void
+    ) {
+        queue.async { [weak self] in
+            guard let self else {
+                completion(.empty)
+                return
+            }
+            var sessionInputs: [HostSnapshotSessionInput] = []
+            for session in self.sessions.values {
+                guard let deviceId = session.deviceId, session.state != .closed else {
+                    continue
+                }
+                let fileHandler = session.controlDispatcher?.capabilityHandler(
+                    id: ControlCapabilityId.fileTransfer
+                ) as? FileTransferHandler
+                sessionInputs.append(
+                    HostSnapshotSessionInput(
+                        deviceId: deviceId,
+                        deviceName: session.deviceName,
+                        remoteAddress: session.remoteAddress,
+                        transport: session.transport,
+                        permission: session.permission,
+                        isPendingApproval: session.isPendingApproval,
+                        isReady: session.isReady,
+                        displayMode: session.displayMode,
+                        fileTransferNegotiated: self.fileTransferNegotiated(on: session),
+                        hello: session.hello,
+                        latencyMs: session.controlDispatcher?.lastRttMs,
+                        transferSnapshots: fileHandler?.transferSnapshots() ?? []
+                    )
+                )
+            }
+            let settings = self.fileTransferSettings!
+            let snapshot = HostSnapshot.build(
+                sessions: sessionInputs,
+                trusted: self.trustedCache,
+                extendCapReached: extendCapReached,
+                isClipboardPaused: self.clipboardHub.paused,
+                pairingWindowRemaining: self.policy.windowSnapshot(
+                    now: self.monotonic()
+                ).remainingSeconds,
+                telemetryByDevice: self.deviceTelemetryCache,
+                filesEnabled: { settings.isEnabled(deviceId: $0) },
+                clipboardMode: { deviceId, record in
+                    if let attached = self.clipboardHub.devices[deviceId] {
+                        return attached.mode
+                    }
+                    if let record {
+                        return self.clipboardConsent.mode(for: deviceId, record: record)
+                    }
+                    return .off
+                },
+                notificationsEnabled: { deviceId, record in
+                    self.notificationPreferences.consent(for: deviceId, record: record) == .on
+                },
+                notificationPreview: { deviceId in
+                    self.notificationPreferences.previewMode(for: deviceId)
+                }
+            )
+            completion(snapshot)
+        }
     }
 
     private func wireFileConsentPrompter() {

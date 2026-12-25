@@ -40,13 +40,15 @@ final class ControlCenterStore: ObservableObject {
     weak var appDelegate: AppDelegate?
     private var refreshTimer: Timer?
     private var screenParamsObserver: NSObjectProtocol?
+    private var isRefreshInFlight = false
+    private var pendingRefresh = false
     var actionTimeouts: [QuickActionKey: Task<Void, Never>] = [:]
     static let permissionTimeoutSeconds: UInt64 = 20
 
     init(appDelegate: AppDelegate) {
         self.appDelegate = appDelegate
         self.viewState = ControlCenterPresenter.present(
-            Self.buildInput(appDelegate: appDelegate, selectedDeviceId: nil)
+            Self.buildInput(appDelegate: appDelegate, selectedDeviceId: nil, snapshot: .empty)
         )
         bindDeviceHubCallbacks()
         refresh()
@@ -90,60 +92,73 @@ final class ControlCenterStore: ObservableObject {
     func stopLiveUpdates() {
         refreshTimer?.invalidate()
         refreshTimer = nil
-        if let screenParamsObserver {
-            NotificationCenter.default.removeObserver(screenParamsObserver)
-            self.screenParamsObserver = nil
-        }
+        if let screenParamsObserver { NotificationCenter.default.removeObserver(screenParamsObserver) }
+        screenParamsObserver = nil
     }
 
     func refresh() {
-        guard let appDelegate else { return }
-        let server = appDelegate.networkServer
-        let rows = server?.deviceRows() ?? []
+        guard let appDelegate else {
+            isRefreshInFlight = false
+            pendingRefresh = false
+            return
+        }
+        if isRefreshInFlight {
+            pendingRefresh = true
+            return
+        }
+        guard let server = appDelegate.networkServer else {
+            isRefreshInFlight = false
+            pendingRefresh = false
+            apply(snapshot: .empty, appDelegate: appDelegate)
+            return
+        }
+        let extendCap = appDelegate.pipelineHub?.extendCapReached ?? false
+        isRefreshInFlight = true
+        pendingRefresh = false
+        server.fetchHostSnapshot(extendCapReached: extendCap) { [weak self] snapshot in
+            Task { @MainActor [weak self] in
+                self?.finishRefresh(with: snapshot)
+            }
+        }
+    }
+
+    private func finishRefresh(with snapshot: HostSnapshot) {
+        isRefreshInFlight = false
+        if let appDelegate {
+            apply(snapshot: snapshot, appDelegate: appDelegate)
+        }
+        if pendingRefresh {
+            pendingRefresh = false
+            refresh()
+        }
+    }
+
+    private func apply(snapshot: HostSnapshot, appDelegate: AppDelegate) {
+        let rows = snapshot.deviceRows
         deviceRows = rows
         isStreaming = appDelegate.isStreaming
         qualityPreset = appDelegate.qualityPreset
         activeCodec = appDelegate.streamCodec
         latencyProbeEnabled = appDelegate.latencyProbeEnabled
         autoStartDisplayOnConnect = appDelegate.autoStartDisplayOnConnect
-        clipboardPaused = server?.isClipboardPaused() ?? false
-        pairingWindowRemaining = server?.pairingWindowRemainingSeconds() ?? 0
+        clipboardPaused = snapshot.isClipboardPaused
+        pairingWindowRemaining = snapshot.pairingWindowRemaining
         localIPAddress = HostSupport.localIPAddress()
-        fileDropTargets = server?.fileDropTargets() ?? []
-        transferRows = TransferListPresenter.rows(from: server?.transferSnapshots() ?? [])
+        fileDropTargets = snapshot.fileDropTargets
+        transferRows = TransferListPresenter.rows(from: snapshot.transferSnapshots)
 
-        updateDeviceMaps(rows: rows, server: server)
-
-        let input = Self.buildInput(
-            appDelegate: appDelegate,
-            selectedDeviceId: selectedDeviceId,
-            rows: rows,
-            clipboardModes: clipboardModes,
-            notificationsEnabled: notificationsEnabled,
-            latencyMsByDevice: latencyMsByDevice
-        )
-        viewState = ControlCenterPresenter.present(input)
-    }
-
-    private func updateDeviceMaps(rows: [DeviceRow], server: NetworkServer?) {
-        var clipMap: [Data: ClipboardMode] = [:]
-        var notifMap: [Data: Bool] = [:]
-        var previewMap: [Data: NotificationPreviewMode] = [:]
+        clipboardModes = snapshot.clipboardModes
+        notificationsEnabled = snapshot.notificationsEnabled
+        notificationPreviews = snapshot.notificationPreviews
+        latencyMsByDevice = snapshot.latencyMsByDevice
         var telemetryMap = telemetryByDevice
-        var latencyMap: [Data: Int] = [:]
         var inferredMap = inferredFormFactorByDevice
         var helloDimsMap = helloDimensionsByDevice
         for row in rows {
-            clipMap[row.deviceId] = server?.clipboardMode(for: row.deviceId) ?? .off
-            notifMap[row.deviceId] = server?.isNotificationsEnabled(for: row.deviceId) ?? false
-            previewMap[row.deviceId] = server?.notificationPreviewMode(for: row.deviceId) ?? .always
-            if let telemetry = server?.deviceTelemetry(for: row.deviceId) {
+            if let telemetry = snapshot.telemetryByDevice[row.deviceId] {
                 telemetryMap[row.deviceId] = telemetry
             }
-            if let rtt = server?.latencyMs(for: row.deviceId) {
-                latencyMap[row.deviceId] = rtt
-            }
-            if let hello = server?.hello(for: row.deviceId) {
+            if let hello = snapshot.helloByDevice[row.deviceId] {
                 inferredMap[row.deviceId] = Self.inferFormFactor(name: row.name, hello: hello)
                 if hello.widthPx > 0, hello.heightPx > 0 {
                     helloDimsMap[row.deviceId] = (Int(hello.widthPx), Int(hello.heightPx))
@@ -152,14 +167,17 @@ final class ControlCenterStore: ObservableObject {
                 inferredMap[row.deviceId] = Self.inferFormFactor(name: row.name, hello: nil)
             }
         }
-        clipboardModes = clipMap
-        notificationsEnabled = notifMap
-        notificationPreviews = previewMap
         telemetryByDevice = telemetryMap
-        latencyMsByDevice = latencyMap
         inferredFormFactorByDevice = inferredMap
         helloDimensionsByDevice = helloDimsMap
-        updatePreviewMaps(rows: rows, server: server)
+        updatePreviewMaps(rows: rows, server: appDelegate.networkServer)
+
+        let input = Self.buildInput(
+            appDelegate: appDelegate,
+            selectedDeviceId: selectedDeviceId,
+            snapshot: snapshot
+        )
+        viewState = ControlCenterPresenter.present(input)
     }
 
     private func updatePreviewMaps(rows: [DeviceRow], server: NetworkServer?) {
@@ -252,11 +270,7 @@ final class ControlCenterStore: ObservableObject {
 
     func toggleStreaming() {
         guard let deviceId = viewState.activeDeviceId else {
-            if isStreaming {
-                appDelegate?.stopStreamingFromUI()
-            } else {
-                appDelegate?.startStreamingFromUI()
-            }
+            if isStreaming { appDelegate?.stopStreamingFromUI() } else { appDelegate?.startStreamingFromUI() }
             refresh()
             return
         }
@@ -289,19 +303,17 @@ final class ControlCenterStore: ObservableObject {
     }
 
     func revealDownloadedFile(name: String) {
-        guard let downloads = FileManager.default.urls(
-            for: .downloadsDirectory,
-            in: .userDomainMask
-        ).first else { return }
+        guard let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            return
+        }
         let folder = downloads.appendingPathComponent("Duetoo", isDirectory: true)
         let url = folder.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: url.path) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        } else {
+        guard FileManager.default.fileExists(atPath: url.path) else {
             NSWorkspace.shared.open(folder)
+            return
         }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
-
 }
 
 extension ControlCenterStore {
@@ -311,9 +323,7 @@ extension ControlCenterStore {
         originY: Int32,
         placement: DisplayArrangementGeometry.SavedPlacement?
     ) {
-        if let placement {
-            SavedDisplayPlacementStore.save(placement, for: deviceId)
-        }
+        if let placement { SavedDisplayPlacementStore.save(placement, for: deviceId) }
         if let displayID = appDelegate?.pipelineHub?.displayID(for: deviceId) {
             _ = appDelegate?.virtualDisplayManager?.moveDisplay(
                 displayID: displayID,
@@ -325,9 +335,7 @@ extension ControlCenterStore {
     }
 
     func displayBounds(for deviceId: Data) -> DisplayArrangementGeometry.Rect? {
-        guard let displayID = appDelegate?.pipelineHub?.displayID(for: deviceId),
-              displayID != 0
-        else { return nil }
+        guard let displayID = appDelegate?.pipelineHub?.displayID(for: deviceId), displayID != 0 else { return nil }
         let bounds = CGDisplayBounds(displayID)
         return DisplayArrangementGeometry.Rect(
             x: Double(bounds.origin.x),
@@ -338,48 +346,39 @@ extension ControlCenterStore {
     }
 
     func physicalAnchors() -> [DisplayArrangementGeometry.Anchor] {
-        var anchors: [DisplayArrangementGeometry.Anchor] = []
-        for screen in NSScreen.screens {
+        NSScreen.screens.compactMap { screen in
             guard let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
-                continue
+                return nil
             }
             let displayID = CGDirectDisplayID(num.uint32Value)
-            if DisplayIdentityPolicy.isDuetooVirtual(
+            let isVirtual = DisplayIdentityPolicy.isDuetooVirtual(
                 vendorID: CGDisplayVendorNumber(displayID),
                 productID: CGDisplayModelNumber(displayID)
-            ) {
-                continue
-            }
+            )
+            if isVirtual { return nil }
             let bounds = CGDisplayBounds(displayID)
-            anchors.append(
-                DisplayArrangementGeometry.Anchor(
-                    id: displayID,
-                    rect: DisplayArrangementGeometry.Rect(
-                        x: Double(bounds.origin.x),
-                        y: Double(bounds.origin.y),
-                        width: Double(bounds.size.width),
-                        height: Double(bounds.size.height)
-                    )
+            return DisplayArrangementGeometry.Anchor(
+                id: displayID,
+                rect: DisplayArrangementGeometry.Rect(
+                    x: Double(bounds.origin.x),
+                    y: Double(bounds.origin.y),
+                    width: Double(bounds.size.width),
+                    height: Double(bounds.size.height)
                 )
             )
         }
-        return anchors
     }
 
     static func buildInput(
         appDelegate: AppDelegate,
         selectedDeviceId: Data?,
-        rows: [DeviceRow]? = nil,
-        clipboardModes: [Data: ClipboardMode] = [:],
-        notificationsEnabled: [Data: Bool] = [:],
-        latencyMsByDevice: [Data: Int] = [:]
+        snapshot: HostSnapshot
     ) -> ControlCenterInput {
-        let server = appDelegate.networkServer
-        let resolvedRows = rows ?? server?.deviceRows() ?? []
+        let resolvedRows = snapshot.deviceRows
         var displaySpecs: [Data: DisplaySpec] = [:]
         var streamingDeviceIds: Set<Data> = []
         for row in resolvedRows where row.status == .connected {
-            if let hello = server?.hello(for: row.deviceId),
+            if let hello = snapshot.helloByDevice[row.deviceId],
                hello.widthPx > 0, hello.heightPx > 0 {
                 let fps = appDelegate.qualityPreset.fps
                 displaySpecs[row.deviceId] = DisplaySpec(
@@ -396,7 +395,7 @@ extension ControlCenterStore {
         let activeConnectedId = resolvedRows
             .first(where: { $0.status == .connected && $0.deviceId == selectedDeviceId })?.deviceId
             ?? resolvedRows.first(where: { $0.status == .connected })?.deviceId
-        let activeLatency = activeConnectedId.flatMap { latencyMsByDevice[$0] }
+        let activeLatency = activeConnectedId.flatMap { snapshot.latencyMsByDevice[$0] }
         let physical = currentPhysicalDisplays()
         return ControlCenterInput(
             hostName: Host.current().localizedName ?? "Mac",
@@ -411,8 +410,8 @@ extension ControlCenterStore {
             activeCodec: appDelegate.streamCodec,
             latencyProbeEnabled: appDelegate.latencyProbeEnabled,
             measuredLatencyMs: activeLatency,
-            clipboardModeByDevice: clipboardModes,
-            notificationsEnabledByDevice: notificationsEnabled,
+            clipboardModeByDevice: snapshot.clipboardModes,
+            notificationsEnabledByDevice: snapshot.notificationsEnabled,
             incomingRequestsPaused: appDelegate.isIncomingRequestsPaused
         )
     }

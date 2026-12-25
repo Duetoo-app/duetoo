@@ -70,6 +70,10 @@ class PackageMacAppTests(unittest.TestCase):
         _write(resources / "AppIcon.icns", b"icns-bytes")
         _write(resources / "MenuBarMarkTemplate.png", b"png-repo")
         _write(resources / "MenuBarMarkTemplate@2x.png", b"png-repo-2x")
+        _write(resources / "BrandLockup.png", b"png-lockup")
+        _write(resources / "BrandLockup@2x.png", b"png-lockup-2x")
+        _write(resources / "BrandMark.png", b"png-mark")
+        _write(resources / "BrandMark@2x.png", b"png-mark-2x")
 
     def tearDown(self) -> None:
         self._tmpdir.cleanup()

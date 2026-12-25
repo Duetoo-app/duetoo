@@ -20,10 +20,14 @@ class FileTransferReceiver(
     private val freeSpace: FreeSpaceProbe,
     private val prompter: ConsentPrompter,
     private val journal: JournalStore,
-    private val deviceLabel: String = "Device"
+    private val deviceLabel: String = "Device",
+    private val askBeforeSaving: () -> Boolean = { true }
 ) {
     /** Invoked when an async consent decision produces outbound control messages. */
     var onPromptOutbound: ((List<Outbound>) -> Unit)? = null
+
+    /** Invoked after a received file is hash-verified and published to storage. */
+    var onFilePublished: ((publishedName: String, mime: String) -> Unit)? = null
 
     data class Active(
         val offer: FileOffer,
@@ -167,7 +171,8 @@ class FileTransferReceiver(
             !batch.needsPrompt(deviceId, offer.batchId)
         val openBatchContinuation = batch.openBatch(deviceId, offer.batchId)?.accepted == true &&
             offer.batchIndex > 0
-        if (batchAlreadyAccepted || openBatchContinuation) {
+        if (batchAlreadyAccepted || openBatchContinuation || !askBeforeSaving()) {
+            batch.markAccepted(deviceId, offer.batchId, now)
             return acceptNow(entry, resumeOffset = 0, prefixHash = null, now)
         }
 
@@ -339,6 +344,7 @@ class FileTransferReceiver(
             journal.remove(current.offer.transferId)
             val streamId = current.streamId
             active = null
+            onFilePublished?.invoke(published, current.offer.mime)
             listOf(Outbound.Result(FileResult(0), streamId))
         } catch (_: Exception) {
             fail(current, FileTransferErrorCode.ioError, now)

@@ -184,13 +184,159 @@ class NotificationBridgeTest {
         assertFalse(bridge.canReadContent())
     }
 
+    @Test
+    fun concurrentBinderAndIoAccessDoesNotThrowOrDeadlock() {
+        val controlLock = Any()
+        val lockingSink = object : NotificationSink {
+            override fun send(message: ControlMessage): ControlSendResult {
+                synchronized(controlLock) {
+                    return ControlSendResult.Queued
+                }
+            }
+
+            override fun requestStream(): Long {
+                synchronized(controlLock) {
+                    return 1L
+                }
+            }
+        }
+        bridge.attachSink(deviceId, lockingSink)
+        bridge.onCapabilityEnabled(true, 0, 16_384)
+        bridge.updateAccess(ListenerAccessState.Active)
+        bridge.onChannelReady()
+        bridge.onSinkState(NotificationSinkState.ON, flags = 0x01)
+
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val threads = ArrayList<Thread>()
+        // Binder-like threads: post/remove/updateAccess/keyFor
+        repeat(3) { tid ->
+            threads += Thread {
+                try {
+                    repeat(200) { i ->
+                        val key = "0|com.example.chat|t$tid|$i"
+                        bridge.onPosted(chatSnap(key = key, postedAtMs = nowMs + i))
+                        bridge.keyFor(NotificationMessages.notifId(key))
+                        if (i % 3 == 0) bridge.onRemoved(key)
+                        if (i % 25 == 0) bridge.updateAccess(ListenerAccessState.Active)
+                    }
+                } catch (t: Throwable) {
+                    failures.add(t)
+                }
+            }
+        }
+        // IO-like threads calling into NotificationBridge while holding controlLock (AB/BA test)
+        repeat(2) { tid ->
+            threads += Thread {
+                try {
+                    repeat(150) { i ->
+                        synchronized(controlLock) {
+                            when ((i + tid) % 4) {
+                                0 -> bridge.onSinkState(NotificationSinkState.ON, flags = 0x01)
+                                1 -> bridge.flush(nowMs + i * 100L)
+                                2 -> bridge.onIconRequest(1, ByteArray(8))
+                                3 -> {
+                                    bridge.clearSink()
+                                    bridge.attachSink(deviceId, lockingSink)
+                                    bridge.onCapabilityEnabled(true, 0, 16_384)
+                                    bridge.updateAccess(ListenerAccessState.Active)
+                                    bridge.onChannelReady()
+                                    bridge.onSinkState(NotificationSinkState.ON, flags = 0)
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    failures.add(t)
+                }
+            }
+        }
+        threads.forEach { it.start() }
+        threads.forEach { it.join(10_000) }
+        assertTrue(
+            "threads should finish without deadlock",
+            threads.all { !it.isAlive }
+        )
+        assertTrue(
+            "unexpected concurrent failure: ${failures.firstOrNull()}",
+            failures.isEmpty()
+        )
+    }
+
+    @Test
+    fun iconRequest_cleansPendingOnThrow_andIgnoresStaleSinkGeneration() {
+        bridge.onSinkState(NotificationSinkState.ON, 0)
+        bridge.onPosted(chatSnap())
+        val appInfo = sink.messages.first { it.messageType == NotificationMessageType.APP_INFO }
+        val decoded = NotificationMessages.decodeAppInfo(appInfo.body)!!
+
+        // First call throws inside source.appIconPng — iconPending must be cleared so retry works.
+        val throwingSource = object : ActiveNotificationSource {
+            var shouldThrow = true
+            override fun activeEligible(
+                gate: ForwardGate,
+                settings: NotificationHostSettings
+            ): List<NotificationSnapshot> = emptyList()
+
+            override fun appLabel(packageName: String): String = "Chat"
+
+            override fun appIconPng(packageName: String): ByteArray {
+                if (shouldThrow) error("boom")
+                return source.appIconPng(packageName)
+            }
+        }
+        bridge.setActiveSource(throwingSource)
+        try {
+            bridge.onIconRequest(decoded.appId, decoded.iconHash)
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+        throwingSource.shouldThrow = false
+        sink.messages.clear()
+        assertTrue(bridge.onIconRequest(decoded.appId, decoded.iconHash))
+
+        // Simulate sink swap mid-flight: stale send completes after clearSink + attachSink.
+        val newSink = RecordingSink()
+        val swapSink = object : NotificationSink {
+            override fun send(message: ControlMessage): ControlSendResult {
+                if (message.messageType == NotificationMessageType.ICON_DATA) {
+                    bridge.clearSink()
+                    bridge.attachSink(deviceId, newSink)
+                    bridge.onCapabilityEnabled(true, 0, 16_384)
+                    bridge.updateAccess(ListenerAccessState.Active)
+                    bridge.onChannelReady()
+                    bridge.onSinkState(NotificationSinkState.ON, 0)
+                }
+                return ControlSendResult.Queued
+            }
+
+            override fun requestStream(): Long = 9L
+        }
+        bridge.clearSink()
+        bridge.attachSink(deviceId, swapSink)
+        bridge.onCapabilityEnabled(true, 0, 16_384)
+        bridge.updateAccess(ListenerAccessState.Active)
+        bridge.onChannelReady()
+        bridge.onSinkState(NotificationSinkState.ON, 0)
+        bridge.onPosted(chatSnap(key = "swap-1", title = "Before swap"))
+        // Trigger ICON_DATA on swapSink; inside send(), bridge swaps to newSink before returning Queued.
+        assertTrue(bridge.onIconRequest(decoded.appId, decoded.iconHash))
+        // New sink should be unaffected by the stale in-flight icon completion.
+        bridge.onPosted(chatSnap(key = "swap-2", title = "After swap"))
+        val swapApp = NotificationMessages.decodeAppInfo(
+            newSink.messages.first { it.messageType == NotificationMessageType.APP_INFO }.body
+        )!!
+        newSink.messages.clear()
+        assertTrue(bridge.onIconRequest(swapApp.appId, swapApp.iconHash))
+    }
+
     private fun chatSnap(
         key: String = "0|com.example.chat|tag|1",
-        postedAtMs: Long = nowMs
+        postedAtMs: Long = nowMs,
+        title: String = "Hi"
     ) = NotificationSnapshot(
         key = key,
         packageName = "com.example.chat",
-        title = "Hi",
+        title = title,
         text = "Yo",
         category = NotificationAndroidCategory.MESSAGE,
         postedAtMs = postedAtMs

@@ -223,6 +223,9 @@ struct DevicesView: View {
     private func heroOverflowMenu(for row: DeviceRow) -> some View {
         Menu {
             if row.status == .connected {
+                Button("Use as Webcam") {
+                    store.requestWebcam(for: row.deviceId)
+                }
                 Button("Request Notification Access") {
                     store.triggerQuickAction(.notifications, for: row.deviceId)
                 }
@@ -246,15 +249,11 @@ struct DevicesView: View {
 
             if row.status == .connected {
                 Divider()
-                Button("Disconnect") {
-                    store.performDeviceAction(.disconnect, for: row.deviceId)
-                }
+                Button("Disconnect") { performDeferred(.disconnect, for: row.deviceId) }
             }
 
             Divider()
-            Button("Forget Device", role: .destructive) {
-                store.performDeviceAction(.forget, for: row.deviceId)
-            }
+            Button("Forget Device", role: .destructive) { performDeferred(.forget, for: row.deviceId) }
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
@@ -272,6 +271,12 @@ struct DevicesView: View {
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
         .fixedSize()
+    }
+
+    private func performDeferred(_ action: DeviceRowAction, for deviceId: Data) {
+        DispatchQueue.main.async {
+            store.performDeviceAction(action, for: deviceId)
+        }
     }
 
     // MARK: - Helpers

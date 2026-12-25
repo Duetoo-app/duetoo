@@ -29,8 +29,8 @@ struct ControlCenterSidebar: View {
                 Color.clear.frame(height: 44)
 
                 brandHeader
-                    .padding(.horizontal, 18)
-                    .padding(.bottom, 26)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 16)
 
                 VStack(spacing: 4) {
                     ForEach(ControlCenterTab.allCases) { tab in
@@ -63,24 +63,23 @@ struct ControlCenterSidebar: View {
     }
 
     private var brandHeader: some View {
-        HStack(spacing: 10) {
-            if let mark = BrandAssets.loadMark() {
-                Image(nsImage: mark)
-                    .renderingMode(.template)
+        Group {
+            if let lockup = BrandAssets.loadLockup() {
+                Image(nsImage: lockup)
                     .resizable()
+                    .interpolation(.high)
                     .scaledToFit()
-                    .frame(width: 28, height: 22)
-                    .foregroundStyle(BrandTheme.copperGradient)
-            } else {
-                Image(systemName: "rectangle.connected.to.line.below")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(BrandTheme.copperGradient)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 58)
+                    .accessibilityLabel("Duetoo")
+            } else if let mark = BrandAssets.loadMark() {
+                Image(nsImage: mark)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 42, height: 28)
+                    .accessibilityLabel("Duetoo")
             }
-
-            Text("duetoo")
-                .font(.system(size: 22, weight: .semibold, design: .rounded))
-                .tracking(-0.4)
-                .foregroundStyle(BrandTheme.copperGradient)
         }
     }
 

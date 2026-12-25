@@ -1,0 +1,132 @@
+{
+  "version": 1,
+  "capabilityId": 52,
+  "messages": [
+    {
+      "name": "pen-hover-enter",
+      "hex": "010000340001000000000000008000400000000000000003e8",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0000008000400000000000000003e8",
+      "expected": {
+        "action": 0,
+        "toolType": 0,
+        "buttons": 0,
+        "normX": 32768,
+        "normY": 16384,
+        "pressure": 0,
+        "tiltX": 0,
+        "tiltY": 0,
+        "timestampMs": 1000
+      }
+    },
+    {
+      "name": "pen-down-pressure-tilt",
+      "hex": "010000340001000000000300004000c000800019f1000007d0",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0300004000c000800019f1000007d0",
+      "expected": {
+        "action": 3,
+        "toolType": 0,
+        "buttons": 0,
+        "normX": 16384,
+        "normY": 49152,
+        "pressure": 32768,
+        "tiltX": 25,
+        "tiltY": -15,
+        "timestampMs": 2000
+      }
+    },
+    {
+      "name": "pen-move-negative-tilt-barrel",
+      "hex": "01000034000100000000040001ffff0000ffffa65a01020304",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "040001ffff0000ffffa65a01020304",
+      "expected": {
+        "action": 4,
+        "toolType": 0,
+        "buttons": 1,
+        "normX": 65535,
+        "normY": 0,
+        "pressure": 65535,
+        "tiltX": -90,
+        "tiltY": 90,
+        "timestampMs": 16909060
+      }
+    },
+    {
+      "name": "pen-eraser-down",
+      "hex": "0100003400010000000003010227104e20afc8f60a00001388",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "03010227104e20afc8f60a00001388",
+      "expected": {
+        "action": 3,
+        "toolType": 1,
+        "buttons": 2,
+        "normX": 10000,
+        "normY": 20000,
+        "pressure": 45000,
+        "tiltX": -10,
+        "tiltY": 10,
+        "timestampMs": 5000
+      }
+    },
+    {
+      "name": "pen-up",
+      "hex": "0100003400010000000005000027104e2000000000000013ec",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "05000027104e2000000000000013ec",
+      "expected": {
+        "action": 5,
+        "toolType": 0,
+        "buttons": 0,
+        "normX": 10000,
+        "normY": 20000,
+        "pressure": 0,
+        "tiltX": 0,
+        "tiltY": 0,
+        "timestampMs": 5100
+      }
+    },
+    {
+      "name": "pen-config-palm-rejection",
+      "hex": "010000340002000000000101",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "0101",
+      "expected": {
+        "enabled": true,
+        "palmRejection": true
+      }
+    },
+    {
+      "name": "pen-config-disabled",
+      "hex": "010000340002000000000000",
+      "flags": 0,
+      "capabilityId": 52,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "0000",
+      "expected": {
+        "enabled": false,
+        "palmRejection": false
+      }
+    }
+  ]
+}

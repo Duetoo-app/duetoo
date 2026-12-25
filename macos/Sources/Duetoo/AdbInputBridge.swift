@@ -7,12 +7,13 @@ final class AdbInputBridge {
     private let pollQueue = DispatchQueue(label: "com.dutoo.adb-input-poll")
     private let execQueue = DispatchQueue(label: "com.dutoo.adb-input-exec")
     private var timer: DispatchSourceTimer?
-    private var lastSerial: String?
+    private var lastDevices: [AdbDeviceDescriptor] = []
+    private var modelCache: [String: String] = [:]
     private var downNorm: (x: UInt16, y: UInt16)?
     private var downTimeMs: UInt32 = 0
     private var lastScrollTimeMs: UInt32 = 0
 
-    var onSerialChanged: ((String?) -> Void)?
+    var onAttachedDevicesChanged: (([AdbDeviceDescriptor]) -> Void)?
 
     func startMonitoring() {
         pollQueue.async { [weak self] in
@@ -31,7 +32,8 @@ final class AdbInputBridge {
         pollQueue.async { [weak self] in
             self?.timer?.cancel()
             self?.timer = nil
-            self?.lastSerial = nil
+            self?.modelCache.removeAll()
+            self?.publishDevices([])
         }
         execQueue.async { [weak self] in
             self?.downNorm = nil
@@ -39,11 +41,15 @@ final class AdbInputBridge {
     }
 
     func isOptedIn(for deviceId: Data) -> Bool {
-        UserDefaults.standard.bool(forKey: optInKey(deviceId))
+        UserDefaults.standard.bool(forKey: Self.optInKey(deviceId))
     }
 
     func setOptedIn(_ enabled: Bool, for deviceId: Data) {
-        UserDefaults.standard.set(enabled, forKey: optInKey(deviceId))
+        UserDefaults.standard.set(enabled, forKey: Self.optInKey(deviceId))
+    }
+
+    static func clearOptIn(for deviceId: Data) {
+        UserDefaults.standard.removeObject(forKey: optInKey(deviceId))
     }
 
     func sendPointer(
@@ -93,17 +99,30 @@ final class AdbInputBridge {
         downNorm = nil
         let dx = abs(Int(event.normX) - Int(start.x))
         let dy = abs(Int(event.normY) - Int(start.y))
+        let duration = Int(event.timestampMs &- downTimeMs)
         let args: [String]
         if dx < 600 && dy < 600 {
-            args = AdbInputCommandBuilder.tap(
-                serial: serial,
-                normX: event.normX,
-                normY: event.normY,
-                screenWidth: screenWidth,
-                screenHeight: screenHeight
-            )
+            if duration >= 450 {
+                args = AdbInputCommandBuilder.swipe(
+                    serial: serial,
+                    fromNormX: start.x,
+                    fromNormY: start.y,
+                    toNormX: start.x,
+                    toNormY: start.y,
+                    durationMs: max(450, min(2000, duration)),
+                    screenWidth: screenWidth,
+                    screenHeight: screenHeight
+                )
+            } else {
+                args = AdbInputCommandBuilder.tap(
+                    serial: serial,
+                    normX: event.normX,
+                    normY: event.normY,
+                    screenWidth: screenWidth,
+                    screenHeight: screenHeight
+                )
+            }
         } else {
-            let duration = Int(event.timestampMs &- downTimeMs)
             args = AdbInputCommandBuilder.swipe(
                 serial: serial,
                 fromNormX: start.x,
@@ -166,23 +185,39 @@ final class AdbInputBridge {
 
     private func pollOnce() {
         guard let adbPath = Self.resolveAdbPath() else {
-            publishSerial(nil)
+            publishDevices([])
             return
         }
         let stdout = Self.runCapturing(adbPath: adbPath, arguments: AdbReversePlanner.devicesArguments())
         let serials = AdbReversePlanner.parseSerials(devicesOutput: stdout)
-        publishSerial(serials.first)
+        let activeSet = Set(serials)
+        modelCache = modelCache.filter { activeSet.contains($0.key) }
+        let devices: [AdbDeviceDescriptor] = serials.map { serial in
+            let model: String
+            if let cached = modelCache[serial] {
+                model = cached
+            } else {
+                let raw = Self.runCapturing(
+                    adbPath: adbPath,
+                    arguments: ["-s", serial, "shell", "getprop", "ro.product.model"]
+                ).trimmingCharacters(in: .whitespacesAndNewlines)
+                modelCache[serial] = raw
+                model = raw
+            }
+            return AdbDeviceDescriptor(serial: serial, model: model)
+        }
+        publishDevices(devices)
     }
 
-    private func publishSerial(_ serial: String?) {
-        if serial == lastSerial { return }
-        lastSerial = serial
+    private func publishDevices(_ devices: [AdbDeviceDescriptor]) {
+        if devices == lastDevices { return }
+        lastDevices = devices
         DispatchQueue.main.async { [weak self] in
-            self?.onSerialChanged?(serial)
+            self?.onAttachedDevicesChanged?(devices)
         }
     }
 
-    private func optInKey(_ deviceId: Data) -> String {
+    private static func optInKey(_ deviceId: Data) -> String {
         let hex = deviceId.map { String(format: "%02x", $0) }.joined()
         return "duetoo.enhancedControl.\(hex)"
     }
