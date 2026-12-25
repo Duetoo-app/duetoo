@@ -134,7 +134,8 @@ object ReverseCastInputControl {
         )
         activeHandler = handler
         pushState()
-        return PenStylusControl.augment(handlers + handler, registry)
+        val withSharedKm = com.dutoo.dutoo.sharedkm.SharedKmControl.augment(handlers + handler, registry)
+        return PenStylusControl.augment(withSharedKm, registry)
     }
 
     private fun onActiveHostChanged(hostId: ByteArray?) {

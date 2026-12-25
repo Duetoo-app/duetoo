@@ -233,6 +233,7 @@ class DisplayActivity : AppCompatActivity() {
         hideSystemUI()
         setContentView(R.layout.activity_display)
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.ensureInitialized(this)
 
         host = intent.getStringExtra(EXTRA_HOST)
             ?: intent.getStringExtra("host")
@@ -257,6 +258,7 @@ class DisplayActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         DeviceHubControl.pushTelemetryNow()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(streamConfigured)
     }
 
     override fun onStart() {
@@ -267,6 +269,7 @@ class DisplayActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         DeviceHubControl.pushTelemetryNow()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(streamConfigured)
         if (pendingCastAfterAccessibility &&
             com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()
         ) {
@@ -1091,6 +1094,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
         detachObserver()
     }
 
@@ -1113,6 +1117,7 @@ class DisplayActivity : AppCompatActivity() {
         }
         AndroidFileTransferBootstrap.detachActivity(this)
         if (isFinishing) {
+            com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
             AndroidFileTransferBootstrap.stop()
         }
     }

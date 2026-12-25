@@ -12,6 +12,7 @@ object ControlCapabilityId {
     const val NOTIFICATIONS = 0x0020
     const val REVERSE_CAST = 0x0030
     const val REVERSE_CAST_INPUT = 0x0031
+    const val SHARED_KM = 0x0032
     const val PEN_STYLUS = 0x0034
     const val DEVICE_HUB = 0x0040
     const val DEBUG_SINK = 0xFF01

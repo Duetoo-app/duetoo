@@ -101,4 +101,10 @@
     <string name="cast_notification_action_stop">Stop</string>
     <string name="cast_notification_action_pause">Pause</string>
     <string name="cast_notification_action_resume">Resume</string>
+    <string name="shared_km_title">Shared keyboard &amp; mouse</string>
+    <string name="shared_km_subtitle">Move your host cursor across the screen edge onto this device</string>
+    <string name="shared_km_notification_channel">Shared keyboard &amp; mouse</string>
+    <string name="shared_km_notification_title">Shared keyboard &amp; mouse active</string>
+    <string name="shared_km_notification_text">Connected to your host computer. Tap Disconnect to stop.</string>
+    <string name="shared_km_notification_disconnect">Disconnect</string>
 </resources>
