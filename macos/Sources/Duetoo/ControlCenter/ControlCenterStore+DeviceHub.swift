@@ -64,6 +64,10 @@ extension ControlCenterStore {
         quickActionStates[QuickActionKey(deviceId: deviceId, feature: feature)] ?? .idle
     }
 
+    func requestWebcam(for deviceId: Data) {
+        appDelegate?.networkServer?.requestWebcam(deviceId: deviceId)
+    }
+
     /// Mac-initiated feature launch with on-demand Android permission handshake.
     func triggerQuickAction(_ feature: DeviceHubFeature, for deviceId: Data) {
         guard let server = appDelegate?.networkServer else { return }

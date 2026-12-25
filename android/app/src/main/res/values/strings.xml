@@ -107,4 +107,14 @@
     <string name="shared_km_notification_title">Shared keyboard &amp; mouse active</string>
     <string name="shared_km_notification_text">Connected to your host computer. Tap Disconnect to stop.</string>
     <string name="shared_km_notification_disconnect">Disconnect</string>
+    <string name="webcam_notification_channel">Webcam streaming</string>
+    <string name="webcam_notification_title">Using camera for host computer</string>
+    <string name="webcam_notification_text">Streaming live camera feed. Tap Stop to end.</string>
+    <string name="webcam_notification_flip">Flip</string>
+    <string name="webcam_notification_stop">Stop</string>
+    <string name="webcam_consent_title">Allow camera access?</string>
+    <string name="webcam_consent_message">Your paired host computer wants to use this device\'s camera as a webcam.</string>
+    <string name="webcam_allow_once">Allow once</string>
+    <string name="webcam_always_allow">Always allow</string>
+    <string name="webcam_decline">Decline</string>
 </resources>
