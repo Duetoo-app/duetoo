@@ -233,6 +233,7 @@ class DisplayActivity : AppCompatActivity() {
         hideSystemUI()
         setContentView(R.layout.activity_display)
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.ensureInitialized(this)
 
         host = intent.getStringExtra(EXTRA_HOST)
             ?: intent.getStringExtra("host")
@@ -257,6 +258,7 @@ class DisplayActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         DeviceHubControl.pushTelemetryNow()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(streamConfigured)
     }
 
     override fun onStart() {
@@ -267,6 +269,7 @@ class DisplayActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         DeviceHubControl.pushTelemetryNow()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(streamConfigured)
         if (pendingCastAfterAccessibility &&
             com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()
         ) {
@@ -502,6 +505,9 @@ class DisplayActivity : AppCompatActivity() {
         root.setOnTouchListener { _, event ->
             handleTouch(event)
             true
+        }
+        root.setOnGenericMotionListener { _, event ->
+            handleStylusHover(event)
         }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (videoWidth > 0) applyFit()
@@ -941,6 +947,21 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleStylusHover(event: MotionEvent): Boolean {
+        if (viewOnly || !PenStylusControl.isStylusEvent(event)) return false
+        val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return false
+        return PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+    }
+
+    private fun handleStylusOrPalmRejection(event: MotionEvent): Boolean {
+        if (PenStylusControl.isStylusEvent(event)) {
+            val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return true
+            val sent = PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+            return sent || PenStylusControl.activeHandler?.negotiated != null
+        }
+        return PenStylusControl.shouldSuppressFingerTouch(event.eventTime)
+    }
+
     private fun handleTouch(event: MotionEvent) {
         if (event.pointerCount >= 3 && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             toggleOverlay()
@@ -952,6 +973,7 @@ class DisplayActivity : AppCompatActivity() {
             }
             return
         }
+        if (handleStylusOrPalmRejection(event)) return
         val action = gestureAction(event.actionMasked) ?: return
         dispatchGesture(event, action)
     }
@@ -1072,6 +1094,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
         detachObserver()
     }
 
@@ -1094,6 +1117,7 @@ class DisplayActivity : AppCompatActivity() {
         }
         AndroidFileTransferBootstrap.detachActivity(this)
         if (isFinishing) {
+            com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
             AndroidFileTransferBootstrap.stop()
         }
     }

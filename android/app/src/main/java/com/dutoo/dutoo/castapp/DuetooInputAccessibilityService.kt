@@ -18,6 +18,14 @@ import com.dutoo.dutoo.protocol.ReverseCastKeyAction
 import com.dutoo.dutoo.protocol.ReverseCastLogicalKey
 import com.dutoo.dutoo.protocol.ReverseCastNavActionType
 import com.dutoo.dutoo.protocol.ReverseCastPointerAction
+import com.dutoo.dutoo.protocol.SharedKmEdge
+import com.dutoo.dutoo.protocol.SharedKmEnter
+import com.dutoo.dutoo.protocol.SharedKmLeave
+import com.dutoo.dutoo.protocol.SharedKmPointerAction
+import com.dutoo.dutoo.protocol.SharedKmPointerEvent
+import com.dutoo.dutoo.protocol.SharedKmReceiver
+import com.dutoo.dutoo.sharedkm.SharedKmControl
+import com.dutoo.dutoo.sharedkm.SharedKmCursorOverlay
 import kotlin.math.hypot
 
 /**
@@ -27,8 +35,12 @@ import kotlin.math.hypot
  * content, accessibility nodes, passwords, or clipboard. Only dispatches touch
  * gestures and global navigation actions while a Spec 024 reverse-cast session is live.
  */
-class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInputInjector {
+class DuetooInputAccessibilityService :
+    AccessibilityService(),
+    ReverseCastInputInjector,
+    SharedKmReceiver {
     private val mainHandler = Handler(Looper.getMainLooper())
+    private var cursorOverlay: SharedKmCursorOverlay? = null
     private var activeStroke: GestureDescription.StrokeDescription? = null
     private var strokeInFlight: Boolean = false
     private var pendingMove: Pair<Float, Float>? = null
@@ -69,18 +81,24 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        cursorOverlay = SharedKmCursorOverlay(this)
         ReverseCastInputControl.onAccessibilityConnected(this)
+        SharedKmControl.onAccessibilityConnected(this)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         onCancelAll()
+        mainHandler.post { cursorOverlay?.hide() }
         ReverseCastInputControl.onAccessibilityDisconnected()
+        SharedKmControl.onAccessibilityDisconnected()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         onCancelAll()
+        cursorOverlay?.hide()
         ReverseCastInputControl.onAccessibilityDisconnected()
+        SharedKmControl.onAccessibilityDisconnected()
         super.onDestroy()
     }
 
@@ -92,6 +110,55 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
 
     override fun onPointer(event: CastPointerEvent) {
         mainHandler.post { handlePointerOnMain(event) }
+    }
+
+    override fun onEnter(enter: SharedKmEnter) {
+        mainHandler.post {
+            val (normX, normY) = when (enter.edge) {
+                SharedKmEdge.RIGHT -> 0 to enter.entryNorm
+                SharedKmEdge.LEFT -> 65_535 to enter.entryNorm
+                SharedKmEdge.TOP -> enter.entryNorm to 65_535
+                SharedKmEdge.BOTTOM -> enter.entryNorm to 0
+            }
+            val (px, py) = toDisplayPixels(normX, normY)
+            if (enter.cursorVisible) {
+                cursorOverlay?.showAt(px, py)
+            }
+        }
+    }
+
+    override fun onLeave(leave: SharedKmLeave) {
+        mainHandler.post {
+            mainHandler.removeCallbacks(strokeWatchdog)
+            finishActiveStroke(lastX, lastY)
+            cursorOverlay?.setPressed(false)
+            cursorOverlay?.hide()
+        }
+    }
+
+    override fun onPointer(event: SharedKmPointerEvent) {
+        mainHandler.post {
+            val (px, py) = toDisplayPixels(event.normX, event.normY)
+            cursorOverlay?.showAt(px, py)
+            when (event.action) {
+                SharedKmPointerAction.MOVE -> if (activeStroke != null) continueStrokeTo(px, py)
+                SharedKmPointerAction.DOWN -> {
+                    cursorOverlay?.setPressed(true)
+                    beginStroke(px, py)
+                }
+                SharedKmPointerAction.UP -> {
+                    cursorOverlay?.setPressed(false)
+                    finishActiveStroke(px, py)
+                }
+                SharedKmPointerAction.CANCEL -> {
+                    cursorOverlay?.setPressed(false)
+                    mainHandler.removeCallbacks(strokeWatchdog)
+                    finishActiveStroke(lastX, lastY)
+                }
+                SharedKmPointerAction.SCROLL -> dispatchScroll(px, py, event.deltaX, event.deltaY)
+                SharedKmPointerAction.RIGHT_CLICK -> performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+        }
     }
 
     override fun onKey(event: CastKeyEvent) {
@@ -106,6 +173,8 @@ class DuetooInputAccessibilityService : AccessibilityService(), ReverseCastInput
         mainHandler.post {
             mainHandler.removeCallbacks(strokeWatchdog)
             finishActiveStroke(lastX, lastY)
+            cursorOverlay?.setPressed(false)
+            cursorOverlay?.hide()
         }
     }
 

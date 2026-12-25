@@ -29,9 +29,10 @@
         </intent>
     </queries>
 
-    <!-- Spec 024 reverse cast & Spec 027 webcam foreground services -->
+    <!-- Spec 024 reverse cast, Spec 026 shared KM & Spec 027 webcam foreground services -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
@@ -103,6 +104,12 @@
             android:name=".castapp.ScreenCastService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+
+        <!-- Spec 026: persistent companion notification while Shared KM is active -->
+        <service
+            android:name=".sharedkm.SharedKmForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
 
         <!-- Spec 027: Android camera as webcam foreground service -->
         <service

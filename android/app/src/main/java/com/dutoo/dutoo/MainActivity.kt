@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
 
         initViews()
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.ensureInitialized(this)
         WebcamControl.ensureInitialized(this)
         WebcamControl.uiPrompter = webcamPrompter
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
@@ -202,6 +203,24 @@ class MainActivity : AppCompatActivity() {
         askBeforeSavingSwitch.isChecked = PrefsFileTransferReceiveSettings.askBeforeSaving(this)
         askBeforeSavingSwitch.setOnCheckedChangeListener { _, isChecked ->
             PrefsFileTransferReceiveSettings.setAskBeforeSaving(this, isChecked)
+        }
+
+        val sharedKmSwitch = findViewById<MaterialSwitch>(R.id.sharedKmSwitch)
+        sharedKmSwitch.isChecked = com.dutoo.dutoo.sharedkm.SharedKmControl.isGlobalEnabled(this)
+        sharedKmSwitch.setOnCheckedChangeListener { _, isChecked ->
+            com.dutoo.dutoo.sharedkm.SharedKmControl.setGlobalEnabled(this, isChecked)
+            if (isChecked && !com.dutoo.dutoo.sharedkm.SharedKmControl.isAccessibilityConnected()) {
+                AlertDialog.Builder(this)
+                    .setTitle(R.string.cast_control_prompt_title)
+                    .setMessage(R.string.cast_control_prompt_message)
+                    .setPositiveButton(R.string.cast_control_open_settings) { _, _ ->
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        )
+                    }
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show()
+            }
         }
     }
 
