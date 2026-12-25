@@ -503,6 +503,9 @@ class DisplayActivity : AppCompatActivity() {
             handleTouch(event)
             true
         }
+        root.setOnGenericMotionListener { _, event ->
+            handleStylusHover(event)
+        }
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (videoWidth > 0) applyFit()
         }
@@ -941,6 +944,20 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
 
+    private fun handleStylusHover(event: MotionEvent): Boolean {
+        if (viewOnly || !PenStylusControl.isStylusEvent(event)) return false
+        val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return false
+        return PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+    }
+
+    private fun handleStylusOrPalmRejection(event: MotionEvent): Boolean {
+        if (PenStylusControl.isStylusEvent(event)) {
+            val p0 = VideoLayout.normalized(event.x, event.y, fitted) ?: return true
+            return PenStylusControl.handleStylusMotion(event, p0.first, p0.second)
+        }
+        return PenStylusControl.shouldSuppressFingerTouch(event.eventTime)
+    }
+
     private fun handleTouch(event: MotionEvent) {
         if (event.pointerCount >= 3 && event.actionMasked == MotionEvent.ACTION_POINTER_DOWN) {
             toggleOverlay()
@@ -952,6 +969,7 @@ class DisplayActivity : AppCompatActivity() {
             }
             return
         }
+        if (handleStylusOrPalmRejection(event)) return
         val action = gestureAction(event.actionMasked) ?: return
         dispatchGesture(event, action)
     }
