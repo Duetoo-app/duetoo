@@ -3,6 +3,7 @@ package com.dutoo.dutoo.castapp
 import android.content.Context
 import com.dutoo.dutoo.AppHostTrust
 import com.dutoo.dutoo.HostTrustEvent
+import com.dutoo.dutoo.PenStylusControl
 import com.dutoo.dutoo.protocol.CastKeyEvent
 import com.dutoo.dutoo.protocol.CastNavAction
 import com.dutoo.dutoo.protocol.CastPointerEvent
@@ -133,7 +134,7 @@ object ReverseCastInputControl {
         )
         activeHandler = handler
         pushState()
-        return handlers + handler
+        return PenStylusControl.augment(handlers + handler, registry)
     }
 
     private fun onActiveHostChanged(hostId: ByteArray?) {
