@@ -12,6 +12,7 @@ object ControlCapabilityId {
     const val NOTIFICATIONS = 0x0020
     const val REVERSE_CAST = 0x0030
     const val REVERSE_CAST_INPUT = 0x0031
+    const val WEBCAM_MIC = 0x0033
     const val DEVICE_HUB = 0x0040
     const val DEBUG_SINK = 0xFF01
 }

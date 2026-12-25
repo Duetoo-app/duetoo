@@ -70,6 +70,7 @@ class NetworkServer {
     private var identity: HostIdentity
     private(set) var keychainAvailable: Bool
     private var tickTimer: DispatchSourceTimer?
+    let webcamCoordinator = WebcamCoordinator()
     /// In-memory trusted list for menu/deviceRows — never hits Keychain on the 1 Hz path.
     private var trustedCache: [TrustRecord] = []
     /// Latest hardware telemetry received from each device via Device Hub (`0x0040`).
@@ -264,7 +265,9 @@ class NetworkServer {
         )
         ReverseCastHandler.registerPolicy(in: controlRegistry)
         ReverseCastInputHandler.registerPolicy(in: controlRegistry)
+        WebcamHandler.registerPolicy(in: controlRegistry)
         DeviceHubHandler.registerPolicy(in: controlRegistry)
+        wireWebcamCoordinator()
         reverseCastCoordinator.onPointerEvent = { [weak self] deviceId, event in
             self?.sendReverseCastInput(deviceId: deviceId) { handler, dispatcher in
                 handler.sendPointer(event, context: dispatcher)
@@ -339,6 +342,12 @@ class NetworkServer {
         let reverseInput = ReverseCastInputHandler { [weak self] deviceId, state in
             self?.reverseCastCoordinator.updateControlState(state, for: deviceId)
         }
+        let webcam = WebcamHandler { [weak self] deviceId, effects in
+            guard let self else { return }
+            let label = self.trustedCache.first { $0.deviceId == deviceId }?.name ?? "Device"
+            self.webcamCoordinator.setDeviceName(label, for: deviceId)
+            self.webcamCoordinator.handleEffects(deviceId: deviceId, effects: effects)
+        }
         let deviceHub = DeviceHubHandler(
             onTelemetry: { [weak self] deviceId, telemetry in
                 guard let self else { return }
@@ -363,6 +372,7 @@ class NetworkServer {
             fileHandler,
             reverse,
             reverseInput,
+            webcam,
             deviceHub
         ]
         if let notificationHandler {
@@ -426,6 +436,40 @@ class NetworkServer {
                 }
                 let out = session.flushControl()
                 self.applyOutput(out, key: key, connection: connection)
+            }
+        }
+    }
+
+    private func wireWebcamCoordinator() {
+        webcamCoordinator.onSendConfig = { [weak self] deviceId, config in
+            self?.sendWebcam(deviceId: deviceId) { $0.sendConfig(config, context: $1) }
+        }
+        webcamCoordinator.onSendStop = { [weak self] deviceId, reason in
+            self?.sendWebcam(deviceId: deviceId) { $0.sendStop(reason, context: $1) }
+        }
+    }
+
+    func requestWebcam(deviceId: Data, request: WebcamRequest = WebcamRequest()) {
+        sendWebcam(deviceId: deviceId) { $0.sendRequest(request, context: $1) }
+    }
+
+    private func sendWebcam(
+        deviceId: Data,
+        action: @escaping (WebcamHandler, ControlDispatcher) -> Bool
+    ) {
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (key, session) in self.sessions where session.deviceId == deviceId {
+                guard let dispatcher = session.controlDispatcher,
+                      let webcamHandler = dispatcher.capabilityHandler(
+                        id: ControlCapabilityId.webcamMic
+                      ) as? WebcamHandler,
+                      let connection = self.connections[key]
+                else { continue }
+                if action(webcamHandler, dispatcher) {
+                    let out = session.flushControl()
+                    self.applyOutput(out, key: key, connection: connection)
+                }
             }
         }
     }

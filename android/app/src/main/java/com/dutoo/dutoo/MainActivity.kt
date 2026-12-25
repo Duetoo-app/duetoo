@@ -93,6 +93,7 @@ class MainActivity : AppCompatActivity() {
 
         initViews()
         com.dutoo.dutoo.castapp.ReverseCastInputControl.ensureInitialized(this)
+        com.dutoo.dutoo.webcam.WebcamControl.ensureInitialized(this)
         BrandLockupPlayer.bind(findViewById(R.id.logoImage))
         val observer = HostTrustObserver { event ->
             when (event) {

@@ -133,7 +133,7 @@ object ReverseCastInputControl {
         )
         activeHandler = handler
         pushState()
-        return handlers + handler
+        return com.dutoo.dutoo.webcam.WebcamControl.augment(handlers + handler, registry)
     }
 
     private fun onActiveHostChanged(hostId: ByteArray?) {
