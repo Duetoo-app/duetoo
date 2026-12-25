@@ -19,11 +19,16 @@ import com.dutoo.dutoo.protocol.PenToolType
  * and drives [PalmRejectionGate] so resting palms never cause stray finger clicks.
  */
 object PenStylusControl {
+    private const val MOVE_COALESCE_MS = 16L
+
     val palmRejectionGate = PalmRejectionGate()
 
     @Volatile
     var activeHandler: PenStylusHandler? = null
         private set
+
+    @Volatile
+    private var lastMoveSentMs: Long = 0L
 
     fun augment(
         handlers: List<ControlCapabilityHandler>,
@@ -39,6 +44,7 @@ object PenStylusControl {
             }
         )
         activeHandler = handler
+        lastMoveSentMs = 0L
         palmRejectionGate.reset()
         return handlers + handler
     }
@@ -55,7 +61,9 @@ object PenStylusControl {
     fun handleStylusMotion(event: MotionEvent, normX: Float, normY: Float): Boolean {
         val penEvent = toPenEvent(event, normX, normY) ?: return false
         palmRejectionGate.onStylusAction(penEvent.action, event.eventTime)
-        val handler = activeHandler ?: return false
+        val handler = activeHandler
+        if (handler == null || !handler.currentConfig.enabled) return false
+        if (shouldThrottleMove(penEvent.action, event.eventTime)) return true
         var sent = false
         FileTransferControl.withControlGuard {
             sent = handler.sendPenEvent(penEvent)
@@ -64,6 +72,19 @@ object PenStylusControl {
             FileTransferControl.flushPending()
         }
         return sent
+    }
+
+    private fun shouldThrottleMove(action: PenAction, eventTimeMs: Long): Boolean {
+        if (action != PenAction.MOVE && action != PenAction.HOVER_MOVE) {
+            lastMoveSentMs = 0L
+            return false
+        }
+        val elapsed = eventTimeMs - lastMoveSentMs
+        if (elapsed in 0 until MOVE_COALESCE_MS) {
+            return true
+        }
+        lastMoveSentMs = eventTimeMs
+        return false
     }
 
     fun toPenEvent(event: MotionEvent, normX: Float, normY: Float): PenEvent? {

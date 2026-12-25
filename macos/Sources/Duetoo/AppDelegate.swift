@@ -243,7 +243,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     func updateMenu() {
         let rows = networkServer?.deviceRows() ?? []
         let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
-        statusItem?.menu = StatusMenuBuilder.build(
+        let builtMenu = StatusMenuBuilder.build(
             model: StatusMenuModel(
                 isStreaming: isStreaming,
                 plan: currentPlan(),
@@ -270,8 +270,21 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 openControlCenter: #selector(openControlCenter)
             )
         )
+        bindMenuTargets(builtMenu)
+        statusItem?.menu = builtMenu
         Task { @MainActor [weak self] in
             self?.controlCenterController?.refresh()
+        }
+    }
+
+    private func bindMenuTargets(_ menu: NSMenu) {
+        for item in menu.items {
+            if item.action != nil && item.target == nil {
+                item.target = self
+            }
+            if let sub = item.submenu {
+                bindMenuTargets(sub)
+            }
         }
     }
 
