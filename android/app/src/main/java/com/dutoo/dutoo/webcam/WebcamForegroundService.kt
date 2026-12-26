@@ -1,7 +1,9 @@
-@file:Suppress("MagicNumber")
+@file:Suppress("MagicNumber", "TooManyFunctions")
 
 package com.dutoo.dutoo.webcam
 
+import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,20 +11,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.IBinder
 import android.util.Log
-import android.util.Size
-import androidx.camera.core.Camera
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
+import android.util.Range
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.LifecycleRegistry
 import com.dutoo.dutoo.AppSessionHolder
 import com.dutoo.dutoo.MainActivity
 import com.dutoo.dutoo.R
@@ -39,35 +42,34 @@ import com.dutoo.dutoo.protocol.WebcamFacing
 import com.dutoo.dutoo.protocol.WebcamRequest
 import com.dutoo.dutoo.protocol.WebcamStopReason
 import com.dutoo.dutoo.protocol.WebcamVideoFrame
-import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Foreground camera capture service for Spec 027 (`foregroundServiceType="camera"`).
- * Feeds CameraX directly into a `MediaCodec` input surface and streams Annex-B frames over `0x0033`.
+ * Uses Android `Camera2` (`TEMPLATE_RECORD`) directly into a `MediaCodec` input surface
+ * so every Android device streams H.264 Annex-B frames cleanly over `0x0033 WEBCAM_MIC`.
  */
-class WebcamForegroundService : Service(), LifecycleOwner {
-    private val lifecycleRegistry = LifecycleRegistry(this)
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
-    private val surfaceExecutor = Executors.newSingleThreadExecutor()
+class WebcamForegroundService : Service() {
     private val seqCounter = AtomicLong(0L)
+    private var cameraThread: HandlerThread? = null
+    private var cameraHandler: Handler? = null
     private var encoder: ScreenEncoder? = null
-    private var cameraProvider: ProcessCameraProvider? = null
-    private var camera: Camera? = null
+    private var cameraDevice: CameraDevice? = null
+    private var captureSession: CameraCaptureSession? = null
     private var lease: SessionLease? = null
     private var currentFacing: WebcamFacing = WebcamFacing.REAR
     private var currentTorch: Boolean = false
-    private var targetWidth: Int = 1920
-    private var targetHeight: Int = 1080
-    private var targetFps: Int = 30
+    private var targetWidth: Int = DEFAULT_WIDTH
+    private var targetHeight: Int = DEFAULT_HEIGHT
+    private var targetFps: Int = DEFAULT_FPS
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        val thread = HandlerThread("duetoo-webcam-cam2").apply { start() }
+        cameraThread = thread
+        cameraHandler = Handler(thread.looper)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -78,7 +80,7 @@ class WebcamForegroundService : Service(), LifecycleOwner {
             }
             ACTION_FLIP -> {
                 currentFacing = currentFacing.toggled()
-                rebindCamera()
+                openCamera()
                 return START_STICKY
             }
             ACTION_CONFIG -> {
@@ -89,9 +91,9 @@ class WebcamForegroundService : Service(), LifecycleOwner {
                 currentFacing = nextFacing
                 currentTorch = nextTorch
                 if (facingChanged) {
-                    rebindCamera()
+                    openCamera()
                 } else {
-                    camera?.cameraControl?.enableTorch(currentTorch)
+                    applyTorchToActiveSession()
                 }
                 return START_STICKY
             }
@@ -112,9 +114,11 @@ class WebcamForegroundService : Service(), LifecycleOwner {
         }
         val facingCode = intent?.getIntExtra(EXTRA_FACING, WebcamFacing.REAR.code) ?: WebcamFacing.REAR.code
         currentFacing = WebcamFacing.fromCode(facingCode) ?: WebcamFacing.REAR
-        targetWidth = ((intent?.getIntExtra(EXTRA_WIDTH, 1920) ?: 1920) / 16).coerceAtLeast(16) * 16
-        targetHeight = ((intent?.getIntExtra(EXTRA_HEIGHT, 1080) ?: 1080) / 16).coerceAtLeast(16) * 16
-        targetFps = (intent?.getIntExtra(EXTRA_FPS, 30) ?: 30).coerceIn(15, 60)
+        // 1280x720 is 16-aligned, universally supported by front & rear cameras, and keeps
+        // H.264 keyframes well under the 64 KB control frame ceiling.
+        targetWidth = DEFAULT_WIDTH
+        targetHeight = DEFAULT_HEIGHT
+        targetFps = (intent?.getIntExtra(EXTRA_FPS, DEFAULT_FPS) ?: DEFAULT_FPS).coerceIn(15, 30)
 
         if (lease == null) {
             lease = AppSessionHolder.get(this).acquire(SessionLeaseKind.COMPANION)
@@ -123,8 +127,10 @@ class WebcamForegroundService : Service(), LifecycleOwner {
     }
 
     private fun startEncoderAndCamera() {
+        closeCamera()
         encoder?.release()
         val listener = EncodedFrameListener { accessUnit, isKey, ptsUs ->
+            if (accessUnit.size > MAX_VIDEO_BODY_BYTES) return@EncodedFrameListener
             val seq = seqCounter.incrementAndGet()
             val frame = WebcamVideoFrame(
                 seq = seq,
@@ -139,7 +145,7 @@ class WebcamForegroundService : Service(), LifecycleOwner {
             width = targetWidth,
             height = targetHeight,
             fps = targetFps,
-            bitrateBps = 4_000_000
+            bitrateBps = DEFAULT_BITRATE_BPS
         )
         val created = runCatching { ScreenEncoder.create(config, listener) }
             .onFailure { err ->
@@ -159,53 +165,137 @@ class WebcamForegroundService : Service(), LifecycleOwner {
                 audioEnabled = false
             )
         )
-        val future = ProcessCameraProvider.getInstance(this)
-        future.addListener(
-            {
-                runCatching {
-                    cameraProvider = future.get()
-                    rebindCamera()
-                }.onFailure { err ->
-                    Log.e(TAG, "CameraX provider failed", err)
-                    stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
-                }
-            },
-            ContextCompat.getMainExecutor(this)
-        )
+        openCamera()
     }
 
-    private fun rebindCamera() {
-        val provider = cameraProvider ?: return
-        val enc = encoder ?: return
-        val selector = if (currentFacing == WebcamFacing.FRONT) {
-            CameraSelector.DEFAULT_FRONT_CAMERA
-        } else {
-            CameraSelector.DEFAULT_BACK_CAMERA
+    @SuppressLint("MissingPermission")
+    private fun openCamera() {
+        val handler = cameraHandler ?: return
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
+            return
         }
-
-        @Suppress("DEPRECATION")
-        val preview = Preview.Builder()
-            .setTargetResolution(Size(targetWidth, targetHeight))
-            .build()
-        preview.setSurfaceProvider(surfaceExecutor) { request ->
-            request.provideSurface(enc.inputSurface, surfaceExecutor) { }
-        }
+        closeCamera()
+        val manager = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+        val cameraId = findCameraId(manager, currentFacing) ?: return
         runCatching {
-            provider.unbindAll()
-            camera = provider.bindToLifecycle(this, selector, preview)
-            camera?.cameraControl?.enableTorch(currentTorch && currentFacing == WebcamFacing.REAR)
+            manager.openCamera(
+                cameraId,
+                object : CameraDevice.StateCallback() {
+                    override fun onOpened(camera: CameraDevice) {
+                        cameraDevice = camera
+                        startCaptureSession(camera)
+                    }
+
+                    override fun onDisconnected(camera: CameraDevice) {
+                        camera.close()
+                        if (cameraDevice === camera) cameraDevice = null
+                    }
+
+                    override fun onError(camera: CameraDevice, error: Int) {
+                        Log.e(TAG, "Camera2 device error=$error")
+                        camera.close()
+                        if (cameraDevice === camera) cameraDevice = null
+                        stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
+                    }
+                },
+                handler
+            )
         }.onFailure { err ->
-            Log.e(TAG, "CameraX bind failed", err)
+            Log.e(TAG, "Camera2 openCamera failed", err)
             stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startCaptureSession(camera: CameraDevice) {
+        val surface = encoder?.inputSurface ?: return
+        val handler = cameraHandler ?: return
+        runCatching {
+            camera.createCaptureSession(
+                listOf(surface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(session: CameraCaptureSession) {
+                        captureSession = session
+                        applyRepeatingRequest(camera, session, surface)
+                    }
+
+                    override fun onConfigureFailed(session: CameraCaptureSession) {
+                        Log.e(TAG, "Camera2 capture session configure failed")
+                        stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
+                    }
+                },
+                handler
+            )
+        }.onFailure { err ->
+            Log.e(TAG, "Camera2 createCaptureSession failed", err)
+            stopAndRelease(WebcamStopReason.CAMERA_ERROR, notifyPeer = true)
+        }
+    }
+
+    private fun applyTorchToActiveSession() {
+        val camera = cameraDevice ?: return
+        val session = captureSession ?: return
+        val surface = encoder?.inputSurface ?: return
+        applyRepeatingRequest(camera, session, surface)
+    }
+
+    private fun applyRepeatingRequest(
+        camera: CameraDevice,
+        session: CameraCaptureSession,
+        surface: android.view.Surface
+    ) {
+        val handler = cameraHandler ?: return
+        runCatching {
+            val builder = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(surface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(15, targetFps))
+                val flashMode = if (currentTorch && currentFacing == WebcamFacing.REAR) {
+                    CaptureRequest.FLASH_MODE_TORCH
+                } else {
+                    CaptureRequest.FLASH_MODE_OFF
+                }
+                set(CaptureRequest.FLASH_MODE, flashMode)
+            }
+            session.setRepeatingRequest(builder.build(), null, handler)
+        }.onFailure { err ->
+            Log.e(TAG, "Camera2 setRepeatingRequest failed", err)
+        }
+    }
+
+    private fun findCameraId(manager: CameraManager, facing: WebcamFacing): String? {
+        val wanted = if (facing == WebcamFacing.FRONT) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        val ids = runCatching { manager.cameraIdList }.getOrNull().orEmpty()
+        for (id in ids) {
+            val lens = runCatching {
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING)
+            }.getOrNull()
+            if (lens == wanted) return id
+        }
+        return ids.firstOrNull()
+    }
+
+    private fun closeCamera() {
+        runCatching { captureSession?.close() }
+        captureSession = null
+        runCatching { cameraDevice?.close() }
+        cameraDevice = null
     }
 
     private fun stopAndRelease(reason: WebcamStopReason, notifyPeer: Boolean) {
         if (notifyPeer) {
             WebcamControl.activeHandler?.sendStop(reason)
         }
-        runCatching { cameraProvider?.unbindAll() }
-        camera = null
+        closeCamera()
         encoder?.release()
         encoder = null
         lease?.release()
@@ -215,43 +305,46 @@ class WebcamForegroundService : Service(), LifecycleOwner {
     }
 
     override fun onDestroy() {
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
-        runCatching { cameraProvider?.unbindAll() }
+        closeCamera()
         encoder?.release()
         encoder = null
         lease?.release()
         lease = null
-        surfaceExecutor.shutdownNow()
+        cameraThread?.quitSafely()
+        cameraThread = null
+        cameraHandler = null
         super.onDestroy()
     }
 
     private fun ensureChannel() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             getString(R.string.webcam_notification_channel),
             NotificationManager.IMPORTANCE_LOW
-        ).apply { setShowBadge(false) }
+        )
         manager.createNotificationChannel(channel)
     }
 
     private fun buildNotification(): Notification {
-        val openPending = PendingIntent.getActivity(
+        val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val flipPending = PendingIntent.getService(
+        val flipIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, WebcamForegroundService::class.java).apply { action = ACTION_FLIP },
+            Intent(this, WebcamForegroundService::class.java).setAction(ACTION_FLIP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val stopPending = PendingIntent.getService(
+        val stopIntent = PendingIntent.getService(
             this,
             2,
-            Intent(this, WebcamForegroundService::class.java).apply { action = ACTION_STOP },
+            Intent(this, WebcamForegroundService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
@@ -259,20 +352,25 @@ class WebcamForegroundService : Service(), LifecycleOwner {
             .setContentTitle(getString(R.string.webcam_notification_title))
             .setContentText(getString(R.string.webcam_notification_text))
             .setOngoing(true)
-            .setContentIntent(openPending)
-            .addAction(0, getString(R.string.webcam_notification_flip), flipPending)
-            .addAction(0, getString(R.string.webcam_notification_stop), stopPending)
+            .setContentIntent(openIntent)
+            .addAction(0, getString(R.string.webcam_notification_flip), flipIntent)
+            .addAction(0, getString(R.string.webcam_notification_stop), stopIntent)
             .build()
     }
 
     companion object {
-        private const val TAG = "DuetooWebcam"
-        private const val CHANNEL_ID = "duetoo_webcam_v1"
-        private const val NOTIFICATION_ID = 2701
-        private const val ACTION_START = "com.dutoo.dutoo.webcam.START"
-        private const val ACTION_STOP = "com.dutoo.dutoo.webcam.STOP"
-        private const val ACTION_FLIP = "com.dutoo.dutoo.webcam.FLIP"
-        private const val ACTION_CONFIG = "com.dutoo.dutoo.webcam.CONFIG"
+        private const val TAG = "WebcamForegroundService"
+        private const val CHANNEL_ID = "duetoo_webcam"
+        private const val NOTIFICATION_ID = 7104
+        private const val DEFAULT_WIDTH = 1280
+        private const val DEFAULT_HEIGHT = 720
+        private const val DEFAULT_FPS = 30
+        private const val DEFAULT_BITRATE_BPS = 1_500_000
+        private const val MAX_VIDEO_BODY_BYTES = 58_000
+        private const val ACTION_START = "com.dutoo.dutoo.action.WEBCAM_START"
+        private const val ACTION_STOP = "com.dutoo.dutoo.action.WEBCAM_STOP"
+        private const val ACTION_FLIP = "com.dutoo.dutoo.action.WEBCAM_FLIP"
+        private const val ACTION_CONFIG = "com.dutoo.dutoo.action.WEBCAM_CONFIG"
         private const val EXTRA_FACING = "facing"
         private const val EXTRA_WIDTH = "width"
         private const val EXTRA_HEIGHT = "height"
@@ -280,29 +378,25 @@ class WebcamForegroundService : Service(), LifecycleOwner {
         private const val EXTRA_TORCH = "torch"
 
         fun start(context: Context, request: WebcamRequest) {
-            val intent = Intent(context.applicationContext, WebcamForegroundService::class.java).apply {
-                action = ACTION_START
-                putExtra(EXTRA_FACING, request.facing.code)
-                putExtra(EXTRA_WIDTH, request.width)
-                putExtra(EXTRA_HEIGHT, request.height)
-                putExtra(EXTRA_FPS, request.fps)
-            }
-            runCatching { ContextCompat.startForegroundService(context.applicationContext, intent) }
+            val intent = Intent(context, WebcamForegroundService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_FACING, request.facing.code)
+                .putExtra(EXTRA_WIDTH, request.width)
+                .putExtra(EXTRA_HEIGHT, request.height)
+                .putExtra(EXTRA_FPS, request.fps)
+            ContextCompat.startForegroundService(context, intent)
         }
 
         fun updateConfig(context: Context, config: WebcamConfig) {
-            val intent = Intent(context.applicationContext, WebcamForegroundService::class.java).apply {
-                action = ACTION_CONFIG
-                putExtra(EXTRA_FACING, config.facing.code)
-                putExtra(EXTRA_TORCH, config.torch)
-            }
-            runCatching { context.applicationContext.startService(intent) }
+            val intent = Intent(context, WebcamForegroundService::class.java)
+                .setAction(ACTION_CONFIG)
+                .putExtra(EXTRA_FACING, config.facing.code)
+                .putExtra(EXTRA_TORCH, config.torch)
+            runCatching { context.startService(intent) }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context.applicationContext, WebcamForegroundService::class.java)
-                .apply { action = ACTION_STOP }
-            runCatching { context.applicationContext.stopService(intent) }
+            runCatching { context.stopService(Intent(context, WebcamForegroundService::class.java)) }
         }
     }
 }

@@ -11,7 +11,7 @@ public final class WebcamHandler: ControlCapabilityHandler {
             roles: [.send, .receive],
             // TLV 0x01 codecs = AVC|HEVC (0x03), TLV 0x02 cameras = Rear|Front (0x03).
             params: Data([0x01, 0x01, 0x03, 0x02, 0x01, 0x03]),
-            priority: .interactive
+            priority: .realtime
         )
     }
 
@@ -53,6 +53,12 @@ public final class WebcamHandler: ControlCapabilityHandler {
             }
             return .handled
         case WebcamMessageType.camVideoFrame, WebcamMessageType.camAudioFrame:
+            if message.streamId > 0 {
+                context.consumed(
+                    streamId: message.streamId,
+                    bytes: UInt32(message.body.count)
+                )
+            }
             handleMediaFrame(message, deviceId: context.deviceId)
             return .handled
         case WebcamMessageType.camStop:
