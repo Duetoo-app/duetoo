@@ -20,10 +20,11 @@ class WebcamHandler(
         roles = CapabilityRoles.ALL,
         // TLV 0x01 codecs = AVC|HEVC (0x03), TLV 0x02 cameras = Rear|Front (0x03).
         params = byteArrayOf(0x01, 0x01, 0x03, 0x02, 0x01, 0x03),
-        priority = ControlPriority.INTERACTIVE
+        priority = ControlPriority.REALTIME
     )
 
     private var context: ControlHandlerContext? = null
+    private var mediaStreamId: Long? = null
     var negotiated: NegotiatedCapability? = null
         private set
 
@@ -47,6 +48,7 @@ class WebcamHandler(
                 ControlHandleOutcome.HANDLED
             }
             WebcamMessageType.CAM_STOP -> {
+                closeMediaStream()
                 WebcamStop.decode(message.body)?.let { delegate.onRemoteStop(it.reason) }
                 ControlHandleOutcome.HANDLED
             }
@@ -61,6 +63,7 @@ class WebcamHandler(
     }
 
     override fun sessionDidClose(reason: ControlCloseReason) {
+        mediaStreamId = null
         negotiated = null
         context = null
         delegate.onSessionClosed()
@@ -72,13 +75,44 @@ class WebcamHandler(
         send(WebcamMessageType.CAM_DECLINE, WebcamDecline(reason).encode())
 
     fun sendVideoFrame(frame: WebcamVideoFrame): Boolean =
-        send(WebcamMessageType.CAM_VIDEO_FRAME, frame.encode())
+        sendOnMediaStream(WebcamMessageType.CAM_VIDEO_FRAME, frame.encode())
 
     fun sendAudioFrame(frame: WebcamAudioFrame): Boolean =
-        send(WebcamMessageType.CAM_AUDIO_FRAME, frame.encode())
+        sendOnMediaStream(WebcamMessageType.CAM_AUDIO_FRAME, frame.encode())
 
-    fun sendStop(reason: WebcamStopReason): Boolean =
-        send(WebcamMessageType.CAM_STOP, WebcamStop(reason).encode())
+    fun sendStop(reason: WebcamStopReason): Boolean {
+        closeMediaStream()
+        return send(WebcamMessageType.CAM_STOP, WebcamStop(reason).encode())
+    }
+
+    private fun closeMediaStream() {
+        val ctx = context ?: return
+        val sid = mediaStreamId ?: return
+        mediaStreamId = null
+        FileTransferControl.withControlGuard {
+            ctx.closeStream(sid)
+        }
+        FileTransferControl.flushPending()
+    }
+
+    private fun sendOnMediaStream(messageType: Int, body: ByteArray): Boolean {
+        val ctx = context ?: return false
+        var queued = false
+        FileTransferControl.withControlGuard {
+            val sid = mediaStreamId ?: ctx.requestStream().also { mediaStreamId = it }
+            queued = ctx.send(
+                ControlMessage(
+                    flags = ControlFlags.FLOW_CONTROLLED or ControlFlags.REALTIME,
+                    capabilityId = ControlCapabilityId.WEBCAM_MIC,
+                    messageType = messageType,
+                    streamId = sid,
+                    body = body
+                )
+            ) == ControlSendResult.Queued
+        }
+        if (queued) FileTransferControl.flushPending()
+        return queued
+    }
 
     private fun send(messageType: Int, body: ByteArray): Boolean {
         val ctx = context ?: return false

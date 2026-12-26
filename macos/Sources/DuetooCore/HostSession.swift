@@ -712,25 +712,30 @@ public final class HostSession {
             )
         }
 
+        let qrActive = qrSessions?.peekActive(now: now) != nil
+        let windowOpen = policy.windowSnapshot(now: now).isOpen
         let denied = denylist.contains(ident.deviceId)
         if !denied, let trusted = try? store.get(deviceId: ident.deviceId) {
             if trusted.devicePub == ident.devicePub {
-                return beginChallenge(trusted: trusted, now: now)
+                // Allow explicit SAS/QR re-pairing when the host opened Pair Device
+                // or QR so a device that cleared its local pin is never deadlocked.
+                if !(windowOpen || qrActive) {
+                    return beginChallenge(trusted: trusted, now: now)
+                }
+            } else {
+                // Trust record exists but public key mismatches — never re-pair.
+                policy.recordAuthFailure(key: addressKey, now: now)
+                policy.recordAuthFailure(key: deviceKey, now: now)
+                return fail(
+                    .authFailed,
+                    log: "spoofed deviceId/pub mismatch \(deviceName) \(remoteAddress)",
+                    now: now
+                )
             }
-            // Trust record exists but public key mismatches — never re-pair.
-            policy.recordAuthFailure(key: addressKey, now: now)
-            policy.recordAuthFailure(key: deviceKey, now: now)
-            return fail(
-                .authFailed,
-                log: "spoofed deviceId/pub mismatch \(deviceName) \(remoteAddress)",
-                now: now
-            )
         }
 
-        // Unknown / denylisted — Rev 2: Pair New Device window or active QR
-        // skips the prompt; otherwise IncomingRequestPolicy decides.
-        let qrActive = qrSessions?.peekActive(now: now) != nil
-        let windowOpen = policy.windowSnapshot(now: now).isOpen
+        // Unknown / denylisted (or explicit re-pair) — Rev 2: Pair New Device window
+        // or active QR skips the prompt; otherwise IncomingRequestPolicy decides.
         if windowOpen || qrActive {
             // QR may outlive the pairing window (panel closed / window expired).
             // Still allow the claim so we don't HERR busy and hang the tablet.

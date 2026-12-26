@@ -4,8 +4,10 @@ import VideoToolbox
 import DuetooCore
 
 // Spec 012 adds pairing/device-menu wiring onto Spec 011 lifecycle.
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
+    private var isStatusMenuOpen = false
+    private var pendingMenuUpdate = false
     var virtualDisplayManager: VirtualDisplayManager?
     var screenCaptureManager: ScreenCaptureManager?
     var pipelineHub: DisplayPipelineHub?
@@ -241,9 +243,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func updateMenu() {
+        if isStatusMenuOpen {
+            pendingMenuUpdate = true
+            Task { @MainActor [weak self] in
+                self?.controlCenterController?.refresh()
+            }
+            return
+        }
         let rows = networkServer?.deviceRows() ?? []
         let remaining = networkServer?.pairingWindowRemainingSeconds() ?? 0
-        statusItem?.menu = StatusMenuBuilder.build(
+        let builtMenu = StatusMenuBuilder.build(
             model: StatusMenuModel(
                 isStreaming: isStreaming,
                 plan: currentPlan(),
@@ -270,8 +279,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 openControlCenter: #selector(openControlCenter)
             )
         )
+        builtMenu.delegate = self
+        bindMenuTargets(builtMenu)
+        statusItem?.menu = builtMenu
         Task { @MainActor [weak self] in
             self?.controlCenterController?.refresh()
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        if menu === statusItem?.menu {
+            isStatusMenuOpen = true
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === statusItem?.menu else { return }
+        isStatusMenuOpen = false
+        if pendingMenuUpdate {
+            pendingMenuUpdate = false
+            DispatchQueue.main.async { [weak self] in
+                self?.updateMenu()
+            }
+        }
+    }
+
+    private func bindMenuTargets(_ menu: NSMenu) {
+        for item in menu.items {
+            if item.action != nil && item.target == nil {
+                item.target = self
+            }
+            if let sub = item.submenu {
+                bindMenuTargets(sub)
+            }
         }
     }
 

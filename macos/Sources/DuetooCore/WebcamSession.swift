@@ -22,9 +22,13 @@ public final class WebcamSession {
     public init() {}
 
     public func beginRequest(_ request: WebcamRequest) -> Bool {
-        guard case .idle = state else { return false }
-        state = .requesting(request)
-        return true
+        switch state {
+        case .idle, .declined:
+            state = .requesting(request)
+            return true
+        case .requesting, .streaming:
+            return false
+        }
     }
 
     public func onAccept(_ accept: WebcamAccept) -> [WebcamSessionEffect] {

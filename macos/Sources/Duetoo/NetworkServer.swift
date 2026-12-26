@@ -1656,6 +1656,7 @@ class NetworkServer {
     private func drop(_ connection: NWConnection, reason: ReceiverDisconnectReason) {
         let key = ObjectIdentifier(connection)
         let wasReady = sessions[key]?.isReady == true
+        let wasPending = sessions[key]?.isPendingApproval == true
         let receiverID = receiverIDs[key]
         let deviceId = sessions[key]?.deviceId
         let effective: ReceiverDisconnectReason =
@@ -1672,7 +1673,9 @@ class NetworkServer {
             let callback = onReceiverDisconnected
             DispatchQueue.main.async { callback?(receiverID, deviceId, effective) }
         }
-        notifyDeviceList()
+        if wasReady || wasPending {
+            notifyDeviceList()
+        }
     }
 
     private func handleReceivedData(_ data: Data, on connection: NWConnection) {

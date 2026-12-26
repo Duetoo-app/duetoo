@@ -3,6 +3,7 @@ import SwiftUI
 
 struct DevicesView: View {
     @ObservedObject var store: ControlCenterStore
+    @State private var overflowDeviceId: Data?
 
     private static let heroQuickActions: [DeviceHubFeature] = [
         .extendDisplay,
@@ -198,7 +199,43 @@ struct DevicesView: View {
                     store.triggerQuickAction(feature, for: row.deviceId)
                 }
             }
+            webcamQuickActionTile(for: row, isEnabled: isConnected)
         }
+    }
+
+    private func webcamQuickActionTile(
+        for row: DeviceRow,
+        isEnabled: Bool
+    ) -> some View {
+        Button {
+            store.requestWebcam(for: row.deviceId)
+        } label: {
+            VStack(spacing: 6) {
+                Image(systemName: "video.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(isEnabled ? BrandTheme.copper : BrandTheme.muted)
+                Text("Webcam")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(isEnabled ? BrandTheme.cream : BrandTheme.muted)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 8)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(BrandTheme.inkRaised)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(BrandTheme.hairline, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1.0 : 0.45)
+        .help("Use \(row.name) camera as a Mac webcam")
     }
 
     private func isFeatureActive(
@@ -221,39 +258,12 @@ struct DevicesView: View {
     }
 
     private func heroOverflowMenu(for row: DeviceRow) -> some View {
-        Menu {
-            if row.status == .connected {
-                Button("Use as Webcam") {
-                    store.requestWebcam(for: row.deviceId)
-                }
-                Button("Request Notification Access") {
-                    store.triggerQuickAction(.notifications, for: row.deviceId)
-                }
-                Divider()
-            }
-
-            Button(
-                row.permission == .control
-                    ? "Switch to View Only"
-                    : "Allow Touch & Input Control"
-            ) {
-                let next: DeviceRowAction = row.permission == .control
-                    ? .setViewOnly
-                    : .setControl
-                store.performDeviceAction(next, for: row.deviceId)
-            }
-
-            Button("Show Pairing QR Code") {
-                store.showQRCode()
-            }
-
-            if row.status == .connected {
-                Divider()
-                Button("Disconnect") { performDeferred(.disconnect, for: row.deviceId) }
-            }
-
-            Divider()
-            Button("Forget Device", role: .destructive) { performDeferred(.forget, for: row.deviceId) }
+        let isPresented = Binding<Bool>(
+            get: { overflowDeviceId == row.deviceId },
+            set: { if !$0 { overflowDeviceId = nil } }
+        )
+        return Button {
+            overflowDeviceId = (overflowDeviceId == row.deviceId) ? nil : row.deviceId
         } label: {
             Image(systemName: "ellipsis")
                 .font(.system(size: 13, weight: .semibold))
@@ -267,15 +277,11 @@ struct DevicesView: View {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .stroke(BrandTheme.hairline, lineWidth: 1)
                 )
+                .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-    }
-
-    private func performDeferred(_ action: DeviceRowAction, for deviceId: Data) {
-        DispatchQueue.main.async {
-            store.performDeviceAction(action, for: deviceId)
+        .buttonStyle(.plain)
+        .popover(isPresented: isPresented, arrowEdge: .bottom) {
+            overflowPopoverContent(for: row)
         }
     }
 
@@ -283,6 +289,78 @@ struct DevicesView: View {
 }
 
 private extension DevicesView {
+    func overflowPopoverContent(for row: DeviceRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if row.status == .connected {
+                popoverButton("Use as Webcam", icon: "video.fill") {
+                    store.requestWebcam(for: row.deviceId)
+                }
+                popoverButton("Request Notification Access", icon: "bell.badge") {
+                    store.triggerQuickAction(.notifications, for: row.deviceId)
+                }
+                Divider()
+            }
+            popoverButton(
+                row.permission == .control
+                    ? "Switch to View Only"
+                    : "Allow Touch & Input Control",
+                icon: row.permission == .control ? "eye" : "hand.tap"
+            ) {
+                let next: DeviceRowAction = row.permission == .control
+                    ? .setViewOnly
+                    : .setControl
+                performDeferred(next, for: row.deviceId)
+            }
+            popoverButton("Show Pairing QR Code", icon: "qrcode") {
+                store.showQRCode()
+            }
+            if row.status == .connected {
+                Divider()
+                popoverButton("Disconnect", icon: "wifi.slash") {
+                    performDeferred(.disconnect, for: row.deviceId)
+                }
+            }
+            Divider()
+            popoverButton("Forget Device", icon: "trash", destructive: true) {
+                performDeferred(.forget, for: row.deviceId)
+            }
+        }
+        .padding(8)
+        .frame(width: 220)
+    }
+
+    func popoverButton(
+        _ title: String,
+        icon: String,
+        destructive: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button {
+            overflowDeviceId = nil
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 12.5))
+                Spacer()
+            }
+            .foregroundStyle(destructive ? Color.red : BrandTheme.cream)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    func performDeferred(_ action: DeviceRowAction, for deviceId: Data) {
+        DispatchQueue.main.async {
+            store.performDeviceAction(action, for: deviceId)
+        }
+    }
+
     // MARK: - Other Paired Devices Strip
 
     private func otherPairedDevicesSection(_ others: [DeviceRow]) -> some View {
