@@ -74,6 +74,7 @@ class DisplayActivity : AppCompatActivity() {
     private lateinit var pairingCancelButton: MaterialButton
 
     private val sessionHolder: SessionHolder by lazy { AppSessionHolder.get(this) }
+    private val webcamPrompter = com.dutoo.dutoo.webcam.WebcamConsentPrompter(this)
     private val sessionObserver = DisplaySessionObserver()
     private var sessionRequested = false
     private var observerAttached = false
@@ -268,8 +269,11 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        webcamPrompter.attach()
         DeviceHubControl.pushTelemetryNow()
-        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(streamConfigured)
+        com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(
+            streamConfigured || sessionApproved
+        )
         if (pendingCastAfterAccessibility &&
             com.dutoo.dutoo.castapp.ReverseCastInputControl.isAccessibilityConnected()
         ) {
@@ -541,6 +545,7 @@ class DisplayActivity : AppCompatActivity() {
                 negotiatedHevc = config.profile == StreamCodecIds.HEVC_PROFILE_IDC
                 streamConfigured = true
                 sessionApproved = true
+                com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(true)
                 updateShareCastChip()
                 statusText.text = getString(R.string.connected)
                 applyFit()
@@ -1094,6 +1099,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        webcamPrompter.detach()
         com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
         detachObserver()
     }
