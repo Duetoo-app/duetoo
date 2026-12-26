@@ -102,7 +102,7 @@ class WebcamHandler(
             val sid = mediaStreamId ?: ctx.requestStream().also { mediaStreamId = it }
             queued = ctx.send(
                 ControlMessage(
-                    flags = 0,
+                    flags = ControlFlags.FLOW_CONTROLLED or ControlFlags.REALTIME,
                     capabilityId = ControlCapabilityId.WEBCAM_MIC,
                     messageType = messageType,
                     streamId = sid,
