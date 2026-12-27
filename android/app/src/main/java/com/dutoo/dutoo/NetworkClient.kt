@@ -216,10 +216,17 @@ class NetworkClient(
                     // short poll so the link watchdog can fire (FR-020-20).
                     opened.soTimeout = 1_000
                     machine.currentHostId()?.let { id ->
+                        val effectiveTransport = if (
+                            host == "127.0.0.1" || host == "localhost" || host == "::1"
+                        ) {
+                            HostTransport.USB_CABLE
+                        } else {
+                            transport
+                        }
                         hostPins.recordLastConnection(
                             id,
                             hostAndPort,
-                            transport,
+                            effectiveTransport,
                             clockMs()
                         )
                     }
