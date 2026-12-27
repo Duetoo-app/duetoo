@@ -168,26 +168,7 @@ class VideoEncoder {
             return
         }
 
-        let bytesPerSec = BitratePlan.dataRateLimitBytesPerSecond(
-            averageBps: averageBitRate
-        )
-        let dataRateLimits: [Any] = [bytesPerSec as CFNumber, 1 as CFNumber]
-
-        // Spec 016 Decision 1 — AverageBitRate + DataRateLimits; RealTime; no B-frames.
-        let properties: [(CFString, Any)] = [
-            (kVTCompressionPropertyKey_RealTime, true),
-            (kVTCompressionPropertyKey_ProfileLevel, hevcOrAvcProfileLevel()),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate),
-            (kVTCompressionPropertyKey_AverageBitRate, averageBitRate),
-            (kVTCompressionPropertyKey_DataRateLimits, dataRateLimits),
-            (kVTCompressionPropertyKey_ExpectedFrameRate, expectedFrameRate),
-            (kVTCompressionPropertyKey_AllowFrameReordering, false),
-        ]
-
-        for (key, value) in properties {
-            VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
-        }
-
+        applyCompressionProperties(to: session)
         VTCompressionSessionPrepareToEncodeFrames(session)
 
         self.compressionSession = session
@@ -195,6 +176,33 @@ class VideoEncoder {
             "Compression session created: \(width)x\(height) " +
             "codec=\(streamCodec) bps=\(averageBitRate)"
         )
+    }
+
+    private func applyCompressionProperties(to session: VTCompressionSession) {
+        let bytesPerSec = BitratePlan.dataRateLimitBytesPerSecond(
+            averageBps: averageBitRate
+        )
+        let dataRateLimits: [Any] = [bytesPerSec as CFNumber, 1 as CFNumber]
+        // Spec 016 Decision 1 — AverageBitRate + DataRateLimits; RealTime; no B-frames.
+        // 5s IDR interval avoids 50 KB Wi-Fi spikes every second (on-demand IDR handles recovery).
+        var properties: [(CFString, Any)] = [
+            (kVTCompressionPropertyKey_RealTime, true),
+            (kVTCompressionPropertyKey_ProfileLevel, hevcOrAvcProfileLevel()),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate * 5),
+            (kVTCompressionPropertyKey_MaxFrameDelayCount, 1),
+            (kVTCompressionPropertyKey_AverageBitRate, averageBitRate),
+            (kVTCompressionPropertyKey_DataRateLimits, dataRateLimits),
+            (kVTCompressionPropertyKey_ExpectedFrameRate, expectedFrameRate),
+            (kVTCompressionPropertyKey_AllowFrameReordering, false)
+        ]
+        if #available(macOS 14.0, *) {
+            properties.append(
+                (kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, true)
+            )
+        }
+        for (key, value) in properties {
+            VTSessionSetProperty(session, key: key, value: value as CFTypeRef)
+        }
     }
 
     private func hevcOrAvcProfileLevel() -> CFString {

@@ -132,12 +132,13 @@ class VideoDecoder(
             frameHeight
         )
 
-        format.setInteger(
-            MediaFormat.KEY_COLOR_FORMAT,
-            MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible
-        )
+        // Omit KEY_COLOR_FORMAT when decoding directly to a Surface so hardware
+        // decoders (e.g. Huawei Kirin OMX) use zero-copy ANW buffers instead of
+        // falling back to a software renderer.
         if (lowLatency) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
         }
 
         if (isHevc) {
