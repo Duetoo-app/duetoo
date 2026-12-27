@@ -127,4 +127,32 @@ final class VirtualDisplayTeardownLedgerTests: XCTestCase {
             )
         )
     }
+
+    func test_controller_concurrentTrackAndPruneIsThreadSafe() {
+        let controller = VirtualDisplayTeardownController()
+        let group = DispatchGroup()
+        let queue = DispatchQueue(label: "test.teardown.concurrent", attributes: .concurrent)
+        for worker in 0..<8 {
+            group.enter()
+            queue.async {
+                for step in 0..<200 {
+                    let id = UInt32((worker * 200) + step + 1)
+                    let key = "disp-\(worker)"
+                    controller.trackFailure(displayID: id, key: key, retain: NSObject())
+                    controller.trackPending(displayID: id, key: key)
+                    controller.trackOrphan(displayID: id + 10_000)
+                    controller.markOwned(displayID: id + 20_000, key: key)
+                    _ = controller.pendingIDs
+                    _ = controller.pendingKeys
+                    _ = controller.retainedIDs
+                    _ = controller.prune(onlineDisplayIDs: [id + 20_000])
+                }
+                group.leave()
+            }
+        }
+        XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
+        controller.drainPendingRetains()
+        controller.drainAllRetained()
+        XCTAssertTrue(controller.retainedIDs.isEmpty)
+    }
 }
