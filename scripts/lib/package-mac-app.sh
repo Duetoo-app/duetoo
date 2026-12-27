@@ -41,6 +41,14 @@ package_duetoo_app() {
     "$app_bundle/Contents/Resources/MenuBarMarkTemplate.png"
   cp "$repo_root/macos/Resources/MenuBarMarkTemplate@2x.png" \
     "$app_bundle/Contents/Resources/MenuBarMarkTemplate@2x.png"
+  cp "$repo_root/macos/Resources/BrandLockup.png" \
+    "$app_bundle/Contents/Resources/BrandLockup.png"
+  cp "$repo_root/macos/Resources/BrandLockup@2x.png" \
+    "$app_bundle/Contents/Resources/BrandLockup@2x.png"
+  cp "$repo_root/macos/Resources/BrandMark.png" \
+    "$app_bundle/Contents/Resources/BrandMark.png"
+  cp "$repo_root/macos/Resources/BrandMark@2x.png" \
+    "$app_bundle/Contents/Resources/BrandMark@2x.png"
 
   # SPM resource bundle required by Bundle.module (Duetoo_Duetoo).
   if [ -d "$release_dir/Duetoo_Duetoo.bundle" ]; then

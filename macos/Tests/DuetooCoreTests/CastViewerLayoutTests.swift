@@ -48,4 +48,18 @@ final class CastViewerLayoutTests: XCTestCase {
         XCTAssertEqual(size.width, 540)
         XCTAssertEqual(size.height, 1200)
     }
+
+    func test_constrainWindowSizePreservesViewportAspectAndFixedChrome() {
+        let chromeW = 36.0
+        let chromeH = 84.0
+        let constrained = CastViewerLayout.constrainWindowSize(
+            proposed: (width: 536, height: 900),
+            chrome: (width: chromeW, height: chromeH),
+            streamWidth: 1080,
+            streamHeight: 2400
+        )
+        let videoW = constrained.width - chromeW
+        let videoH = constrained.height - chromeH
+        XCTAssertEqual(videoW / videoH, 1080.0 / 2400.0, accuracy: 0.001)
+    }
 }

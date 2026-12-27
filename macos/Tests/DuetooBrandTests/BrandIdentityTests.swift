@@ -99,6 +99,38 @@ final class BrandIdentityTests: XCTestCase {
                 atPath: resources.appendingPathComponent("AppIcon.icns").path
             )
         )
+        let spmResources = macosRoot.appendingPathComponent("Sources/Duetoo/Resources")
+        for name in ["BrandLockup.png", "BrandLockup@2x.png", "BrandMark.png", "BrandMark@2x.png"] {
+            XCTAssertTrue(
+                FileManager.default.fileExists(
+                    atPath: resources.appendingPathComponent(name).path
+                ),
+                "missing \(name) in macos/Resources"
+            )
+            XCTAssertTrue(
+                FileManager.default.fileExists(
+                    atPath: spmResources.appendingPathComponent(name).path
+                ),
+                "missing \(name) in macos/Sources/Duetoo/Resources"
+            )
+        }
+    }
+
+    func testControlCenterSidebarUsesDerivedLockupAsset() throws {
+        let sidebar = try String(
+            contentsOf: macosRoot.appendingPathComponent(
+                "Sources/Duetoo/ControlCenter/Components/ControlCenterSidebar.swift"
+            ),
+            encoding: .utf8
+        )
+        XCTAssertTrue(
+            sidebar.contains("BrandAssets.loadLockup()"),
+            "ControlCenterSidebar must display the derived BrandLockup asset"
+        )
+        XCTAssertFalse(
+            sidebar.contains("Text(\"duetoo\")"),
+            "ControlCenterSidebar must not replace the original SVG wordmark with plain Text"
+        )
     }
 
     func testBuildMacAppScriptCopiesIconAndUsesPlist() throws {

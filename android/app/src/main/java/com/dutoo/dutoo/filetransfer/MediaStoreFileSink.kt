@@ -22,13 +22,19 @@ import java.nio.channels.FileChannel
  * [MediaStore.MediaColumns.IS_PENDING], or the app-specific downloads dir below.
  */
 class MediaStoreFileSink(
-    private val context: Context
+    private val context: Context,
+    private val onPublished: ((publishedName: String, uri: Uri) -> Unit)? = null
 ) : FileSink {
     private var mediaUri: Uri? = null
     private var mediaPfd: ParcelFileDescriptor? = null
     private var mediaChannel: FileChannel? = null
     private var legacyFile: File? = null
     private var legacyAccess: RandomAccessFile? = null
+
+    /** Most recently published MediaStore content URI (API 29+). */
+    @Volatile
+    var lastPublishedUri: Uri? = null
+        private set
 
     override var durableOffset: Long = 0
         private set
@@ -149,7 +155,9 @@ class MediaStoreFileSink(
         if (updated <= 0) {
             throw IOException("Failed to publish $uri")
         }
+        lastPublishedUri = uri
         mediaUri = null
+        onPublished?.invoke(finalName, uri)
         return finalName
     }
 

@@ -51,6 +51,8 @@ object DeviceHubControl {
     @Volatile
     private var appContext: Context? = null
 
+    private var activeOwner: Any? = null
+    private var telemetryOwner: Any? = null
     private var telemetryScheduler: ScheduledExecutorService? = null
 
     fun attachContext(context: Context) {
@@ -61,11 +63,14 @@ object DeviceHubControl {
         DeviceHubHandler.registerPolicy(registry)
     }
 
-    fun handlers(): List<ControlCapabilityHandler> {
+    fun handlers(owner: Any? = null): List<ControlCapabilityHandler> {
+        var created: DeviceHubHandler? = null
         val handler = DeviceHubHandler(
             onNegotiated = { _ ->
-                pushTelemetryNow()
-                startPeriodicTelemetry()
+                if (isActiveHandler(created)) {
+                    pushTelemetryNow()
+                    startPeriodicTelemetry(owner ?: created)
+                }
             },
             onFeatureStartRequest = { hostId, request ->
                 val target = delegate
@@ -81,11 +86,30 @@ object DeviceHubControl {
                 }
             },
             onSessionClosed = {
-                stopPeriodicTelemetry()
+                stopPeriodicTelemetry(owner ?: created)
             }
         )
-        activeHandler = handler
+        created = handler
+        synchronized(this) {
+            activeHandler = handler
+            if (owner != null) activeOwner = owner
+        }
         return listOf(handler)
+    }
+
+    @Synchronized
+    fun attachSession(owner: Any, flusher: () -> Unit, guard: (() -> Unit) -> Unit) {
+        activeOwner = owner
+        pendingFlusher = flusher
+        controlGuard = guard
+    }
+
+    @Synchronized
+    private fun isActiveHandler(handler: DeviceHubHandler?): Boolean =
+        handler != null && activeHandler === handler
+
+    internal fun isTelemetryRunningForTests(): Boolean = synchronized(this) {
+        telemetryScheduler?.let { !it.isShutdown } == true
     }
 
     fun sendStatus(
@@ -117,15 +141,18 @@ object DeviceHubControl {
         pendingFlusher?.invoke()
     }
 
-    fun clearSession() {
-        stopPeriodicTelemetry()
+    @Synchronized
+    fun clearSession(owner: Any? = null) {
+        if (owner != null && activeOwner !== owner) return
+        stopPeriodicTelemetry(owner)
+        activeOwner = null
         pendingFlusher = null
         controlGuard = null
         activeHandler = null
     }
 
     @Synchronized
-    private fun startPeriodicTelemetry() {
+    private fun startPeriodicTelemetry(owner: Any? = null) {
         stopPeriodicTelemetry()
         val scheduler = Executors.newSingleThreadScheduledExecutor { runnable ->
             Thread(runnable, "duetoo-telemetry").apply { isDaemon = true }
@@ -136,13 +163,16 @@ object DeviceHubControl {
             TELEMETRY_INTERVAL_SECONDS,
             TimeUnit.SECONDS
         )
+        telemetryOwner = owner
         telemetryScheduler = scheduler
     }
 
     @Synchronized
-    private fun stopPeriodicTelemetry() {
+    private fun stopPeriodicTelemetry(owner: Any? = null) {
+        if (owner != null && telemetryOwner !== null && telemetryOwner !== owner) return
         telemetryScheduler?.shutdownNow()
         telemetryScheduler = null
+        telemetryOwner = null
     }
 
     fun collectTelemetry(context: Context?): DeviceTelemetry {

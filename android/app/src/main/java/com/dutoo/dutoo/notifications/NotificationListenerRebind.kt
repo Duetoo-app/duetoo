@@ -17,19 +17,24 @@ object NotificationListenerRebind {
     private const val TAG = "DuetooNotifSvc"
     private const val ENABLED_LISTENERS_KEY = "enabled_notification_listeners"
 
+    fun isAccessGranted(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val component = ComponentName(appContext, DuetooNotificationListenerService::class.java)
+        return Settings.Secure.getString(appContext.contentResolver, ENABLED_LISTENERS_KEY)
+            .orEmpty()
+            .split(':')
+            .any { entry ->
+                entry == component.flattenToString() || entry == component.flattenToShortString()
+            }
+    }
+
     fun ensureBoundIfGranted(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
         val bridge = NotificationControl.getOrCreateBridge()
         if (bridge.gate().accessActive) return
         val appContext = context.applicationContext
         val component = ComponentName(appContext, DuetooNotificationListenerService::class.java)
-        val granted = Settings.Secure.getString(appContext.contentResolver, ENABLED_LISTENERS_KEY)
-            .orEmpty()
-            .split(':')
-            .any { entry ->
-                entry == component.flattenToString() || entry == component.flattenToShortString()
-            }
-        if (!granted) return
+        if (!isAccessGranted(appContext)) return
         try {
             val pm = appContext.packageManager
             pm.setComponentEnabledSetting(

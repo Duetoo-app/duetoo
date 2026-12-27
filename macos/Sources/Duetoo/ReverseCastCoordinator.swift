@@ -2,6 +2,7 @@ import AppKit
 import DuetooCore
 import Foundation
 
+// swiftlint:disable type_body_length
 /// Bridges ReverseCastHandler effects to viewer window / decoder / prompts.
 final class ReverseCastCoordinator {
     private let prompt = CastPromptPresenter()
@@ -14,7 +15,10 @@ final class ReverseCastCoordinator {
     private var streamCodecs: [Data: ReverseCastCodec] = [:]
     private var activeRoutes: [Data: EnhancedInputRoute] = [:]
     private var dismissedBanners: Set<Data> = []
-    private var currentAdbSerial: String?
+    private var attachedAdbDevices: [AdbDeviceDescriptor] = []
+    private var transferPollTimers: [Data: Timer] = [:]
+    private var transferPollGraceTicks: [Data: Int] = [:]
+    private var lastLoggedTransferState: [Data: String] = [:]
     private var suspended: Set<Data> = []
     private weak var handler: ReverseCastHandler?
     var onLocalVideoSuspend: ((Data, Bool) -> Void)?
@@ -24,12 +28,14 @@ final class ReverseCastCoordinator {
     var onPointerEvent: ((Data, CastPointerEvent) -> Void)?
     var onKeyEvent: ((Data, CastKeyEvent) -> Void)?
     var onNavAction: ((Data, CastNavAction) -> Void)?
+    var onDropFiles: ((Data, [URL]) -> String?)?
+    var transferSnapshotsProvider: ((Data) -> [TransferSnapshot])?
 
     init() {
-        adbBridge.onSerialChanged = { [weak self] serial in
+        adbBridge.onAttachedDevicesChanged = { [weak self] devices in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.currentAdbSerial = serial
+                self.attachedAdbDevices = devices
                 for deviceId in self.windows.keys {
                     self.recomputeInputMode(for: deviceId)
                 }
@@ -204,6 +210,9 @@ final class ReverseCastCoordinator {
             self.dismissedBanners.insert(deviceId)
             self.recomputeInputMode(for: deviceId)
         }
+        controller.onDropFiles = { [weak self] urls in
+            self?.handleDropFiles(urls, deviceId: deviceId)
+        }
         windows[deviceId] = controller
         recomputeInputMode(for: deviceId)
         adbBridge.startMonitoring()
@@ -220,6 +229,7 @@ final class ReverseCastCoordinator {
 
     @MainActor
     private func closeWindow(for deviceId: Data) {
+        stopTransferPolling(for: deviceId)
         windows[deviceId]?.close()
         windows.removeValue(forKey: deviceId)
         decoders.removeValue(forKey: deviceId)
@@ -232,16 +242,134 @@ final class ReverseCastCoordinator {
     }
 
     @MainActor
+    private func handleDropFiles(_ urls: [URL], deviceId: Data) {
+        guard let window = windows[deviceId] else { return }
+        if let error = onDropFiles?(deviceId, urls) {
+            window.showTransferStatus(
+                text: error,
+                progress: nil,
+                isError: true,
+                autoClear: true
+            )
+            return
+        }
+        startTransferPolling(for: deviceId)
+    }
+
+    @MainActor
+    private func startTransferPolling(for deviceId: Data) {
+        stopTransferPolling(for: deviceId)
+        transferPollGraceTicks[deviceId] = 6
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.pollTransferStatus(for: deviceId)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        transferPollTimers[deviceId] = timer
+    }
+
+    @MainActor
+    private func stopTransferPolling(for deviceId: Data) {
+        transferPollTimers[deviceId]?.invalidate()
+        transferPollTimers.removeValue(forKey: deviceId)
+        transferPollGraceTicks.removeValue(forKey: deviceId)
+        lastLoggedTransferState.removeValue(forKey: deviceId)
+    }
+
+    @MainActor
+    private func pollTransferStatus(for deviceId: Data) {
+        guard let window = windows[deviceId] else {
+            stopTransferPolling(for: deviceId)
+            return
+        }
+        let snaps = (transferSnapshotsProvider?(deviceId) ?? []).filter { $0.direction == .outbound }
+        if let active = snaps.first(where: { isInFlight($0.state) }) {
+            transferPollGraceTicks[deviceId] = 0
+            let pct = Int((active.progress * 100).rounded())
+            let stateKey = "\(active.state)-\(pct / 25)"
+            if lastLoggedTransferState[deviceId] != stateKey {
+                lastLoggedTransferState[deviceId] = stateKey
+                DuetooLog.log(
+                    "FileDrop cast state: \(active.sanitizedName) " +
+                    "state=\(active.state) bytes=\(active.bytesTransferred)/\(active.fileSize) (\(pct)%)"
+                )
+            }
+            window.showTransferStatus(
+                text: "\(active.sanitizedName) · \(pct)%",
+                progress: active.progress,
+                isError: false,
+                autoClear: false
+            )
+            return
+        }
+        if let latest = snaps.last {
+            DuetooLog.log(
+                "FileDrop cast transfer finished: \(latest.sanitizedName) " +
+                "state=\(latest.state) bytes=\(latest.bytesTransferred)/\(latest.fileSize)"
+            )
+            stopTransferPolling(for: deviceId)
+            presentCompletedTransfer(latest.state, on: window)
+            return
+        }
+        let remaining = (transferPollGraceTicks[deviceId] ?? 0) - 1
+        if remaining <= 0 {
+            stopTransferPolling(for: deviceId)
+            window.clearTransferStatus()
+        } else {
+            transferPollGraceTicks[deviceId] = remaining
+        }
+    }
+
+    @MainActor
+    private func presentCompletedTransfer(
+        _ state: TransferState,
+        on window: CastViewerWindowController
+    ) {
+        switch state {
+        case .completed:
+            window.showTransferStatus(text: "Saved to Downloads/Duetoo", progress: 1.0, isError: false, autoClear: true)
+        case .declined:
+            window.showTransferStatus(text: "Transfer declined", progress: nil, isError: true, autoClear: true)
+        case .cancelled:
+            window.showTransferStatus(text: "Transfer cancelled", progress: nil, isError: true, autoClear: true)
+        case .interrupted:
+            window.showTransferStatus(text: "Transfer interrupted", progress: nil, isError: true, autoClear: true)
+        case .failed:
+            window.showTransferStatus(text: "Transfer failed", progress: nil, isError: true, autoClear: true)
+        default:
+            window.clearTransferStatus()
+        }
+    }
+
+    private func isInFlight(_ state: TransferState) -> Bool {
+        switch state {
+        case .offered, .awaitingConsent, .accepted, .transferring, .verifying:
+            return true
+        case .completed, .declined, .cancelled, .interrupted, .failed:
+            return false
+        }
+    }
+
+    @MainActor
     private func recomputeInputMode(for deviceId: Data) {
         let standard = controlStates[deviceId]
             ?? CastControlState(mode: .off, reason: .castInactive)
+        let matchedSerial = AdbSerialMatcher.match(
+            deviceName: deviceNames[deviceId] ?? "",
+            attached: attachedAdbDevices
+        )
         let decision = EnhancedInputModePolicy.evaluate(
             standardState: standard,
-            adbSerial: currentAdbSerial,
+            adbSerial: matchedSerial,
             enhancedOptIn: adbBridge.isOptedIn(for: deviceId),
             bannerDismissed: dismissedBanners.contains(deviceId)
         )
         activeRoutes[deviceId] = decision.route
+        DuetooLog.log(
+            "ReverseCast inputMode: standard=\(standard.mode) reason=\(standard.reason) " +
+            "effective=\(decision.effectiveMode) route=\(decision.route)"
+        )
         windows[deviceId]?.setControlState(
             CastControlState(mode: decision.effectiveMode, reason: standard.reason)
         )
@@ -317,3 +445,4 @@ final class ReverseCastCoordinator {
         }
     }
 }
+// swiftlint:enable type_body_length

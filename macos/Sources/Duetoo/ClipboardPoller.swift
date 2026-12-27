@@ -19,6 +19,12 @@ final class ClipboardPoller {
     }
 
     func sync() {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { [weak self] in
+                self?.sync()
+            }
+            return
+        }
         if hub.shouldPoll {
             start()
         } else {

@@ -97,6 +97,30 @@ public enum CastViewerLayout {
         return (Double(streamWidth) / scale, Double(streamHeight) / scale)
     }
 
+    /// Constrains a proposed outer window size so the inner video viewport keeps
+    /// the exact stream aspect ratio while fixed chrome and shadow margins stay constant.
+    public static func constrainWindowSize(
+        proposed: (width: Double, height: Double),
+        chrome: (width: Double, height: Double),
+        streamWidth: Int,
+        streamHeight: Int
+    ) -> (width: Double, height: Double) {
+        guard streamWidth > 0, streamHeight > 0 else {
+            return proposed
+        }
+        let aspect = Double(streamWidth) / Double(streamHeight)
+        var videoW = max(1, proposed.width - chrome.width)
+        var videoH = max(1, proposed.height - chrome.height)
+        // Pick the dimension closer to the user's drag ratio while staying inside the proposal.
+        if videoW / videoH > aspect {
+            videoW = videoH * aspect
+        } else {
+            videoH = videoW / aspect
+        }
+        (videoW, videoH) = clampMinimum(width: videoW, height: videoH)
+        return (videoW + chrome.width, videoH + chrome.height)
+    }
+
     private static func clampMinimum(
         width: Double,
         height: Double

@@ -32,7 +32,7 @@ public struct ReverseCastSession: Sendable {
     public static let decodeErrorLimit = 5
     public static let decodeErrorWindowMs = 10_000
     public static let creditBacklogFrames = 3
-    public static let defaultCreditGrant: UInt32 = 512 * 1024
+    public static let defaultCreditGrant: UInt32 = 2 * 1024 * 1024
 
     public private(set) var state: State = .idle
     public private(set) var assembler = CastFrameAssembler()
@@ -143,7 +143,9 @@ public struct ReverseCastSession: Sendable {
             effects.append(contentsOf: creditEffects())
             return effects
         case .violation:
-            return requestKeyframe(streamId: streamId, reason: .decodeError, nowMs: nowMs)
+            var effects = requestKeyframe(streamId: streamId, reason: .decodeError, nowMs: nowMs)
+            effects.append(contentsOf: creditEffects())
+            return effects
         }
     }
 

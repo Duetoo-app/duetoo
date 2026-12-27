@@ -172,7 +172,9 @@ final class DisplayPipelineHub { // swiftlint:disable:this type_body_length
         for capture in captures {
             await capture.stopCapture()
         }
-        virtualDisplayManager.removeAllDisplays()
+        await MainActor.run {
+            virtualDisplayManager.removeAllDisplays()
+        }
     }
 
     func requestKeyframe(for sourceId: DisplaySourceID) {

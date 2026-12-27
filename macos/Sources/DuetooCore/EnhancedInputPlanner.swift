@@ -62,6 +62,39 @@ public enum EnhancedInputModePolicy {
     }
 }
 
+/// Attached ADB device identity used to match a Reverse Cast session to its exact USB serial.
+public struct AdbDeviceDescriptor: Equatable, Sendable {
+    public let serial: String
+    public let model: String
+
+    public init(serial: String, model: String) {
+        self.serial = serial
+        self.model = model
+    }
+}
+
+/// Pure matcher that binds a Reverse Cast session's `deviceName` to a unique attached ADB serial.
+/// Never guesses `serials.first` when multiple or unrelated devices are attached (Spec 025 §3.5).
+public enum AdbSerialMatcher {
+    public static func match(
+        deviceName: String,
+        attached: [AdbDeviceDescriptor]
+    ) -> String? {
+        let target = normalize(deviceName)
+        guard !target.isEmpty, !attached.isEmpty else { return nil }
+        let matches = attached.filter { descriptor in
+            let model = normalize(descriptor.model)
+            guard !model.isEmpty else { return false }
+            return target == model || target.contains(model) || model.contains(target)
+        }
+        return matches.count == 1 ? matches[0].serial : nil
+    }
+
+    private static func normalize(_ raw: String) -> String {
+        raw.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+}
+
 /// Pure `adb shell input` argument builder for Enhanced Developer Mode (Spec 025 Phase 2).
 public enum AdbInputCommandBuilder {
     public static func tap(
@@ -99,14 +132,16 @@ public enum AdbInputCommandBuilder {
         serial: String,
         action: ReverseCastNavActionType
     ) -> [String] {
-        let keyCode: Int
         switch action {
-        case .back: keyCode = 4
-        case .home: keyCode = 3
-        case .recents: keyCode = 187
-        case .notifications: keyCode = 83
+        case .back:
+            return ["-s", serial, "shell", "input", "keyevent", "4"]
+        case .home:
+            return ["-s", serial, "shell", "input", "keyevent", "3"]
+        case .recents:
+            return ["-s", serial, "shell", "input", "keyevent", "187"]
+        case .notifications:
+            return ["-s", serial, "shell", "cmd", "statusbar", "expand-notifications"]
         }
-        return ["-s", serial, "shell", "input", "keyevent", "\(keyCode)"]
     }
 
     public static func key(

@@ -13,10 +13,12 @@ import android.content.pm.ServiceInfo
 import android.hardware.display.VirtualDisplay
 import android.media.MediaFormat
 import android.media.projection.MediaProjection
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.dutoo.dutoo.AppSessionHolder
@@ -47,6 +49,8 @@ class ScreenCastService : Service() {
     private var virtualDisplay: VirtualDisplay? = null
     private var encoder: EncoderSession? = null
     private var castLease: SessionLease? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
     private var macName: String = "Host"
     private var paused: Boolean = false
     private val accessUnitBuilder = CastAccessUnitBuilder()
@@ -92,6 +96,7 @@ class ScreenCastService : Service() {
             return START_NOT_STICKY
         }
         castLease = AppSessionHolder.get(this).acquire(SessionLeaseKind.CAST)
+        acquireKeepAwakeLocks()
         val obtained = gateway.obtainProjection(
             context = this,
             resultCode = resultCode,
@@ -312,6 +317,40 @@ class ScreenCastService : Service() {
         }
     }
 
+    private fun acquireKeepAwakeLocks() {
+        if (wakeLock?.isHeld != true) {
+            val pm = getSystemService(POWER_SERVICE) as? PowerManager
+            wakeLock = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "duetoo:reverse-cast")?.apply {
+                setReferenceCounted(false)
+                acquire(MAX_WAKE_LOCK_MS)
+            }
+        }
+        if (wifiLock?.isHeld != true) {
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            }
+            wifiLock = wm?.createWifiLock(mode, "duetoo:reverse-cast-wifi")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }
+    }
+
+    private fun releaseKeepAwakeLocks() {
+        runCatching {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        }
+        wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
+    }
+
     private fun releaseAll() {
         encoder?.release()
         encoder = null
@@ -321,6 +360,7 @@ class ScreenCastService : Service() {
         projection = null
         castLease?.release()
         castLease = null
+        releaseKeepAwakeLocks()
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
             .cancel(CastNotificationModel.NOTIFICATION_ID)
     }
@@ -402,6 +442,7 @@ class ScreenCastService : Service() {
 
     companion object {
         private const val TAG = "ScreenCastService"
+        private const val MAX_WAKE_LOCK_MS = 4 * 60 * 60 * 1000L
         const val ACTION_STOP: String = CastNotificationModel.ACTION_STOP
         const val ACTION_PAUSE: String = CastNotificationModel.ACTION_PAUSE
         const val ACTION_RESUME: String = CastNotificationModel.ACTION_RESUME

@@ -90,47 +90,39 @@ class ScreenEncoder private constructor(
             } catch (_: IllegalStateException) {
                 break
             }
-            when {
-                index == MediaCodec.INFO_TRY_AGAIN_LATER -> continue
-                index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> continue
-                index == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> continue
-                index >= 0 -> {
+            if (index >= 0) {
+                try {
+                    emitOutputBuffer(index, info)
+                } finally {
                     try {
-                        if (info.size > 0 && listener != null) {
-                            val buffer = codec.getOutputBuffer(index)
-                            if (buffer != null) {
-                                val bytes = ByteArray(info.size)
-                                buffer.position(info.offset)
-                                buffer.limit(info.offset + info.size)
-                                buffer.get(bytes)
-                                val isCodecConfig =
-                                    info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
-                                outCount += 1
-                                if (outCount <= 5) {
-                                    Log.i(
-                                        TAG,
-                                        "out #$outCount size=${info.size} flags=${info.flags} csd=$isCodecConfig"
-                                    )
-                                }
-                                if (isCodecConfig) {
-                                    cachedCsd = bytes
-                                } else {
-                                    val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                                    val payload = if (key) prependCsdIfNeeded(bytes) else bytes
-                                    listener.onAccessUnit(payload, key, info.presentationTimeUs)
-                                }
-                            }
-                        }
-                    } finally {
-                        try {
-                            codec.releaseOutputBuffer(index, false)
-                        } catch (_: IllegalStateException) {
-                            break
-                        }
+                        codec.releaseOutputBuffer(index, false)
+                    } catch (_: IllegalStateException) {
+                        break
                     }
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                 }
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
             }
+        }
+    }
+
+    private fun emitOutputBuffer(index: Int, info: MediaCodec.BufferInfo) {
+        if (info.size <= 0 || listener == null) return
+        val buffer = codec.getOutputBuffer(index) ?: return
+        val bytes = ByteArray(info.size)
+        buffer.position(info.offset)
+        buffer.limit(info.offset + info.size)
+        buffer.get(bytes)
+        val isCodecConfig = info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0
+        outCount += 1
+        if (outCount <= 5) {
+            Log.i(TAG, "out #$outCount size=${info.size} flags=${info.flags} csd=$isCodecConfig")
+        }
+        if (isCodecConfig) {
+            cachedCsd = bytes
+        } else {
+            val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
+            val payload = if (key) prependCsdIfNeeded(bytes) else bytes
+            listener.onAccessUnit(payload, key, info.presentationTimeUs)
         }
     }
 

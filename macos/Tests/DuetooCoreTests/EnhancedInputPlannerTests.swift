@@ -144,4 +144,48 @@ final class EnhancedInputPlannerTests: XCTestCase {
             )
         )
     }
+
+    func test_commandBuilderHandlesNavNotificationsAndShellEscaping() {
+        XCTAssertEqual(
+            AdbInputCommandBuilder.nav(serial: "S1", action: .recents),
+            ["-s", "S1", "shell", "input", "keyevent", "187"]
+        )
+        XCTAssertEqual(
+            AdbInputCommandBuilder.nav(serial: "S1", action: .notifications),
+            ["-s", "S1", "shell", "cmd", "statusbar", "expand-notifications"]
+        )
+        XCTAssertEqual(
+            AdbInputCommandBuilder.key(
+                serial: "S1",
+                event: CastKeyEvent(action: .text, logicalKey: .none, modifiers: 0, text: "a$b")
+            ),
+            ["-s", "S1", "shell", "input", "text", "a\\$b"]
+        )
+    }
+
+    func test_adbSerialMatcherMatchesUniqueDeviceAndRejectsAmbiguousOrUnrelated() {
+        let matepad = AdbDeviceDescriptor(serial: "5QCUN25802G09187", model: "TXZ-W09")
+        let realme = AdbDeviceDescriptor(serial: "R58M12345", model: "RMX3840")
+        let attached = [matepad, realme]
+
+        XCTAssertEqual(
+            AdbSerialMatcher.match(deviceName: "TXZ-W09", attached: attached),
+            "5QCUN25802G09187"
+        )
+        XCTAssertEqual(
+            AdbSerialMatcher.match(deviceName: "Realme RMX3840", attached: attached),
+            "R58M12345"
+        )
+        // Wi-Fi-only device with unrelated USB devices attached must never match!
+        XCTAssertNil(
+            AdbSerialMatcher.match(deviceName: "Pixel 9 Pro", attached: attached)
+        )
+        // Ambiguous duplicate models must never guess serials.first!
+        let dupA = AdbDeviceDescriptor(serial: "SER_A", model: "RMX3840")
+        let dupB = AdbDeviceDescriptor(serial: "SER_B", model: "RMX3840")
+        XCTAssertNil(
+            AdbSerialMatcher.match(deviceName: "RMX3840", attached: [dupA, dupB])
+        )
+        XCTAssertNil(AdbSerialMatcher.match(deviceName: "", attached: attached))
+    }
 }

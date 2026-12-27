@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "capabilityId": 51,
+  "messages": [
+    {
+      "name": "cam-request-rear-1080p",
+      "hex": "0100003300010000000000078004381e0003",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "00078004381e0003",
+      "expected": {
+        "cameraFacing": 0,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "audioEnabled": false,
+        "codecMask": 3
+      }
+    },
+    {
+      "name": "cam-accept-1080p-avc",
+      "hex": "0100003300020000000001078004381e005a00",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "01078004381e005a00",
+      "expected": {
+        "codec": 1,
+        "width": 1920,
+        "height": 1080,
+        "fps": 30,
+        "rotation": 90,
+        "audioEnabled": false
+      }
+    },
+    {
+      "name": "cam-decline-busy",
+      "hex": "0100003300030000000001",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 3,
+      "streamId": 0,
+      "bodyHex": "01",
+      "expected": {
+        "reason": 1
+      }
+    },
+    {
+      "name": "cam-config-front-torch",
+      "hex": "010000330004000000000101009601",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "0101009601",
+      "expected": {
+        "cameraFacing": 1,
+        "torch": true,
+        "zoomX100": 150,
+        "orientationLock": 1
+      }
+    },
+    {
+      "name": "cam-video-keyframe",
+      "hex": "0100003300050000000000000001000003e8010000000167",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 5,
+      "streamId": 0,
+      "bodyHex": "00000001000003e8010000000167",
+      "expected": {
+        "seq": 1,
+        "ptsMs": 1000,
+        "isKeyframe": true,
+        "payloadHex": "0000000167"
+      }
+    },
+    {
+      "name": "cam-audio-frame",
+      "hex": "010000330006000000000000000200000014fcfffe",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 6,
+      "streamId": 0,
+      "bodyHex": "0000000200000014fcfffe",
+      "expected": {
+        "seq": 2,
+        "ptsMs": 20,
+        "payloadHex": "fcfffe"
+      }
+    },
+    {
+      "name": "cam-stop-user",
+      "hex": "0100003300070000000000",
+      "flags": 0,
+      "capabilityId": 51,
+      "messageType": 7,
+      "streamId": 0,
+      "bodyHex": "00",
+      "expected": {
+        "reason": 0
+      }
+    }
+  ]
+}

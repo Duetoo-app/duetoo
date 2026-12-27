@@ -18,6 +18,23 @@ object FileTransferControl {
     @Volatile
     var controlGuard: ((() -> Unit) -> Unit)? = null
 
+    private var activeOwner: Any? = null
+
+    @Synchronized
+    fun attachSession(owner: Any, flusher: () -> Unit, guard: (() -> Unit) -> Unit) {
+        activeOwner = owner
+        pendingFlusher = flusher
+        controlGuard = guard
+    }
+
+    @Synchronized
+    fun clearSession(owner: Any) {
+        if (activeOwner !== owner) return
+        activeOwner = null
+        pendingFlusher = null
+        controlGuard = null
+    }
+
     fun registerPolicy(registry: ControlPolicyRegistry) {
         FileTransferPolicy.register(registry, settings)
     }

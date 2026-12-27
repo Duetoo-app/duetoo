@@ -195,6 +195,57 @@ class FileTransferReceiverTest {
         assertNull(sink.publishedName)
     }
 
+    @Test
+    fun autoAcceptsAndNotifiesWhenAskBeforeSavingIsOff() {
+        var publishedName: String? = null
+        val autoReceiver = FileTransferReceiver(
+            deviceId = byteArrayOf(9),
+            peerParams = FileTransferParams.defaults,
+            resumeNegotiated = false,
+            sink = sink,
+            hasherFactory = FakeHasherFactory(),
+            freeSpace = FixedFreeSpace(100_000_000L),
+            prompter = prompter,
+            journal = journal,
+            askBeforeSaving = { false }
+        ).also {
+            it.onFilePublished = { name, _ -> publishedName = name }
+        }
+        val payload = "auto".toByteArray(Charsets.UTF_8)
+        val offer = makeOffer("note.txt", payload.size.toLong())
+        val acceptOut = autoReceiver.handle(FileTransferCodec.offerMessage(2, offer), 0)
+        assertTrue(acceptOut.first() is FileTransferReceiver.Outbound.Accept)
+        assertNull(prompter.lastRespond)
+
+        autoReceiver.handle(
+            ControlMessage(
+                0,
+                ControlCapabilityId.FILE_TRANSFER,
+                FileTransferMessageType.start,
+                2,
+                FileStart(0).encode()
+            ),
+            1
+        )
+        autoReceiver.handle(FileTransferCodec.dataMessage(2, payload)!!, 2)
+        val digest = MessageDigest.getInstance("SHA-256").digest(payload)
+        val finishOut = autoReceiver.handle(
+            ControlMessage(
+                ControlFlags.END_STREAM,
+                ControlCapabilityId.FILE_TRANSFER,
+                FileTransferMessageType.finish,
+                2,
+                FileFinish(payload.size.toLong(), sha256 = digest).encode()!!
+            ),
+            3
+        )
+        assertEquals(
+            listOf(FileTransferReceiver.Outbound.Result(FileResult(0), 2)),
+            finishOut
+        )
+        assertEquals("note.txt", publishedName)
+    }
+
     private fun makeOffer(
         name: String,
         size: Long,
