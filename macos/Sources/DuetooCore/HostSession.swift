@@ -717,11 +717,9 @@ public final class HostSession {
         let denied = denylist.contains(ident.deviceId)
         if !denied, let trusted = try? store.get(deviceId: ident.deviceId) {
             if trusted.devicePub == ident.devicePub {
-                // Allow explicit SAS/QR re-pairing when the host opened Pair Device
-                // or QR so a device that cleared its local pin is never deadlocked.
-                if !(windowOpen || qrActive) {
-                    return beginChallenge(trusted: trusted, now: now)
-                }
+                // Always prefer zero-tap trusted reconnect even when the host has an
+                // open Pair Device window for another device.
+                return beginChallenge(trusted: trusted, now: now)
             } else {
                 // Trust record exists but public key mismatches — never re-pair.
                 policy.recordAuthFailure(key: addressKey, now: now)

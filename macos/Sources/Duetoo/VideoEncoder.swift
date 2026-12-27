@@ -184,11 +184,11 @@ class VideoEncoder {
         )
         let dataRateLimits: [Any] = [bytesPerSec as CFNumber, 1 as CFNumber]
         // Spec 016 Decision 1 — AverageBitRate + DataRateLimits; RealTime; no B-frames.
-        // 5s IDR interval avoids 50 KB Wi-Fi spikes every second (on-demand IDR handles recovery).
+        // 2s IDR interval reduces Wi-Fi spikes while keeping fast recovery after any frame drop.
         var properties: [(CFString, Any)] = [
             (kVTCompressionPropertyKey_RealTime, true),
             (kVTCompressionPropertyKey_ProfileLevel, hevcOrAvcProfileLevel()),
-            (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate * 5),
+            (kVTCompressionPropertyKey_MaxKeyFrameInterval, expectedFrameRate * 2),
             (kVTCompressionPropertyKey_MaxFrameDelayCount, 1),
             (kVTCompressionPropertyKey_AverageBitRate, averageBitRate),
             (kVTCompressionPropertyKey_DataRateLimits, dataRateLimits),
