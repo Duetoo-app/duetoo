@@ -106,6 +106,61 @@ class PenStylusTest {
     }
 
     @Test
+    fun `pen move coalescer throttles 240Hz bursts but passes state button and tool changes`() {
+        val coalescer = PenMoveCoalescer(intervalMs = 16L)
+        fun sample(
+            action: PenAction,
+            ts: Long,
+            buttons: Int = 0,
+            tool: PenToolType = PenToolType.PEN
+        ) = PenEvent(action, tool, buttons, 1000, 2000, 30000, 0, 0, ts)
+
+        // Non-move always passes immediately.
+        assertTrue(coalescer.shouldSend(sample(PenAction.DOWN, 100L)))
+        // 240 Hz burst (every 4 ms): only 104ms, 120ms pass; 108/112/116 throttled.
+        assertTrue(coalescer.shouldSend(sample(PenAction.MOVE, 104L)))
+        assertFalse(coalescer.shouldSend(sample(PenAction.MOVE, 108L)))
+        assertFalse(coalescer.shouldSend(sample(PenAction.MOVE, 112L)))
+        // Barrel button press during throttled window passes immediately!
+        assertTrue(
+            coalescer.shouldSend(
+                sample(PenAction.MOVE, 114L, buttons = PenButtonMask.PRIMARY_BARREL)
+            )
+        )
+        assertFalse(
+            coalescer.shouldSend(
+                sample(PenAction.MOVE, 118L, buttons = PenButtonMask.PRIMARY_BARREL)
+            )
+        )
+        // Tool flip to ERASER during throttled window passes immediately!
+        assertTrue(
+            coalescer.shouldSend(
+                sample(
+                    PenAction.HOVER_MOVE,
+                    120L,
+                    buttons = PenButtonMask.PRIMARY_BARREL,
+                    tool = PenToolType.ERASER
+                )
+            )
+        )
+        // After 16 ms elapses, next move passes.
+        assertTrue(
+            coalescer.shouldSend(
+                sample(
+                    PenAction.HOVER_MOVE,
+                    136L,
+                    buttons = PenButtonMask.PRIMARY_BARREL,
+                    tool = PenToolType.ERASER
+                )
+            )
+        )
+        // UP passes immediately and resets window.
+        assertTrue(coalescer.shouldSend(sample(PenAction.UP, 140L)))
+        coalescer.reset()
+        assertTrue(coalescer.shouldSend(sample(PenAction.MOVE, 141L)))
+    }
+
+    @Test
     fun `handler lifecycle and config gating`() {
         val configs = mutableListOf<PenConfig>()
         val handler = PenStylusHandler(onConfigChanged = { configs.add(it) })

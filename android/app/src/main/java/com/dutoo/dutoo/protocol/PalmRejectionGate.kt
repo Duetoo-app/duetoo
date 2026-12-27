@@ -86,3 +86,46 @@ object PenTiltMath {
         return (norm.coerceIn(0f, 1f) * MAX_U16).roundToInt()
     }
 }
+
+/**
+ * Coalesces high-frequency stylus `MOVE` / `HOVER_MOVE` samples (120–240 Hz on
+ * active pens) down to ~60 Hz so they stay well below `ControlChannelConfig.ratePerSecond`,
+ * while immediately passing state transitions, barrel button changes, and eraser flips.
+ */
+class PenMoveCoalescer(
+    private val intervalMs: Long = DEFAULT_INTERVAL_MS
+) {
+    private var lastMoveSentMs: Long = Long.MIN_VALUE
+    private var lastButtons: Int = 0
+    private var lastToolType: PenToolType? = null
+
+    fun shouldSend(event: PenEvent): Boolean {
+        val isMove = event.action == PenAction.MOVE || event.action == PenAction.HOVER_MOVE
+        val stateChanged = event.buttons != lastButtons || event.toolType != lastToolType
+        if (!isMove) {
+            lastMoveSentMs = Long.MIN_VALUE
+            lastButtons = event.buttons
+            lastToolType = event.toolType
+            return true
+        }
+        val elapsed = event.timestampMs - lastMoveSentMs
+        val withinWindow = lastMoveSentMs != Long.MIN_VALUE && elapsed in 0 until intervalMs
+        if (withinWindow && !stateChanged) {
+            return false
+        }
+        lastMoveSentMs = event.timestampMs
+        lastButtons = event.buttons
+        lastToolType = event.toolType
+        return true
+    }
+
+    fun reset() {
+        lastMoveSentMs = Long.MIN_VALUE
+        lastButtons = 0
+        lastToolType = null
+    }
+
+    companion object {
+        const val DEFAULT_INTERVAL_MS = 16L
+    }
+}

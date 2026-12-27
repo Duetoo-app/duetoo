@@ -87,30 +87,7 @@ struct ClipboardView: View {
 
             HStack(spacing: 6) {
                 ForEach(ClipboardMode.allCases, id: \.rawValue) { mode in
-                    let selected = currentMode == mode
-                    Button(mode.label) {
-                        store.setClipboardMode(mode, for: row.deviceId)
-                    }
-                    .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
-                    .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(
-                                selected
-                                    ? AnyShapeStyle(BrandTheme.warmCopperGradient)
-                                    : AnyShapeStyle(Color.black.opacity(0.28))
-                            )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(
-                                selected ? Color.clear : BrandTheme.hairline,
-                                lineWidth: 1
-                            )
-                    )
-                    .buttonStyle(.plain)
+                    clipboardModePill(mode: mode, selected: currentMode == mode, for: row.deviceId)
                 }
             }
         }
@@ -123,5 +100,35 @@ struct ClipboardView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(BrandTheme.hairline, lineWidth: 1)
         )
+    }
+
+    private func clipboardModePill(
+        mode: ClipboardMode,
+        selected: Bool,
+        for deviceId: Data
+    ) -> some View {
+        Button {
+            store.setClipboardMode(mode, for: deviceId)
+        } label: {
+            Text(mode.label)
+                .font(.system(size: 11.5, weight: selected ? .semibold : .medium))
+                .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.muted)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(
+                            selected
+                                ? AnyShapeStyle(BrandTheme.warmCopperGradient)
+                                : AnyShapeStyle(Color.black.opacity(0.28))
+                        )
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(selected ? Color.clear : BrandTheme.hairline, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
     }
 }

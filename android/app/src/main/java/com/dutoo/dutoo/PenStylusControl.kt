@@ -8,6 +8,7 @@ import com.dutoo.dutoo.protocol.PalmRejectionGate
 import com.dutoo.dutoo.protocol.PenAction
 import com.dutoo.dutoo.protocol.PenButtonMask
 import com.dutoo.dutoo.protocol.PenEvent
+import com.dutoo.dutoo.protocol.PenMoveCoalescer
 import com.dutoo.dutoo.protocol.PenStylusHandler
 import com.dutoo.dutoo.protocol.PenTiltMath
 import com.dutoo.dutoo.protocol.PenToolType
@@ -20,6 +21,7 @@ import com.dutoo.dutoo.protocol.PenToolType
  */
 object PenStylusControl {
     val palmRejectionGate = PalmRejectionGate()
+    private val moveCoalescer = PenMoveCoalescer()
 
     @Volatile
     var activeHandler: PenStylusHandler? = null
@@ -35,10 +37,12 @@ object PenStylusControl {
                 palmRejectionGate.enabled = config.palmRejection
                 if (!config.enabled) {
                     palmRejectionGate.reset()
+                    moveCoalescer.reset()
                 }
             }
         )
         activeHandler = handler
+        moveCoalescer.reset()
         palmRejectionGate.reset()
         return handlers + handler
     }
@@ -55,7 +59,9 @@ object PenStylusControl {
     fun handleStylusMotion(event: MotionEvent, normX: Float, normY: Float): Boolean {
         val penEvent = toPenEvent(event, normX, normY) ?: return false
         palmRejectionGate.onStylusAction(penEvent.action, event.eventTime)
-        val handler = activeHandler ?: return false
+        val handler = activeHandler
+        if (handler == null || !handler.currentConfig.enabled) return false
+        if (!moveCoalescer.shouldSend(penEvent)) return true
         var sent = false
         FileTransferControl.withControlGuard {
             sent = handler.sendPenEvent(penEvent)
