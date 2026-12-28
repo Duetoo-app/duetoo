@@ -15,8 +15,12 @@ public sealed class DotNetCryptoProvider : IPairingCryptoProvider, IAeadCryptoPr
     public byte[] HmacSha256(ReadOnlySpan<byte> key, ReadOnlySpan<byte> message) =>
         HMACSHA256.HashData(key, message);
 
-    public byte[] HkdfSha256(ReadOnlySpan<byte> ikm, ReadOnlySpan<byte> salt, ReadOnlySpan<byte> info, int byteCount) =>
-        HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, byteCount, salt, info);
+    public byte[] HkdfSha256(ReadOnlySpan<byte> ikm, ReadOnlySpan<byte> salt, ReadOnlySpan<byte> info, int byteCount)
+    {
+        var output = new byte[byteCount];
+        HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, output, salt, info);
+        return output;
+    }
 
     public byte[] RandomBytes(int count) =>
         RandomNumberGenerator.GetBytes(count);
