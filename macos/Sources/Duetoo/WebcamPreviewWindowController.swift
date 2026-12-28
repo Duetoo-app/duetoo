@@ -33,6 +33,7 @@ final class WebcamPreviewWindowController: NSWindowController, NSWindowDelegate 
             defer: false
         )
         window.title = "Duetoo Camera — \(deviceName)"
+        window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = Self.charcoal
         self.init(window: window)

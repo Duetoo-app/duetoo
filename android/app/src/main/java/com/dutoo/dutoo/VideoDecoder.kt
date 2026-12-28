@@ -14,10 +14,12 @@ class VideoDecoder(
 
     private var decoder: MediaCodec? = null
     private var isConfigured = false
+    private var awaitingKeyframe = false
     private var frameWidth = 0
     private var frameHeight = 0
 
     private val TIMEOUT_US = 10_000L
+    private val realtimeOperatingRateFps = 120
     private val isHevc = mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC
 
     init {
@@ -40,7 +42,8 @@ class VideoDecoder(
 
     fun decode(data: ByteArray) {
         try {
-            if (!isConfigured && containsParameterSet(data)) {
+            val isKeyframe = containsParameterSet(data)
+            if (!isConfigured && isKeyframe) {
                 configureDecoder(data)
             }
 
@@ -48,30 +51,49 @@ class VideoDecoder(
                 return
             }
 
-            val inputBufferIndex = decoder!!.dequeueInputBuffer(TIMEOUT_US)
-            if (inputBufferIndex >= 0) {
-                val inputBuffer = decoder!!.getInputBuffer(inputBufferIndex)
-                inputBuffer?.clear()
-                inputBuffer?.put(data)
-
-                decoder!!.queueInputBuffer(
-                    inputBufferIndex,
-                    0,
-                    data.size,
-                    System.nanoTime() / 1000,
-                    0
-                )
+            if (awaitingKeyframe) {
+                if (!isKeyframe) return
+                awaitingKeyframe = false
             }
 
-            val bufferInfo = MediaCodec.BufferInfo()
-            var outputBufferIndex = decoder!!.dequeueOutputBuffer(bufferInfo, 0)
+            val codec = decoder ?: return
+            drainOutput(codec)
 
-            while (outputBufferIndex >= 0) {
-                decoder!!.releaseOutputBuffer(outputBufferIndex, true)
-                outputBufferIndex = decoder!!.dequeueOutputBuffer(bufferInfo, 0)
+            var inputBufferIndex = codec.dequeueInputBuffer(TIMEOUT_US)
+            if (inputBufferIndex < 0) {
+                drainOutput(codec)
+                inputBufferIndex = codec.dequeueInputBuffer(TIMEOUT_US)
             }
+            if (inputBufferIndex < 0) {
+                // Dropping a P-frame breaks HEVC/AVC reference chains until the next IDR.
+                awaitingKeyframe = true
+                return
+            }
+
+            val inputBuffer = codec.getInputBuffer(inputBufferIndex)
+            inputBuffer?.clear()
+            inputBuffer?.put(data)
+
+            codec.queueInputBuffer(
+                inputBufferIndex,
+                0,
+                data.size,
+                System.nanoTime() / 1000,
+                0
+            )
+
+            drainOutput(codec)
         } catch (e: Exception) {
             android.util.Log.e("Duetoo", "decode failed", e)
+        }
+    }
+
+    private fun drainOutput(codec: MediaCodec) {
+        val bufferInfo = MediaCodec.BufferInfo()
+        var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+        while (outputBufferIndex >= 0) {
+            codec.releaseOutputBuffer(outputBufferIndex, true)
+            outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
         }
     }
 
@@ -138,7 +160,7 @@ class VideoDecoder(
         if (lowLatency) {
             format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
             format.setInteger(MediaFormat.KEY_PRIORITY, 0)
-            format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+            format.setInteger(MediaFormat.KEY_OPERATING_RATE, realtimeOperatingRateFps)
         }
 
         if (isHevc) {

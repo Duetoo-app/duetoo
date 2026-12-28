@@ -74,6 +74,7 @@ final class CastViewerWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         window.title = "Duetoo — \(deviceName)"
+        window.isReleasedWhenClosed = false
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = false

@@ -140,6 +140,7 @@ final class IncomingFilePromptController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         panel.title = "Incoming file"
+        panel.isReleasedWhenClosed = false
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isFloatingPanel = true

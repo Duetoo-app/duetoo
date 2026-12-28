@@ -29,7 +29,7 @@ enum HostSupport {
             return false
         }
         let options: NSDictionary = [
-            kAXTrustedCheckOptionPrompt.takeRetainedValue() as String: false
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false
         ]
         guard AXIsProcessTrustedWithOptions(options) else {
             return false
@@ -40,7 +40,7 @@ enum HostSupport {
     static func showPermissionAlert() {
         let needsScreen = !CGPreflightScreenCaptureAccess()
         let options: NSDictionary = [
-            kAXTrustedCheckOptionPrompt.takeRetainedValue() as String: false
+            kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false
         ]
         let needsAccessibility = !AXIsProcessTrustedWithOptions(options)
 

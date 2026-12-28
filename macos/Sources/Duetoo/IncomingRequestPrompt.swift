@@ -116,6 +116,7 @@ final class IncomingRequestPromptController: NSWindowController, NSWindowDelegat
             defer: false
         )
         panel.title = "Incoming connection"
+        panel.isReleasedWhenClosed = false
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isFloatingPanel = true

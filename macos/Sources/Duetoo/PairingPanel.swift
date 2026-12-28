@@ -515,6 +515,7 @@ final class PairingPanelController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         panel.title = title
+        panel.isReleasedWhenClosed = false
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isFloatingPanel = true
