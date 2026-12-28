@@ -46,7 +46,7 @@ public sealed class WindowsGdiCapture : IScreenCaptureSession
         {
             bitmap = CreateCompatibleBitmap(screenDc, width, height);
             oldObj = SelectObject(memDc, bitmap);
-            _ = BitBlt(
+            if (!BitBlt(
                 memDc,
                 0,
                 0,
@@ -55,7 +55,10 @@ public sealed class WindowsGdiCapture : IScreenCaptureSession
                 screenDc,
                 TargetMonitor.Bounds.Left,
                 TargetMonitor.Bounds.Top,
-                Srccopy | CaptureBlt);
+                Srccopy | CaptureBlt))
+            {
+                throw new InvalidOperationException($"BitBlt failed (Win32 error {Marshal.GetLastWin32Error()}).");
+            }
 
             var bmi = new BitmapInfo
             {
@@ -70,7 +73,12 @@ public sealed class WindowsGdiCapture : IScreenCaptureSession
                 },
             };
 
-            _ = GetDIBits(memDc, bitmap, 0, (uint)height, buffer, ref bmi, 0);
+            var copied = GetDIBits(memDc, bitmap, 0, (uint)height, buffer, ref bmi, 0);
+            if (copied == 0)
+            {
+                throw new InvalidOperationException($"GetDIBits failed (Win32 error {Marshal.GetLastWin32Error()}).");
+            }
+
             return new CapturedFrame(width, height, Stopwatch.GetTimestamp(), buffer);
         }
         finally
@@ -167,12 +175,12 @@ public sealed class WindowsGdiCapture : IScreenCaptureSession
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
 
-    [DllImport("gdi32.dll")]
+    [DllImport("gdi32.dll", SetLastError = true)]
     private static extern bool BitBlt(
         IntPtr hdcDest, int nXDest, int nYDest, int nWidth, int nHeight,
         IntPtr hdcSrc, int nXSrc, int nYSrc, int dwRop);
 
-    [DllImport("gdi32.dll")]
+    [DllImport("gdi32.dll", SetLastError = true)]
     private static extern int GetDIBits(
         IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines,
         [Out] byte[] lpvBits, ref BitmapInfo lpbi, uint uUsage);

@@ -94,4 +94,20 @@ public sealed class WizzoBlockersRegressionTests
         Assert.Equal(zHost, zDev);
         Assert.False(_crypto.Verify(new byte[] { 0, 1, 2 }, offerMsg, new byte[64]));
     }
+
+    [Fact]
+    public void L7_EncodeOffer_TruncatesUtf8AtRuneBoundary()
+    {
+        var offer = AuthFrameWire.EncodeOffer(
+            new byte[16],
+            new byte[65],
+            new byte[32],
+            new byte[65],
+            "جهاز-مصطفى-الخاص-بالاختبار-الطويل-جدًا");
+        var nameLen = offer[16 + 65 + 32 + 65 + 1];
+        Assert.InRange(nameLen, 1, 32);
+        var nameBytes = offer.AsSpan(16 + 65 + 32 + 65 + 2, nameLen).ToArray();
+        var decoded = System.Text.Encoding.UTF8.GetString(nameBytes);
+        Assert.DoesNotContain('\uFFFD', decoded);
+    }
 }
