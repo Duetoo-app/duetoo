@@ -7,6 +7,8 @@ using Duetoo.Core.Pairing;
 using Duetoo.Core.Protocol;
 using Duetoo.Core.Video;
 using Duetoo.Core.Wire;
+using Duetoo.Windows.Platform.Capture;
+using Duetoo.Windows.Platform.Display;
 using Duetoo.Windows.Platform.Network;
 using Duetoo.Windows.Platform.Security;
 
@@ -96,29 +98,86 @@ internal sealed class HostSessionRunner
                 }
 
                 using var _ = new CleanupAction(sessionCrypto.Zeroize);
+                var monitors = DisplayCatalog.EnumerateMonitors();
+                var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+                if (primary is null)
+                {
+                    Console.WriteLine("[session] No active monitors found to capture.");
+                    return;
+                }
+
+                var captureWidth = Math.Max(2, primary.Bounds.Width & ~1);
+                var captureHeight = Math.Max(2, primary.Bounds.Height & ~1);
+                var linkKind = transport == DuetooTransportKind.UsbCable ? LinkKind.Usb : LinkKind.Wifi;
+                var targetFps = 30;
+                var targetBps = BitratePlanner.TargetBps(captureWidth, captureHeight, targetFps, QualityPreset.Balanced, linkKind, StreamCodec.Avc);
+
                 var chosen = HandshakeWire.ChooseBestAvcProfile(hello.Profiles);
                 var ack = new HelloAck(
                     HandshakeWire.ProtocolVersion,
-                    (ushort)Math.Clamp(hello.WidthPx, 320, 3840),
-                    (ushort)Math.Clamp(hello.HeightPx, 240, 2160),
+                    (ushort)captureWidth,
+                    (ushort)captureHeight,
                     chosen.Profile,
                     chosen.Level,
-                    30);
+                    (byte)targetFps);
                 await stream.WriteAsync(HandshakeWire.EncodeAck(ack), ct).ConfigureAwait(false);
                 await stream.WriteAsync(DisplayModeFrame.Encode(DisplayMode.Mirror), ct).ConfigureAwait(false);
-                Console.WriteLine($"[session] ENCRYPTED + HACK sent ({ack.WidthPx}x{ack.HeightPx} AVC {ack.Profile}/{ack.Level} @{ack.Fps}fps, Mirror).");
-                Console.WriteLine("[session] Note: H.264 encoder plugin lands next; holding encrypted session open until disconnect.");
+                Console.WriteLine($"[session] ENCRYPTED + LIVE MIRROR started ({captureWidth}x{captureHeight} @{targetFps}fps, {targetBps / 1_000_000.0:F1} Mbps, {transport}).");
 
-                // Hold socket open until peer disconnects.
-                var drain = new byte[1024];
-                while (!ct.IsCancellationRequested)
+                using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var writeGate = new SemaphoreSlim(1, 1);
+
+                var readTask = Task.Run(async () =>
                 {
-                    var n = await stream.ReadAsync(drain, ct).ConfigureAwait(false);
-                    if (n == 0)
+                    var drain = new byte[2048];
+                    try
                     {
-                        break;
+                        while (!sessionCts.IsCancellationRequested)
+                        {
+                            var n = await stream.ReadAsync(drain, sessionCts.Token).ConfigureAwait(false);
+                            if (n == 0)
+                            {
+                                break;
+                            }
+                        }
                     }
-                }
+                    catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException)
+                    {
+                        // Peer closed.
+                    }
+                    finally
+                    {
+                        await sessionCts.CancelAsync().ConfigureAwait(false);
+                    }
+                }, sessionCts.Token);
+
+                using var capture = new WindowsGdiCapture(primary, targetFps);
+                using var encoder = new OpenH264VideoEncoder();
+                encoder.Configure(new VideoEncoderConfig(captureWidth, captureHeight, targetFps, targetBps, 5, StreamCodec.Avc));
+
+                await capture.StartAsync(async frame =>
+                {
+                    var packet = encoder.Encode(frame);
+                    if (packet is null || packet.AnnexBPayload.IsEmpty)
+                    {
+                        return;
+                    }
+
+                    await writeGate.WaitAsync(sessionCts.Token).ConfigureAwait(false);
+                    try
+                    {
+                        var (nonce, ctBytes) = sessionCrypto.Seal(EncryptedRecordKind.Video, packet.AnnexBPayload.Span);
+                        var wireRecord = EncryptedRecordWire.EncodeVideo(nonce, ctBytes);
+                        await stream.WriteAsync(wireRecord, sessionCts.Token).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        writeGate.Release();
+                    }
+                }, sessionCts.Token).ConfigureAwait(false);
+
+                await readTask.ConfigureAwait(false);
+                Console.WriteLine("[session] Mirror session closed cleanly.");
             }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException)
             {
