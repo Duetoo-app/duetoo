@@ -311,6 +311,7 @@ final class FileDropPanelController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         panel.title = "File Drop"
+        panel.isReleasedWhenClosed = false
         panel.titlebarAppearsTransparent = true
         panel.titleVisibility = .hidden
         panel.isFloatingPanel = true
