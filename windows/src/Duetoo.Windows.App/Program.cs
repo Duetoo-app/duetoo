@@ -1,13 +1,16 @@
+using System.Diagnostics;
 using System.Reflection;
 using Duetoo.Core.Protocol;
 using Duetoo.Core.Testing;
 using Duetoo.Windows.Platform;
+using Duetoo.Windows.Platform.Capture;
+using Duetoo.Windows.Platform.Display;
 
 namespace Duetoo.Windows.App;
 
 internal static class Program
 {
-    private static int Main(string[] args)
+    private static async Task<int> Main(string[] args)
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
 
@@ -22,11 +25,20 @@ internal static class Program
             return RunSmokeTest(version);
         }
 
-        Console.WriteLine($"Duetoo for Windows {version} (Spec 032 scaffold)");
-        Console.WriteLine($"OS: {PlatformInfo.OsDescription}");
-        Console.WriteLine($"Protocol: {ProtocolConstants.Magic} v{ProtocolConstants.ProtocolVersion} (TCP {ProtocolConstants.DefaultTcpPort})");
-        Console.WriteLine($"DNS-SD available: {PlatformInfo.SupportsDnsServiceRegister}");
-        Console.WriteLine($"Windows 11 Virtual Camera available: {PlatformInfo.SupportsVirtualCamera}");
+        if (args.Contains("--test-capture", StringComparer.OrdinalIgnoreCase))
+        {
+            return RunCaptureTest();
+        }
+
+        using var cts = new CancellationTokenSource();
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            cts.Cancel();
+        };
+
+        var runner = new HostSessionRunner();
+        await runner.RunAsync(cts.Token).ConfigureAwait(false);
         return 0;
     }
 
@@ -44,11 +56,28 @@ internal static class Program
         }
         catch (DirectoryNotFoundException)
         {
-            // Expected when running the published standalone executable outside the repo checkout.
             Console.WriteLine("[smoke-test] Standalone mode (no repo fixtures directory nearby).");
         }
 
         Console.WriteLine("[smoke-test] PASS");
+        return 0;
+    }
+
+    private static int RunCaptureTest()
+    {
+        var monitors = DisplayCatalog.EnumerateMonitors();
+        var primary = monitors.FirstOrDefault(m => m.IsPrimary) ?? monitors.FirstOrDefault();
+        if (primary is null)
+        {
+            Console.WriteLine("[capture-test] No active monitors found.");
+            return 1;
+        }
+
+        using var capture = new WindowsGdiCapture(primary);
+        var sw = Stopwatch.StartNew();
+        var frame = capture.CaptureSingleFrame();
+        sw.Stop();
+        Console.WriteLine($"[capture-test] Monitor={primary.DeviceName} {frame.Width}x{frame.Height} bytes={frame.Buffer.Length} elapsed={sw.ElapsedMilliseconds}ms");
         return 0;
     }
 }
