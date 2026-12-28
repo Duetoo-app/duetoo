@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --duetoo-canvas: #101114;
+  --duetoo-surface: #1a1b1f;
+  --duetoo-surface-elevated: #202227;
+  --duetoo-cream: #f4f1ea;
+  --duetoo-sand: #f0c88c;
+  --duetoo-copper: #e7a15a;
+  --duetoo-bronze: #d4843e;
+  --duetoo-muted: #a7a6a3;
+  --duetoo-subtle: #6e6e73;
+  --duetoo-hairline: rgba(244, 241, 234, 0.08);
+  color-scheme: dark;
+}
+
+html {
+  background-color: var(--duetoo-canvas);
+  color: var(--duetoo-cream);
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  background-color: var(--duetoo-canvas);
+  color: var(--duetoo-cream);
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Hide horizontal scrollbar on compact mobile nav strip */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
