@@ -21,9 +21,15 @@ $PublishDir = Join-Path $WindowsRoot "artifacts\publish\$Runtime"
 
 Write-Host "==> Restoring $SolutionPath"
 dotnet restore $SolutionPath
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet restore failed with exit code $LASTEXITCODE"
+}
 
 Write-Host "==> Building ($Configuration)"
 dotnet build $SolutionPath -c $Configuration --no-restore
+if ($LASTEXITCODE -ne 0) {
+    throw "dotnet build failed with exit code $LASTEXITCODE"
+}
 
 if (-not $SkipTests) {
     Write-Host "==> Running Duetoo.Core.Tests with coverage"
@@ -32,6 +38,9 @@ if (-not $SkipTests) {
         --no-build `
         --collect:"XPlat Code Coverage" `
         --results-directory (Join-Path $WindowsRoot "artifacts\test-results")
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet test failed with exit code $LASTEXITCODE"
+    }
 }
 
 Write-Host "==> Publishing Duetoo.exe -> $PublishDir"
