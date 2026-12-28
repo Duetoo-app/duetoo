@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>Duetoo.Windows.App</RootNamespace>
+    <AssemblyName>Duetoo</AssemblyName>
+    <RuntimeIdentifier Condition="'$(PublishSingleFile)' == 'true'">win-x64</RuntimeIdentifier>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Duetoo.Core\Duetoo.Core.csproj" />
+    <ProjectReference Include="..\Duetoo.Windows.Platform\Duetoo.Windows.Platform.csproj" />
+  </ItemGroup>
+</Project>
