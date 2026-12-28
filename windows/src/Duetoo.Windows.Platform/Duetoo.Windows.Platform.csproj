@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RootNamespace>Duetoo.Windows.Platform</RootNamespace>
+    <AssemblyName>Duetoo.Windows.Platform</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Duetoo.Core\Duetoo.Core.csproj" />
+  </ItemGroup>
+</Project>
