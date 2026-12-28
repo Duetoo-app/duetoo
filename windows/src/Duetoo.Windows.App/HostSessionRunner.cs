@@ -162,7 +162,7 @@ internal sealed class HostSessionRunner
         }
 
         var transcript = PairingCrypto.Transcript(_crypto, identPayload, offerPayload, reveal.EphC);
-        var deviceSigMsg = PairingCrypto.Concat(PairingCrypto.DeviceSigLabel, transcript);
+        var deviceSigMsg = PairingCrypto.DeviceSigMessage(transcript);
         if (!_crypto.Verify(ident.DevicePub, deviceSigMsg, reveal.SignatureC))
         {
             Console.WriteLine("[auth] Device signature verification failed.");
@@ -186,7 +186,7 @@ internal sealed class HostSessionRunner
         var sessionKey = PairingCrypto.SessionKey(_crypto, sharedZ, ident.NonceC, nonceH);
         var kRoot = TransportCrypto.RootFromSessionKey(_crypto, sessionKey, transcript);
         var acceptMac = PairingCrypto.AcceptMac(_crypto, sessionKey, transcript, DevicePermission.ViewOnly, trusted: true);
-        var hostSigMsg = PairingCrypto.Concat(PairingCrypto.HostSigLabel, transcript, [(byte)DevicePermission.ViewOnly, 1]);
+        var hostSigMsg = PairingCrypto.HostSigMessage(transcript, DevicePermission.ViewOnly, trusted: true);
         var hostSig = _crypto.Sign(_identity.PrivateKey, hostSigMsg);
         var acceptPayload = AuthFrameWire.EncodeAccept(acceptMac, hostSig, (byte)DevicePermission.ViewOnly, trusted: true);
         await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.Accept, acceptPayload)), ct).ConfigureAwait(false);

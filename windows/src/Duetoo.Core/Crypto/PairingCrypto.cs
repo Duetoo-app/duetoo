@@ -113,6 +113,12 @@ public static class PairingCrypto
         return crypto.HmacSha256(sessionKey, message);
     }
 
+    public static byte[] DeviceSigMessage(ReadOnlySpan<byte> transcript) =>
+        Concat(DeviceSigLabel, transcript);
+
+    public static byte[] HostSigMessage(ReadOnlySpan<byte> transcript, DevicePermission permission, bool trusted) =>
+        Concat(HostSigLabel, transcript, new[] { (byte)permission, (byte)(trusted ? 1 : 0) });
+
     public static byte[] KeyOfferMessage(
         ReadOnlySpan<byte> nonceC,
         ReadOnlySpan<byte> nonceH,
