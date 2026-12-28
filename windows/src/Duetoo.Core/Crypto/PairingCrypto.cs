@@ -119,6 +119,20 @@ public static class PairingCrypto
     public static byte[] HostSigMessage(ReadOnlySpan<byte> transcript, DevicePermission permission, bool trusted) =>
         Concat(HostSigLabel, transcript, new[] { (byte)permission, (byte)(trusted ? 1 : 0) });
 
+    public static byte[] HostReauthMessage(
+        ReadOnlySpan<byte> nonceC,
+        ReadOnlySpan<byte> nonceH,
+        ReadOnlySpan<byte> deviceId,
+        ReadOnlySpan<byte> hostId) =>
+        Concat(HostReauthLabel, nonceC, nonceH, deviceId, hostId);
+
+    public static byte[] DeviceReauthMessage(
+        ReadOnlySpan<byte> nonceC,
+        ReadOnlySpan<byte> nonceH,
+        ReadOnlySpan<byte> deviceId,
+        ReadOnlySpan<byte> hostId) =>
+        Concat(DeviceReauthLabel, nonceC, nonceH, deviceId, hostId);
+
     public static byte[] KeyOfferMessage(
         ReadOnlySpan<byte> nonceC,
         ReadOnlySpan<byte> nonceH,
@@ -169,7 +183,7 @@ public static class PairingCrypto
     public static bool ConstantTimeEquals(ReadOnlySpan<byte> left, ReadOnlySpan<byte> right) =>
         CryptographicOperations.FixedTimeEquals(left, right);
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
     {
         var output = new byte[a.Length + b.Length];
         a.CopyTo(output);
@@ -177,7 +191,7 @@ public static class PairingCrypto
         return output;
     }
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c)
     {
         var output = new byte[a.Length + b.Length + c.Length];
         var offset = 0;
@@ -187,7 +201,7 @@ public static class PairingCrypto
         return output;
     }
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d)
     {
         var output = new byte[a.Length + b.Length + c.Length + d.Length];
         var offset = 0;
@@ -198,7 +212,7 @@ public static class PairingCrypto
         return output;
     }
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e)
     {
         var output = new byte[a.Length + b.Length + c.Length + d.Length + e.Length];
         var offset = 0;
@@ -210,7 +224,7 @@ public static class PairingCrypto
         return output;
     }
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e, ReadOnlySpan<byte> f)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e, ReadOnlySpan<byte> f)
     {
         var output = new byte[a.Length + b.Length + c.Length + d.Length + e.Length + f.Length];
         var offset = 0;
@@ -223,7 +237,7 @@ public static class PairingCrypto
         return output;
     }
 
-    internal static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e, ReadOnlySpan<byte> f, ReadOnlySpan<byte> g)
+    public static byte[] Concat(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, ReadOnlySpan<byte> c, ReadOnlySpan<byte> d, ReadOnlySpan<byte> e, ReadOnlySpan<byte> f, ReadOnlySpan<byte> g)
     {
         var output = new byte[a.Length + b.Length + c.Length + d.Length + e.Length + f.Length + g.Length];
         var offset = 0;
