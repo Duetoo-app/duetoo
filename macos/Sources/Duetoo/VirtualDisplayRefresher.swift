@@ -68,6 +68,7 @@ final class VirtualDisplayRefresher {
             defer: false
         )
         win.isOpaque = false
+        win.isReleasedWhenClosed = false
         win.backgroundColor = .black
         win.hasShadow = false
         win.level = .normal
