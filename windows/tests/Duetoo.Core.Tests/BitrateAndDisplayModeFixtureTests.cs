@@ -32,10 +32,10 @@ public sealed class BitrateAndDisplayModeFixtureTests
     [Fact]
     public void BitratePlan_HevcScalesBySeventyPercent()
     {
-        var avc = BitratePlanner.TargetBps(1920, 1080, 60, QualityPreset.Balanced, LinkKind.Usb, StreamCodec.Avc);
-        var hevc = BitratePlanner.TargetBps(1920, 1080, 60, QualityPreset.Balanced, LinkKind.Usb, StreamCodec.Hevc);
+        var avc = BitratePlanner.TargetBps(2560, 1600, 60, QualityPreset.Sharp, LinkKind.Usb, StreamCodec.Avc);
+        var hevc = BitratePlanner.TargetBps(2560, 1600, 60, QualityPreset.Sharp, LinkKind.Usb, StreamCodec.Hevc);
         Assert.True(hevc < avc);
-        Assert.Equal((int)Math.Round(1920.0 * 1080 * 60 * 0.09 * 0.70), hevc);
+        Assert.Equal((int)Math.Round(2560.0 * 1600 * 60 * 0.12 * 0.70), hevc);
     }
 
     [Fact]
