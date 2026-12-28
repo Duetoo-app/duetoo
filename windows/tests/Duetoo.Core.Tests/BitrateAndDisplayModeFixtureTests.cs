@@ -26,7 +26,7 @@ public sealed class BitrateAndDisplayModeFixtureTests
             Assert.Equal(expected, actual);
         }
 
-        Assert.Equal(root.GetProperty("hevc_profile_idc").GetByte(), QualityPresetExtensions.HevcProfileIdc);
+        Assert.Equal(QualityPresetExtensions.HevcProfileIdc, root.GetProperty("hevc_profile_idc").GetByte());
     }
 
     [Fact]
