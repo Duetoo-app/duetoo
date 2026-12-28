@@ -159,9 +159,9 @@ public static class AuthFrameWire
         }
 
         using var ms = new MemoryStream(maxBytes);
+        Span<byte> tmp = stackalloc byte[4];
         foreach (var rune in value.EnumerateRunes())
         {
-            Span<byte> tmp = stackalloc byte[4];
             var written = rune.EncodeToUtf8(tmp);
             if (ms.Length + written > maxBytes)
             {
