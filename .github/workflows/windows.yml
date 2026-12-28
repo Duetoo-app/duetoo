@@ -40,7 +40,8 @@ jobs:
       - name: Build, test, publish and smoke-test Duetoo.exe
         shell: pwsh
         run: |
-          ./windows/scripts/build-windows.ps1 -Configuration Release -Runtime win-x64 -PublishSingleFile
+          # Publish self-contained folder so native openh264-2.4.1-win64.dll sits beside Duetoo.exe (Wizzo H1).
+          ./windows/scripts/build-windows.ps1 -Configuration Release -Runtime win-x64
 
       - name: Verify --version flag
         shell: pwsh

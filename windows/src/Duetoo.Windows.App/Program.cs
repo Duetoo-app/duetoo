@@ -77,7 +77,9 @@ internal static class Program
         var sw = Stopwatch.StartNew();
         var frame = capture.CaptureSingleFrame();
         sw.Stop();
-        Console.WriteLine($"[capture-test] Monitor={primary.DeviceName} {frame.Width}x{frame.Height} bytes={frame.Buffer.Length} elapsed={sw.ElapsedMilliseconds}ms");
-        return 0;
+        var span = frame.Buffer.Span;
+        var hasNonZero = span.IndexOfAnyExcept((byte)0) >= 0;
+        Console.WriteLine($"[capture-test] Monitor={primary.DeviceName} {frame.Width}x{frame.Height} bytes={frame.Buffer.Length} nonZero={hasNonZero} elapsed={sw.ElapsedMilliseconds}ms");
+        return hasNonZero ? 0 : 1;
     }
 }

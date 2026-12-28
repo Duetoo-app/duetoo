@@ -13,7 +13,7 @@ The Windows host speaks the **exact same encrypted wire protocol** as the macOS 
 | Hardware Video Encode | **Media Foundation** H.264 / HEVC (`MFT_CATEGORY_VIDEO_ENCODER`) | `VideoToolbox` (`VTCompressionSession`) |
 | Touch & Pro Stylus Input | **`InjectSyntheticPointerInput`** (`POINTER_TYPE_TOUCH` & `POINTER_TYPE_PEN` with `pressure`, `tiltX`, `tiltY`, `PEN_FLAG_ERASER`, `PEN_FLAG_BARREL`) | `CGEvent` (`TouchInjector.swift`, `PenStylusInjector.swift`) |
 | Discovery | **Win32 DNS-SD** (`DnsServiceRegister` for `_duetoo._tcp.local`, TXT `dn`/`id`/`v`) | `NWListener.Service` (`NetworkServer.swift`) |
-| Pairing & Key Storage | **Windows Credential Manager / DPAPI** + `libsodium` / CNG `ChaCha20-Poly1305` + `X25519` | `Keychain` + `CryptoKit` |
+| Pairing & Key Storage | **Windows Credential Manager / DPAPI** + .NET 8 `ChaCha20-Poly1305` + P-256 ECDH/ECDSA | `Keychain` + `CryptoKit` |
 | UI & Tray | **WinUI 3** System Tray + Control Center | `AppKit` Menu Bar + `SwiftUI` Control Center |
 
 ## Solution Layout (Milestone 3 — Spec 032)

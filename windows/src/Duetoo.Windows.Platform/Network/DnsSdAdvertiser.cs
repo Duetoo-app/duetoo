@@ -7,12 +7,18 @@ namespace Duetoo.Windows.Platform.Network;
 /// <summary>
 /// Advertises <c>_duetoo._tcp.local</c> via Windows 10/11 native DNS-SD
 /// (<c>dnsapi.dll</c> <c>DnsServiceRegister</c>) with zero Bonjour dependency.
+/// Preserves the native <c>DNS_SERVICE_INSTANCE</c> for proper deregistration (Wizzo M3).
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 public sealed class DnsSdAdvertiser : IDisposable
 {
     private const int DnsRequestPending = 9506;
     private DnsServiceCancel _cancel;
+    private IntPtr _servicePtr;
+    private IntPtr[] _keyPtrs = [];
+    private IntPtr[] _valPtrs = [];
+    private GCHandle _keysHandle;
+    private GCHandle _valsHandle;
     private bool _registered;
 
     public bool IsRegistered => _registered;
@@ -21,6 +27,11 @@ public sealed class DnsSdAdvertiser : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(displayName);
         ArgumentException.ThrowIfNullOrWhiteSpace(hostIdHex);
+
+        if (_registered)
+        {
+            Dispose();
+        }
 
         var instanceName = $"{displayName}.{ProtocolConstants.MdnsServiceType}";
         var hostTarget = $"{Environment.MachineName}.local";
@@ -37,70 +48,91 @@ public sealed class DnsSdAdvertiser : IDisposable
             ProtocolConstants.ProtocolVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
         };
 
-        var keyPtrs = keys.Select(Marshal.StringToHGlobalUni).ToArray();
-        var valPtrs = values.Select(Marshal.StringToHGlobalUni).ToArray();
-        var keysHandle = GCHandle.Alloc(keyPtrs, GCHandleType.Pinned);
-        var valsHandle = GCHandle.Alloc(valPtrs, GCHandleType.Pinned);
-        var servicePtr = IntPtr.Zero;
+        _keyPtrs = keys.Select(Marshal.StringToHGlobalUni).ToArray();
+        _valPtrs = values.Select(Marshal.StringToHGlobalUni).ToArray();
+        _keysHandle = GCHandle.Alloc(_keyPtrs, GCHandleType.Pinned);
+        _valsHandle = GCHandle.Alloc(_valPtrs, GCHandleType.Pinned);
 
-        try
+        var instance = new DnsServiceInstance
         {
-            var instance = new DnsServiceInstance
-            {
-                ServiceName = instanceName,
-                HostName = hostTarget,
-                Port = port,
-                TxtCount = (uint)keys.Length,
-                Keys = keysHandle.AddrOfPinnedObject(),
-                Values = valsHandle.AddrOfPinnedObject(),
-            };
-            servicePtr = Marshal.AllocHGlobal(Marshal.SizeOf<DnsServiceInstance>());
-            Marshal.StructureToPtr(instance, servicePtr, false);
+            ServiceName = instanceName,
+            HostName = hostTarget,
+            Port = port,
+            TxtCount = (uint)keys.Length,
+            Keys = _keysHandle.AddrOfPinnedObject(),
+            Values = _valsHandle.AddrOfPinnedObject(),
+        };
+        _servicePtr = Marshal.AllocHGlobal(Marshal.SizeOf<DnsServiceInstance>());
+        Marshal.StructureToPtr(instance, _servicePtr, false);
 
-            var request = new DnsServiceRegisterRequest
-            {
-                Version = 1,
-                InterfaceIndex = 0,
-                ServiceInstance = servicePtr,
-                RegisterCompletionCallback = IntPtr.Zero,
-                QueryContext = IntPtr.Zero,
-                Credentials = IntPtr.Zero,
-                UnicastEnabled = 0,
-            };
-
-            var status = DnsServiceRegister(ref request, ref _cancel);
-            _registered = status == 0 || status == DnsRequestPending;
-            return status;
-        }
-        finally
+        var request = new DnsServiceRegisterRequest
         {
-            if (servicePtr != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(servicePtr);
-            }
+            Version = 1,
+            InterfaceIndex = 0,
+            ServiceInstance = _servicePtr,
+            RegisterCompletionCallback = IntPtr.Zero,
+            QueryContext = IntPtr.Zero,
+            Credentials = IntPtr.Zero,
+            UnicastEnabled = 0,
+        };
 
-            keysHandle.Free();
-            valsHandle.Free();
-            foreach (var p in keyPtrs)
-            {
-                Marshal.FreeHGlobal(p);
-            }
-
-            foreach (var p in valPtrs)
-            {
-                Marshal.FreeHGlobal(p);
-            }
+        var status = DnsServiceRegister(ref request, ref _cancel);
+        _registered = status == 0 || status == DnsRequestPending;
+        if (!_registered)
+        {
+            ReleaseNativeResources();
         }
+
+        return status;
     }
 
     public void Dispose()
     {
-        if (_registered)
+        if (_registered && _servicePtr != IntPtr.Zero)
         {
-            var request = new DnsServiceRegisterRequest { Version = 1 };
+            var request = new DnsServiceRegisterRequest
+            {
+                Version = 1,
+                ServiceInstance = _servicePtr,
+            };
             _ = DnsServiceDeRegister(ref request, ref _cancel);
             _registered = false;
         }
+
+        ReleaseNativeResources();
+    }
+
+    private void ReleaseNativeResources()
+    {
+        if (_servicePtr != IntPtr.Zero)
+        {
+            Marshal.DestroyStructure<DnsServiceInstance>(_servicePtr);
+            Marshal.FreeHGlobal(_servicePtr);
+            _servicePtr = IntPtr.Zero;
+        }
+
+        if (_keysHandle.IsAllocated)
+        {
+            _keysHandle.Free();
+        }
+
+        if (_valsHandle.IsAllocated)
+        {
+            _valsHandle.Free();
+        }
+
+        foreach (var p in _keyPtrs)
+        {
+            Marshal.FreeHGlobal(p);
+        }
+
+        foreach (var p in _valPtrs)
+        {
+            Marshal.FreeHGlobal(p);
+        }
+
+        _keyPtrs = [];
+        _valPtrs = [];
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

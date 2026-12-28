@@ -135,13 +135,9 @@ public static class AuthFrameWire
         ReadOnlySpan<byte> nonceH,
         ReadOnlySpan<byte> ephH,
         string hostName,
-        uint capabilitiesMask = 0x3C)
+        byte pairingTtlSeconds = 60)
     {
-        var nameBytes = Encoding.UTF8.GetBytes(hostName);
-        if (nameBytes.Length > 32)
-        {
-            nameBytes = nameBytes[..32];
-        }
+        var nameBytes = TruncateUtf8(hostName, 32);
 
         var output = new byte[16 + 65 + 32 + 65 + 1 + 1 + nameBytes.Length];
         var offset = 0;
@@ -149,10 +145,33 @@ public static class AuthFrameWire
         hostPub.CopyTo(output.AsSpan(offset)); offset += 65;
         nonceH.CopyTo(output.AsSpan(offset)); offset += 32;
         ephH.CopyTo(output.AsSpan(offset)); offset += 65;
-        output[offset++] = (byte)(capabilitiesMask & 0xFF);
+        output[offset++] = pairingTtlSeconds;
         output[offset++] = (byte)nameBytes.Length;
         nameBytes.CopyTo(output, offset);
         return output;
+    }
+
+    private static byte[] TruncateUtf8(string value, int maxBytes)
+    {
+        if (string.IsNullOrEmpty(value))
+        {
+            return [];
+        }
+
+        using var ms = new MemoryStream(maxBytes);
+        Span<byte> tmp = stackalloc byte[4];
+        foreach (var rune in value.EnumerateRunes())
+        {
+            var written = rune.EncodeToUtf8(tmp);
+            if (ms.Length + written > maxBytes)
+            {
+                break;
+            }
+
+            ms.Write(tmp[..written]);
+        }
+
+        return ms.ToArray();
     }
 
     public static RevealPayload? DecodeReveal(ReadOnlySpan<byte> payload)

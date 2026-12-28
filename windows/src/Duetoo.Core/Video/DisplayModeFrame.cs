@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using Duetoo.Core.Crypto;
 
 namespace Duetoo.Core.Video;
 
@@ -24,6 +25,23 @@ public static class DisplayModeFrame
         frame[4] = TypeDisplayMode;
         BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(5), 1);
         frame[7] = (byte)mode;
+        return frame;
+    }
+
+    /// <summary>
+    /// Post-<c>CRYPTO_ON</c> sealed <c>DISPLAY_MODE</c> DAUT frame (Wizzo B2).
+    /// Encrypts the 1-byte mode with <c>EncryptedRecordKind.Control</c> and <c>dautType = 0x0C</c>.
+    /// </summary>
+    public static byte[] EncodeSealed(SessionCryptoState sessionCrypto, DisplayMode mode)
+    {
+        ArgumentNullException.ThrowIfNull(sessionCrypto);
+        var (nonce, ct) = sessionCrypto.Seal(EncryptedRecordKind.Control, [(byte)mode], dautType: TypeDisplayMode);
+        var payload = PairingCrypto.Concat(nonce, ct);
+        var frame = new byte[7 + payload.Length];
+        Magic.CopyTo(frame, 0);
+        frame[4] = TypeDisplayMode;
+        BinaryPrimitives.WriteUInt16BigEndian(frame.AsSpan(5), (ushort)payload.Length);
+        payload.CopyTo(frame, 7);
         return frame;
     }
 

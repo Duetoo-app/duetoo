@@ -30,12 +30,18 @@ public sealed class OpenH264VideoEncoder : IVideoEncoder
         _frameCount = 0;
 
         var encoder = new H264Encoder();
-        encoder.Initialize(
+        var rc = encoder.Initialize(
             config.Width,
             config.Height,
             config.TargetBitrateBps,
             config.Fps,
             ConfigType.ScreenCaptureBasic);
+        if (rc != 0)
+        {
+            encoder.Dispose();
+            throw new InvalidOperationException($"OpenH264 Initialize failed with code {rc} ({config.Width}x{config.Height} @{config.Fps}fps).");
+        }
+
         _encoder = encoder;
     }
 
@@ -64,10 +70,25 @@ public sealed class OpenH264VideoEncoder : IVideoEncoder
             _encoder.ForceIntraFrame();
         }
 
-        var handle = GCHandle.Alloc(frame.Buffer.ToArray(), GCHandleType.Pinned);
+        // Avoid copying the full frame buffer when already backed by a managed array (Wizzo L1).
+        byte[] backing;
+        int offset;
+        if (MemoryMarshal.TryGetArray(frame.Buffer, out var segment) && segment.Array is not null)
+        {
+            backing = segment.Array;
+            offset = segment.Offset;
+        }
+        else
+        {
+            backing = frame.Buffer.ToArray();
+            offset = 0;
+        }
+
+        var handle = GCHandle.Alloc(backing, GCHandleType.Pinned);
         try
         {
-            var rgb = new RgbImage(ImageFormat.Bgra, frame.Width, frame.Height, handle.AddrOfPinnedObject());
+            var ptr = IntPtr.Add(handle.AddrOfPinnedObject(), offset);
+            var rgb = new RgbImage(ImageFormat.Bgra, frame.Width, frame.Height, ptr);
             if (!_encoder.Encode(rgb, out var encoded) || encoded is null || encoded.Length == 0)
             {
                 return null;

@@ -1,7 +1,7 @@
-using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Runtime.Versioning;
+using System.Security.Cryptography;
 using Duetoo.Core.Crypto;
 using Duetoo.Core.Pairing;
 using Duetoo.Core.Protocol;
@@ -17,9 +17,11 @@ namespace Duetoo.Windows.App;
 [SupportedOSPlatform("windows10.0.19041.0")]
 internal sealed class HostSessionRunner
 {
+    private static readonly TimeSpan HandshakeTimeout = TimeSpan.FromSeconds(30);
     private readonly DotNetCryptoProvider _crypto = new();
     private readonly HostIdentityRecord _identity;
     private readonly DpapiTrustedDeviceStore _trustedStore = new();
+    private readonly SemaphoreSlim _pairingPromptGate = new(1, 1);
     private readonly string _hostName;
 
     public HostSessionRunner()
@@ -32,7 +34,7 @@ internal sealed class HostSessionRunner
     {
         var hostIdHex = Convert.ToHexString(_identity.HostId).ToLowerInvariant();
         Console.WriteLine("================================================");
-        Console.WriteLine($" Duetoo Windows Host (Live MVP)");
+        Console.WriteLine(" Duetoo Windows Host (Live MVP)");
         Console.WriteLine($" PC Name : {_hostName}");
         Console.WriteLine($" Host ID : {hostIdHex}");
         Console.WriteLine($" Port    : TCP {ProtocolConstants.DefaultTcpPort} (Wi-Fi + USB adb reverse)");
@@ -57,9 +59,15 @@ internal sealed class HostSessionRunner
             var remote = client.Client.RemoteEndPoint?.ToString() ?? "unknown";
             Console.WriteLine($"[conn] Client connected from {remote} ({transport})");
             var stream = client.GetStream();
+            var reader = new BufferedFrameReader(stream);
+
             try
             {
-                var hello = await ReadHelloAsync(stream, ct).ConfigureAwait(false);
+                using var handshakeCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                handshakeCts.CancelAfter(HandshakeTimeout);
+                var hct = handshakeCts.Token;
+
+                var hello = await reader.ReadHelloAsync(hct).ConfigureAwait(false);
                 if (hello is null)
                 {
                     Console.WriteLine("[conn] Invalid or closed HELLO.");
@@ -70,11 +78,11 @@ internal sealed class HostSessionRunner
                 if (hello.Version != HandshakeWire.ProtocolVersion)
                 {
                     var errCode = hello.Version == 1 ? HandshakeWire.ErrAuthRequired : HandshakeWire.ErrUnsupportedVersion;
-                    await stream.WriteAsync(HandshakeWire.EncodeError(errCode), ct).ConfigureAwait(false);
+                    await stream.WriteAsync(HandshakeWire.EncodeError(errCode), hct).ConfigureAwait(false);
                     return;
                 }
 
-                var identFrame = await ReadDautFrameAsync(stream, ct).ConfigureAwait(false);
+                var identFrame = await reader.ReadDautFrameAsync(hct).ConfigureAwait(false);
                 if (identFrame is null || identFrame.Type != DautFrameType.Ident)
                 {
                     Console.WriteLine("[auth] Expected IDENT frame.");
@@ -91,7 +99,18 @@ internal sealed class HostSessionRunner
                 var deviceIdHex = Convert.ToHexString(ident.DeviceId).ToLowerInvariant();
                 Console.WriteLine($"[auth] Device '{ident.Name}' ({deviceIdHex[..8]}...)");
 
-                var sessionCrypto = await PerformFirstPairAsync(stream, identFrame.Payload, ident, deviceIdHex, ct).ConfigureAwait(false);
+                var trusted = _trustedStore.Find(deviceIdHex);
+                SessionCryptoState? sessionCrypto;
+                if (trusted is not null && PairingCrypto.ConstantTimeEquals(trusted.PublicKey, ident.DevicePub))
+                {
+                    Console.WriteLine($"[auth] Trusted device recognized — running fast reconnect.");
+                    sessionCrypto = await PerformTrustedReconnectAsync(stream, reader, ident, trusted, hct).ConfigureAwait(false);
+                }
+                else
+                {
+                    sessionCrypto = await PerformFirstPairAsync(stream, reader, identFrame.Payload, ident, deviceIdHex, hct).ConfigureAwait(false);
+                }
+
                 if (sessionCrypto is null)
                 {
                     return;
@@ -121,11 +140,13 @@ internal sealed class HostSessionRunner
                     chosen.Level,
                     (byte)targetFps);
                 await stream.WriteAsync(HandshakeWire.EncodeAck(ack), ct).ConfigureAwait(false);
-                await stream.WriteAsync(DisplayModeFrame.Encode(DisplayMode.Mirror), ct).ConfigureAwait(false);
+
+                // Wizzo B2: DISPLAY_MODE after CRYPTO_ON must be sealed (EncryptedRecordKind.Control, dautType 0x0C).
+                await stream.WriteAsync(DisplayModeFrame.EncodeSealed(sessionCrypto, DisplayMode.Mirror), ct).ConfigureAwait(false);
                 Console.WriteLine($"[session] ENCRYPTED + LIVE MIRROR started ({captureWidth}x{captureHeight} @{targetFps}fps, {targetBps / 1_000_000.0:F1} Mbps, {transport}).");
 
                 using var sessionCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var writeGate = new SemaphoreSlim(1, 1);
+                using var writeGate = new SemaphoreSlim(1, 1);
 
                 var readTask = Task.Run(async () =>
                 {
@@ -179,15 +200,88 @@ internal sealed class HostSessionRunner
                 await readTask.ConfigureAwait(false);
                 Console.WriteLine("[session] Mirror session closed cleanly.");
             }
-            catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException)
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or CryptographicException or ArgumentException or InvalidOperationException)
             {
-                Console.WriteLine($"[conn] Disconnected: {ex.Message}");
+                // Wizzo H2: malformed client payloads never crash the host process.
+                Console.WriteLine($"[conn] Closed: {ex.Message}");
             }
         }
     }
 
+    private async Task<SessionCryptoState?> PerformTrustedReconnectAsync(
+        NetworkStream stream,
+        BufferedFrameReader reader,
+        IdentPayload ident,
+        TrustedDeviceRecord trusted,
+        CancellationToken ct)
+    {
+        var nonceH = _crypto.RandomBytes(32);
+        var hostReauthMsg = PairingCrypto.HostReauthMessage(ident.NonceC, nonceH, ident.DeviceId, _identity.HostId);
+        var hostReauthSig = _crypto.Sign(_identity.PrivateKey, hostReauthMsg);
+        var challengePayload = AuthFrameWire.EncodeChallenge(_identity.HostId, nonceH, hostReauthSig);
+        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.Challenge, challengePayload)), ct).ConfigureAwait(false);
+
+        var proofFrame = await reader.ReadDautFrameAsync(ct).ConfigureAwait(false);
+        if (proofFrame is null || proofFrame.Type != DautFrameType.Proof || proofFrame.Payload.Length != 64)
+        {
+            Console.WriteLine("[auth] Expected PROOF frame.");
+            return null;
+        }
+
+        var devReauthMsg = PairingCrypto.DeviceReauthMessage(ident.NonceC, nonceH, ident.DeviceId, _identity.HostId);
+        if (!_crypto.Verify(trusted.PublicKey, devReauthMsg, proofFrame.Payload))
+        {
+            Console.WriteLine("[auth] Reconnect PROOF signature invalid.");
+            return null;
+        }
+
+        var ephHPriv = _crypto.GeneratePrivateKey();
+        var ephHPub = _crypto.PublicKeyFromPrivate(ephHPriv);
+        var keyOfferMsg = PairingCrypto.KeyOfferMessage(ident.NonceC, nonceH, ident.DeviceId, _identity.HostId, ephHPub);
+        var keyOfferSig = _crypto.Sign(_identity.PrivateKey, keyOfferMsg);
+        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.KeyOffer, AuthFrameWire.EncodeKeyOffer(ephHPub, keyOfferSig))), ct).ConfigureAwait(false);
+
+        var keyConfirmFrame = await reader.ReadDautFrameAsync(ct).ConfigureAwait(false);
+        if (keyConfirmFrame is null || keyConfirmFrame.Type != DautFrameType.KeyConfirm || keyConfirmFrame.Payload.Length != 65 + 64)
+        {
+            Console.WriteLine("[auth] Expected KEY_CONFIRM frame.");
+            return null;
+        }
+
+        var ephC = keyConfirmFrame.Payload[..65];
+        var sigC = keyConfirmFrame.Payload[65..];
+        var keyConfirmMsg = PairingCrypto.KeyConfirmMessage(ident.NonceC, nonceH, ident.DeviceId, _identity.HostId, ephHPub, ephC);
+        if (!_crypto.Verify(trusted.PublicKey, keyConfirmMsg, sigC))
+        {
+            Console.WriteLine("[auth] KEY_CONFIRM signature invalid.");
+            return null;
+        }
+
+        var sharedZ = _crypto.SharedSecret(ephHPriv, ephC);
+        var kRoot = TransportCrypto.RootFromReconnectEcdh(_crypto, sharedZ, ident.NonceC, nonceH, ident.DeviceId, _identity.HostId);
+        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.AuthOk, AuthFrameWire.EncodeAuthOk((byte)trusted.Permission, trusted: true))), ct).ConfigureAwait(false);
+
+        var sessionCrypto = new SessionCryptoState(_crypto, _crypto, kRoot, roleIsHost: true);
+        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.CryptoOn, sessionCrypto.SealConfirm([1, 1]))), ct).ConfigureAwait(false);
+
+        var cryptoOnDevFrame = await reader.ReadDautFrameAsync(ct).ConfigureAwait(false);
+        if (cryptoOnDevFrame is null || cryptoOnDevFrame.Type != DautFrameType.CryptoOn)
+        {
+            Console.WriteLine("[auth] Expected CRYPTO_ON from device.");
+            return null;
+        }
+
+        _ = sessionCrypto.OpenConfirm(cryptoOnDevFrame.Payload);
+        CryptographicOperations.ZeroMemory(ephHPriv);
+        CryptographicOperations.ZeroMemory(sharedZ);
+        CryptographicOperations.ZeroMemory(kRoot);
+        Console.WriteLine($"[auth] Trusted reconnect succeeded for '{trusted.DisplayName}'.");
+        return sessionCrypto;
+    }
+
     private async Task<SessionCryptoState?> PerformFirstPairAsync(
         NetworkStream stream,
+        BufferedFrameReader reader,
         byte[] identPayload,
         IdentPayload ident,
         string deviceIdHex,
@@ -199,7 +293,7 @@ internal sealed class HostSessionRunner
         var offerPayload = AuthFrameWire.EncodeOffer(_identity.HostId, _identity.PublicKey, nonceH, ephHPub, _hostName);
         await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.Offer, offerPayload)), ct).ConfigureAwait(false);
 
-        var revealFrame = await ReadDautFrameAsync(stream, ct).ConfigureAwait(false);
+        var revealFrame = await reader.ReadDautFrameAsync(ct).ConfigureAwait(false);
         if (revealFrame is null || revealFrame.Type != DautFrameType.Reveal)
         {
             Console.WriteLine("[auth] Expected REVEAL frame.");
@@ -229,10 +323,20 @@ internal sealed class HostSessionRunner
         }
 
         var sas = PairingCrypto.SasDigits(_crypto, transcript);
-        Console.WriteLine($"[PAIR] Device '{ident.Name}' wants to pair.");
-        Console.WriteLine($"[PAIR] 6-digit code: >>> {PairingCrypto.FormatSas(sas)} <<<");
-        Console.Write("[PAIR] Accept pairing? [y/N]: ");
-        var line = Console.ReadLine()?.Trim();
+        await _pairingPromptGate.WaitAsync(ct).ConfigureAwait(false);
+        string? line;
+        try
+        {
+            Console.WriteLine($"[PAIR] Device '{ident.Name}' wants to pair.");
+            Console.WriteLine($"[PAIR] 6-digit code: >>> {PairingCrypto.FormatSas(sas)} <<<");
+            Console.Write("[PAIR] Accept pairing? [y/N]: ");
+            line = Console.ReadLine()?.Trim();
+        }
+        finally
+        {
+            _pairingPromptGate.Release();
+        }
+
         if (!string.Equals(line, "y", StringComparison.OrdinalIgnoreCase) &&
             !string.Equals(line, "yes", StringComparison.OrdinalIgnoreCase))
         {
@@ -251,10 +355,9 @@ internal sealed class HostSessionRunner
         await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.Accept, acceptPayload)), ct).ConfigureAwait(false);
 
         var sessionCrypto = new SessionCryptoState(_crypto, _crypto, kRoot, roleIsHost: true);
-        var cryptoOnHost = sessionCrypto.SealConfirm([1, 1]);
-        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.CryptoOn, cryptoOnHost)), ct).ConfigureAwait(false);
+        await stream.WriteAsync(AuthFrameWire.Encode(new DautFrame(DautFrameType.CryptoOn, sessionCrypto.SealConfirm([1, 1]))), ct).ConfigureAwait(false);
 
-        var cryptoOnDevFrame = await ReadDautFrameAsync(stream, ct).ConfigureAwait(false);
+        var cryptoOnDevFrame = await reader.ReadDautFrameAsync(ct).ConfigureAwait(false);
         if (cryptoOnDevFrame is null || cryptoOnDevFrame.Type != DautFrameType.CryptoOn)
         {
             Console.WriteLine("[auth] Expected CRYPTO_ON from device.");
@@ -262,6 +365,10 @@ internal sealed class HostSessionRunner
         }
 
         _ = sessionCrypto.OpenConfirm(cryptoOnDevFrame.Payload);
+        CryptographicOperations.ZeroMemory(ephHPriv);
+        CryptographicOperations.ZeroMemory(sharedZ);
+        CryptographicOperations.ZeroMemory(sessionKey);
+        CryptographicOperations.ZeroMemory(kRoot);
         _trustedStore.Upsert(new TrustedDeviceRecord(
             deviceIdHex,
             ident.Name,
@@ -271,82 +378,6 @@ internal sealed class HostSessionRunner
             DateTimeOffset.UtcNow));
         Console.WriteLine($"[PAIR] Paired & saved '{ident.Name}' in DPAPI trusted store (View-only).");
         return sessionCrypto;
-    }
-
-    private static async Task<HelloMessage?> ReadHelloAsync(NetworkStream stream, CancellationToken ct)
-    {
-        var buffer = new List<byte>(64);
-        var chunk = new byte[256];
-        while (buffer.Count < 540)
-        {
-            var n = await stream.ReadAsync(chunk, ct).ConfigureAwait(false);
-            if (n == 0)
-            {
-                return null;
-            }
-
-            for (var i = 0; i < n; i++)
-            {
-                buffer.Add(chunk[i]);
-            }
-
-            var res = HandshakeWire.DecodeHello(buffer.ToArray());
-            if (res.Status == HelloDecodeStatus.Ready)
-            {
-                return res.Message;
-            }
-
-            if (res.Status == HelloDecodeStatus.Rejected)
-            {
-                return null;
-            }
-        }
-
-        return null;
-    }
-
-    private static async Task<DautFrame?> ReadDautFrameAsync(NetworkStream stream, CancellationToken ct)
-    {
-        var header = new byte[7];
-        if (!await ReadExactAsync(stream, header, ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var len = (header[5] << 8) | header[6];
-        if (len > AuthFrameWire.MaxPayload)
-        {
-            return null;
-        }
-
-        var payload = new byte[len];
-        if (len > 0 && !await ReadExactAsync(stream, payload, ct).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        var full = new byte[7 + len];
-        header.CopyTo(full, 0);
-        payload.CopyTo(full, 7);
-        var res = AuthFrameWire.Decode(full);
-        return res.Status == DautDecodeStatus.Ready ? res.Frame : null;
-    }
-
-    private static async Task<bool> ReadExactAsync(NetworkStream stream, byte[] buffer, CancellationToken ct)
-    {
-        var offset = 0;
-        while (offset < buffer.Length)
-        {
-            var n = await stream.ReadAsync(buffer.AsMemory(offset), ct).ConfigureAwait(false);
-            if (n == 0)
-            {
-                return false;
-            }
-
-            offset += n;
-        }
-
-        return true;
     }
 
     private static void PrintLocalAddresses()

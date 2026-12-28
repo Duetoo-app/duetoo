@@ -35,14 +35,13 @@ public static class DpapiHostIdentityStore
                 {
                     return loaded;
                 }
+
+                BackupCorruptFile(path);
             }
-            catch (CryptographicException)
+            catch (Exception ex) when (ex is CryptographicException or JsonException)
             {
-                // Regenerate below if corrupted or user profile changed.
-            }
-            catch (JsonException)
-            {
-                // Regenerate below if corrupted.
+                Console.Error.WriteLine($"[warn] Host identity store corrupt ({ex.Message}); backing up and regenerating.");
+                BackupCorruptFile(path);
             }
         }
 
@@ -57,9 +56,25 @@ public static class DpapiHostIdentityStore
             Directory.CreateDirectory(dir);
         }
 
+        // Atomic write so a crash never leaves a half-written identity file (Wizzo M4).
         var serialized = JsonSerializer.SerializeToUtf8Bytes(record);
         var encrypted = ProtectedData.Protect(serialized, Entropy, DataProtectionScope.CurrentUser);
-        File.WriteAllBytes(path, encrypted);
+        var tmpPath = path + ".tmp";
+        File.WriteAllBytes(tmpPath, encrypted);
+        File.Move(tmpPath, path, overwrite: true);
         return record;
+    }
+
+    private static void BackupCorruptFile(string path)
+    {
+        try
+        {
+            var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            File.Move(path, $"{path}.corrupt.{stamp}", overwrite: true);
+        }
+        catch (IOException)
+        {
+            // Best-effort backup only.
+        }
     }
 }
