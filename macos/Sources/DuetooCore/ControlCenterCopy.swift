@@ -62,6 +62,37 @@ public struct ControlCenterCopy: Equatable, Sendable {
     public func pairingCountdown(_ seconds: UInt64) -> String {
         isAr ? "جاري الاقتران (\(seconds)ث)" : "Pairing (\(seconds)s)"
     }
+    public var useAsWebcamMenu: String { isAr ? "استخدام ككاميرا ويب" : "Use as Webcam" }
+    public var requestNotificationsMenu: String {
+        isAr ? "طلب صلاحية الإشعارات" : "Request Notification Access"
+    }
+    public var switchToViewOnlyMenu: String {
+        isAr ? "التحويل للعرض فقط" : "Switch to View Only"
+    }
+    public var allowTouchControlMenu: String {
+        isAr ? "السماح باللمس والتحكم" : "Allow Touch & Input Control"
+    }
+    public var showPairingQrMenu: String { isAr ? "عرض كود QR للاقتران" : "Show Pairing QR Code" }
+    public var disconnectMenu: String { isAr ? "قطع الاتصال" : "Disconnect" }
+    public var forgetDeviceMenu: String { isAr ? "إلغاء اقتران الجهاز" : "Forget Device" }
+    public var otherPairedDevicesHeader: String {
+        isAr ? "أجهزة مقترنة أخرى" : "Other Paired Devices"
+    }
+    public var readyToConnectSubtitle: String {
+        isAr ? "جاهز للاتصال · اضغط للتنبيه" : "Ready to connect · Tap to wake"
+    }
+    public var inspectButton: String { isAr ? "عرض" : "Inspect" }
+    public var connectButton: String { isAr ? "اتصال" : "Connect" }
+    public var noPairedDevicesTitle: String {
+        isAr ? "لا توجد أجهزة مقترنة بعد" : "No paired devices yet"
+    }
+    public var noPairedDevicesBody: String {
+        isAr
+            ? "وصّل تابلت أو موبايل الأندرويد عبر USB-C أو Wi-Fi واضغط «+ اقتران جهاز» لربطه بالماك."
+            : "Connect your Android tablet or phone over USB-C or Wi-Fi " +
+                "and click + Pair Device to link it with your Mac."
+    }
+    public var showQrCodeButton: String { isAr ? "عرض كود QR" : "Show QR Code" }
 
     // MARK: - File Drop Tab
     public var fileDropTabSubtitle: String {
