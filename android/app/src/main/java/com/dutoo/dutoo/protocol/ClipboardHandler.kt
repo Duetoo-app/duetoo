@@ -127,7 +127,9 @@ class ClipboardHandler(
     ) {
         val engine = engines[key(hostId)] ?: return
         val cmds = engine.handle(ClipboardEngineInput.LocalChange(info, text, nowMs)) +
-            engine.handle(ClipboardEngineInput.Tick(nowMs))
+            engine.handle(
+                ClipboardEngineInput.Tick(nowMs + ClipboardTiming.DEFAULTS.debounceMs)
+            )
         execute(cmds, context)
     }
 

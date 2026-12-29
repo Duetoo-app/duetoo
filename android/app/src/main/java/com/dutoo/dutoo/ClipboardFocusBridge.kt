@@ -25,6 +25,10 @@ object ClipboardFocusBridge {
     var pending: PendingFocus? = null
         private set
 
+    /** Immediate wake callback so NetworkClient flushes without waiting for socket read timeout. */
+    @Volatile
+    var onPendingReady: (() -> Unit)? = null
+
     data class PendingFocus(
         val info: ClipDescriptionInfo,
         val text: ClipboardReadResult,
@@ -74,6 +78,7 @@ object ClipboardFocusBridge {
         if (text !is ClipboardReadResult.Text) return
         lastReadAtMs = now
         pending = PendingFocus(info, text, now)
+        onPendingReady?.invoke()
     }
 
     fun takePending(): PendingFocus? {
