@@ -122,9 +122,7 @@ struct OnboardingView: View {
     private var leftFooterAction: some View {
         switch viewModel.model.step {
         case .welcome:
-            footerSecondaryButton("Skip setup") {
-                viewModel.dismissForLater()
-            }
+            EmptyView()
         case .permissions:
             footerSecondaryButton("Set up later") {
                 withAnimation(.easeInOut(duration: 0.25)) {

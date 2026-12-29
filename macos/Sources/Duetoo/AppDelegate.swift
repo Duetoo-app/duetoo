@@ -81,14 +81,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppMainMenuBuilder.install(target: self)
         updateActivationPolicy()
         DuetooLog.log("Duetoo launched, listening on 7100")
-        let completed = UserDefaults.standard.bool(
-            forKey: OnboardingPersistencePolicy.completedUserDefaultsKey
-        )
-        if OnboardingPersistencePolicy.shouldShowOnLaunch(completedFlag: completed) {
-            DispatchQueue.main.async { [weak self] in
+        if isOnboardingRequired {
+            Task { @MainActor [weak self] in
                 self?.openOnboardingGuide(initialStep: .welcome)
             }
         }
+    }
+
+    var isOnboardingRequired: Bool {
+        let completed = UserDefaults.standard.bool(
+            forKey: OnboardingPersistencePolicy.completedUserDefaultsKey
+        )
+        return OnboardingPersistencePolicy.shouldShowOnLaunch(completedFlag: completed)
     }
 
     private func observeWindowVisibilityForDock() {
@@ -119,6 +123,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
+        if isOnboardingRequired {
+            Task { @MainActor [weak self] in
+                self?.openOnboardingGuide(initialStep: .welcome)
+            }
+            return true
+        }
         if let castWindow = CastViewerRegistry.shared.primaryVisibleWindow {
             castWindow.makeKeyAndOrderFront(nil)
             return true
@@ -327,6 +337,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor
     @objc func openControlCenter() {
+        if isOnboardingRequired {
+            openOnboardingGuide(initialStep: .welcome)
+            return
+        }
         if controlCenterController == nil {
             let controller = ControlCenterWindowController(appDelegate: self)
             controller.onVisibilityChanged = { [weak self] in

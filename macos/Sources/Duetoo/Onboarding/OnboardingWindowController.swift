@@ -178,7 +178,6 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        viewModel.markCompleted()
         viewModel.stopPolling()
         sender.orderOut(nil)
         onVisibilityChanged?()
