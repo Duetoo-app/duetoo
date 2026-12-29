@@ -40,9 +40,10 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
           eyebrow={dict.pricing.eyebrow}
           title={dict.pricing.title}
           subtitle={dict.pricing.subtitle}
+          className="max-w-3xl"
         />
 
-        <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-3 md:items-stretch">
+        <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-3 md:grid-rows-[auto_auto_auto_1fr] md:gap-x-5 md:gap-y-0 md:items-stretch">
           {/* Pro first on mobile via order */}
           <PricingCardPro
             dict={dict}
@@ -194,19 +195,26 @@ function BetaCard({
   return (
     <div
       className={cn(
-        "flex flex-col rounded-3xl border border-cream/10 bg-elevated p-6 sm:p-7 shadow-card",
+        "flex flex-col rounded-3xl border border-cream/10 bg-elevated p-6 sm:p-7 shadow-card md:row-span-4 md:grid md:grid-rows-subgrid",
         className
       )}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-xl text-cream">{tier.name}</h3>
-        <span className="rounded-full border border-info/35 bg-info/10 px-3 py-1 text-body-min font-medium text-info">
-          {tier.badge}
-        </span>
+      <div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-xl text-cream">{tier.name}</h3>
+          <span className="rounded-full border border-info/35 bg-info/10 px-3 py-1 text-body-min font-medium text-info">
+            {tier.badge}
+          </span>
+        </div>
+        <p className="mt-2 text-sm text-muted">{tier.tagline}</p>
       </div>
-      <p className="mt-2 text-sm text-muted">{tier.tagline}</p>
 
-      <div className="mt-5 pb-5" dir="ltr">
+      <div
+        className={cn(
+          "mt-5 pb-5",
+          dict.locale === "ar" ? "text-right" : "text-left"
+        )}
+      >
         <p className="text-3xl font-bold tracking-tight text-cream sm:text-4xl">
           {tier.priceLabel}
         </p>
@@ -252,20 +260,28 @@ function PricingCardStandard({
   return (
     <div
       className={cn(
-        "flex flex-col rounded-3xl border border-cream/10 bg-elevated p-6 sm:p-7 shadow-card",
+        "flex flex-col rounded-3xl border border-cream/10 bg-elevated p-6 sm:p-7 shadow-card md:row-span-4 md:grid md:grid-rows-subgrid",
         className
       )}
     >
-      <h3 className="font-display text-xl text-cream">{tier.name}</h3>
-      <p className="mt-2 text-sm text-muted">{tier.tagline}</p>
+      <div>
+        <h3 className="font-display text-xl text-cream">{tier.name}</h3>
+        <p className="mt-2 text-sm text-muted">{tier.tagline}</p>
+      </div>
 
       <div
         className={cn(
           "mt-5 pb-5",
-          dict.locale === "ar" ? "text-end" : "text-start"
+          dict.locale === "ar" ? "text-right" : "text-left"
         )}
       >
-        <div className="flex items-baseline gap-3" dir="ltr">
+        <div
+          className={cn(
+            "flex items-baseline gap-3",
+            dict.locale === "ar" && "justify-end"
+          )}
+          dir="ltr"
+        >
           <span className="text-3xl font-bold tracking-tight text-cream sm:text-4xl">
             <PriceTag amount={tier.priceUsd} />
           </span>
@@ -322,39 +338,46 @@ function PricingCardPro({
   return (
     <div
       className={cn(
-        "relative flex flex-col overflow-hidden rounded-3xl border border-cta/45 bg-elevated p-6 sm:p-7 shadow-pro-glow",
+        "relative flex flex-col overflow-hidden rounded-3xl border border-cta/45 bg-elevated p-6 sm:p-7 shadow-pro-glow md:row-span-4 md:grid md:grid-rows-subgrid",
         className
       )}
     >
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-cta/15 to-transparent"
-      />
-
-      <div className="relative flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-display text-xl text-cream">{tier.name}</h3>
-        <div className="flex flex-wrap gap-2">
-          {tier.saveBadge && (
-            <span className="rounded-full border border-success/35 bg-success/10 px-3 py-1 text-body-min font-medium text-success">
-              <BilingualText text={tier.saveBadge} />
-            </span>
-          )}
-          {tier.badge && (
-            <span className="rounded-full border border-cta/35 bg-cta/10 px-3 py-1 text-body-min font-medium text-cta">
-              <BilingualText text={tier.badge} />
-            </span>
-          )}
+      <div className="relative">
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 top-0 -mx-6 -mt-6 h-24 bg-gradient-to-b from-cta/15 to-transparent sm:-mx-7 sm:-mt-7"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-display text-xl text-cream">{tier.name}</h3>
+          <div className="flex flex-wrap gap-2">
+            {tier.saveBadge && (
+              <span className="rounded-full border border-success/35 bg-success/10 px-3 py-1 text-body-min font-medium text-success">
+                <BilingualText text={tier.saveBadge} />
+              </span>
+            )}
+            {tier.badge && (
+              <span className="rounded-full border border-cta/35 bg-cta/10 px-3 py-1 text-body-min font-medium text-cta">
+                <BilingualText text={tier.badge} />
+              </span>
+            )}
+          </div>
         </div>
+        <p className="mt-2 text-sm text-muted">{tier.tagline}</p>
       </div>
-      <p className="relative mt-2 text-sm text-muted">{tier.tagline}</p>
 
       <div
         className={cn(
           "relative mt-5 pb-5",
-          dict.locale === "ar" ? "text-end" : "text-start"
+          dict.locale === "ar" ? "text-right" : "text-left"
         )}
       >
-        <div className="flex items-baseline gap-3" dir="ltr">
+        <div
+          className={cn(
+            "flex items-baseline gap-3",
+            dict.locale === "ar" && "justify-end"
+          )}
+          dir="ltr"
+        >
           {tier.regularPriceUsd && (
             <span className="text-lg font-medium text-muted line-through">
               <PriceTag amount={tier.regularPriceUsd} />
@@ -397,37 +420,39 @@ function PricingCardPro({
         <BilingualText text={tier.cta} />
       </CopperButton>
 
-      <ul className="mt-5 space-y-2.5">
-        {tier.features.map((feat) => (
-          <li key={feat} className="flex items-start gap-2.5 text-sm text-cream/90">
-            <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cta/20 text-cta">
-              <Check className="h-3.5 w-3.5" />
-            </span>
-            <span>{feat}</span>
-          </li>
-        ))}
-      </ul>
+      <div>
+        <ul className="mt-5 space-y-2.5">
+          {tier.features.map((feat) => (
+            <li key={feat} className="flex items-start gap-2.5 text-sm text-cream/90">
+              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cta/20 text-cta">
+                <Check className="h-3.5 w-3.5" />
+              </span>
+              <span>{feat}</span>
+            </li>
+          ))}
+        </ul>
 
-      {tier.comingLater && tier.comingLater.length > 0 && (
-        <div className="mt-4 border-t border-cream/10 pt-4">
-          <p className="text-body-min font-semibold text-muted">
-            {tier.comingLaterLabel}
-          </p>
-          <ul className="mt-2 space-y-2">
-            {tier.comingLater.map((item) => (
-              <li
-                key={item}
-                className="flex items-start gap-2.5 text-body-min text-muted sm:text-sm"
-              >
-                <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cream/5 text-muted">
-                  <Check className="h-3.5 w-3.5" />
-                </span>
-                <span>{item}</span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+        {tier.comingLater && tier.comingLater.length > 0 && (
+          <div className="mt-4 border-t border-cream/10 pt-4">
+            <p className="text-body-min font-semibold text-muted">
+              {tier.comingLaterLabel}
+            </p>
+            <ul className="mt-2 space-y-2">
+              {tier.comingLater.map((item) => (
+                <li
+                  key={item}
+                  className="flex items-start gap-2.5 text-body-min text-muted sm:text-sm"
+                >
+                  <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cream/5 text-muted">
+                    <Check className="h-3.5 w-3.5" />
+                  </span>
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

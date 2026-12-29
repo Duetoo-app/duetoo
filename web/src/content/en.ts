@@ -210,7 +210,7 @@ export const enDictionary: SiteDictionary = {
   },
   pricing: {
     eyebrow: "Pricing",
-    title: "Buy once. Keep this version forever.",
+    title: "Pay once. Keep this version.",
     subtitle:
       "No forced subscriptions. Year-one updates included — renewing later is optional.",
     scarcityZeroSold: `Founder offer limited to the first ${pricing.founderCap} licenses`,
@@ -277,7 +277,7 @@ export const enDictionary: SiteDictionary = {
     specsTitle: "Requirements",
     specs: {
       macosLabel: "The Mac",
-      macosValue: `macOS ${versions.macos.minVersion} or later · Apple Silicon & Intel`,
+      macosValue: `macOS ${versions.macos.minVersion.replace(/\.0$/, "")} or later · Apple Silicon & Intel`,
       androidLabel: "The tablet",
       androidValue: `Android ${versions.android.minVersion} or later · No Google Play Services required`,
       versionLabel: "Build",

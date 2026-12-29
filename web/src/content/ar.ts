@@ -208,7 +208,7 @@ export const arDictionary: SiteDictionary = {
   },
   pricing: {
     eyebrow: "الأسعار",
-    title: "اشتري مرة واحدة. واحتفظ بنسختك.",
+    title: "ادفع مرة واحدة، والنسخة بتاعتك",
     subtitle:
       "مفيش اشتراكات إجبارية. تحديثات السنة الأولى مشمولة — والتجديد بعد كده اختياري.",
     scarcityZeroSold: `عرض المؤسسين لأول ${pricing.founderCap} رخصة فقط`,
@@ -275,7 +275,7 @@ export const arDictionary: SiteDictionary = {
     specsTitle: "المتطلبات",
     specs: {
       macosLabel: "الماك",
-      macosValue: `macOS ${versions.macos.minVersion} أو أحدث · Apple Silicon و Intel`,
+      macosValue: `macOS ${versions.macos.minVersion.replace(/\.0$/, "")} أو أحدث · Apple Silicon و Intel`,
       androidLabel: "التابلت",
       androidValue: `أندرويد ${versions.android.minVersion} أو أحدث · بدون خدمات جوجل`,
       versionLabel: "الإصدار",

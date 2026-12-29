@@ -88,7 +88,7 @@ export function Hero({ dict }: HeroProps) {
       <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
         <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12">
           {/* Copy column — appears first in DOM for RTL/LTR reading order */}
-          <div className="order-2 text-start lg:order-1">
+          <div className="text-start">
             <span className="inline-flex items-center gap-2 rounded-full border border-success/25 bg-success/10 px-3.5 py-1.5 text-body-min font-medium text-success">
               <span className="h-1.5 w-1.5 rounded-full bg-success" />
               {dict.hero.badge}
@@ -146,7 +146,7 @@ export function Hero({ dict }: HeroProps) {
           </div>
 
           {/* Visual column */}
-          <div id="hero-media" className="order-1 lg:order-2">
+          <div id="hero-media">
             {showVideo ? (
               <div className="overflow-hidden rounded-3xl border border-cream/10 bg-surface p-2 shadow-card sm:p-3">
                 <div className="relative aspect-[16/10] overflow-hidden rounded-2xl bg-bg">
