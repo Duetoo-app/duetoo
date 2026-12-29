@@ -98,6 +98,15 @@ export function Hero({ dict, onOpenCheckout }: HeroProps) {
           {dict.hero.trustLine}
         </p>
 
+        {/* Prominent 7-Day Free Trial & 14-Day Closed Beta pill */}
+        <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-4 py-1.5 text-xs font-semibold text-[#34D399] sm:text-sm">
+          <span>
+            {isAr
+              ? "جرّب كل ميزات Pro مجانًا لمدة 7 أيام بدون بطاقة بنكية · أو 14 يومًا في البيتا المغلقة"
+              : "7-day full Pro free trial · No credit card required · 14-day closed beta"}
+          </span>
+        </div>
+
         {/* Official Duetoo Launch Film (Google Vids final-vid.mp4 optimized for instant web playback) */}
         <div
           id="hero-video"
