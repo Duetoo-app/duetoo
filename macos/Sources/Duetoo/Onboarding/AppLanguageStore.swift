@@ -24,6 +24,10 @@ final class AppLanguageStore: ObservableObject {
         OnboardingCopy(language: language)
     }
 
+    var controlCenterCopy: ControlCenterCopy {
+        ControlCenterCopy(language: language)
+    }
+
     var layoutDirection: LayoutDirection {
         language.isRTL ? .rightToLeft : .leftToRight
     }

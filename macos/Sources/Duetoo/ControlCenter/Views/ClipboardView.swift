@@ -3,6 +3,9 @@ import SwiftUI
 
 struct ClipboardView: View {
     @ObservedObject var store: ControlCenterStore
+    @ObservedObject private var languageStore = AppLanguageStore.shared
+
+    private var copy: ControlCenterCopy { languageStore.controlCenterCopy }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -19,15 +22,15 @@ struct ClipboardView: View {
                 VStack(alignment: .leading, spacing: 16) {
                     BentoFeatureCard(
                         icon: "pause.circle",
-                        title: "Pause Clipboard Sync",
-                        subtitle: "Temporarily stop sending and receiving clipboard text across all devices",
+                        title: copy.pauseClipboardTitle,
+                        subtitle: copy.pauseClipboardSubtitle,
                         isOn: Binding(
                             get: { store.clipboardPaused },
                             set: { store.setClipboardPaused($0) }
                         )
                     )
 
-                    Text("Per-Device Clipboard Direction")
+                    Text(copy.perDeviceClipboardHeader)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)
                         .padding(.top, 4)
@@ -47,18 +50,18 @@ struct ClipboardView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("Clipboard")
+            Text(copy.clipboardTitle)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
 
-            Text("Control encrypted clipboard sharing direction per trusted device")
+            Text(copy.clipboardSubtitle)
                 .font(.system(size: 12.5))
                 .foregroundStyle(BrandTheme.muted)
         }
     }
 
     private var emptyState: some View {
-        Text("Pair or connect a device to configure clipboard sync.")
+        Text(copy.clipboardEmptyState)
             .font(.system(size: 12.5))
             .foregroundStyle(BrandTheme.muted)
             .frame(maxWidth: .infinity, minHeight: 120)
