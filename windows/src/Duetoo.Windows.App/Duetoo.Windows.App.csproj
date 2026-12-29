@@ -7,9 +7,16 @@
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Duetoo.Windows.App</RootNamespace>
     <AssemblyName>Duetoo</AssemblyName>
+    <ApplicationIcon>Assets\Duetoo.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <RuntimeIdentifier Condition="'$(PublishSingleFile)' == 'true'">win-x64</RuntimeIdentifier>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="Assets\BrandLockup.png" />
+    <Resource Include="Assets\BrandMark.png" />
+    <Resource Include="Assets\Duetoo.ico" />
+  </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\Duetoo.Core\Duetoo.Core.csproj" />

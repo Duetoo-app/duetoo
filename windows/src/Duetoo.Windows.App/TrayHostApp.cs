@@ -6,8 +6,8 @@ using Duetoo.Core.Ui;
 namespace Duetoo.Windows.App;
 
 /// <summary>
-/// Hybrid Windows System Tray + Control Center host (1:1 macOS Spec 030 equivalent).
-/// Closing the window minimizes cleanly to the tray; Quit stops the host server and exits.
+/// Hybrid Windows System Tray + Control Center host (1:1 macOS Spec 030 equivalent)
+/// using the real Duetoo icon from embedded <c>Assets/Duetoo.ico</c>.
 /// </summary>
 [SupportedOSPlatform("windows10.0.19041.0")]
 internal static class TrayHostApp
@@ -18,9 +18,10 @@ internal static class TrayHostApp
         var app = new System.Windows.Application();
         var window = new ControlCenterWindow(vm);
 
+        using var icon = LoadAppIcon();
         using var trayIcon = new NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = icon,
             Text = ControlCenterViewModel.TrayTooltip,
             Visible = true,
         };
@@ -49,6 +50,24 @@ internal static class TrayHostApp
         }
 
         return 0;
+    }
+
+    private static Icon LoadAppIcon()
+    {
+        try
+        {
+            var info = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/Duetoo.ico"));
+            if (info?.Stream is not null)
+            {
+                return new Icon(info.Stream);
+            }
+        }
+        catch (Exception)
+        {
+            // Fallback to default icon if resource stream fails.
+        }
+
+        return (Icon)SystemIcons.Application.Clone();
     }
 
     private static void ShowWindow(ControlCenterWindow window)
