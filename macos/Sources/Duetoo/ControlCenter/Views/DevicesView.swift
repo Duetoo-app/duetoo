@@ -3,7 +3,10 @@ import SwiftUI
 
 struct DevicesView: View {
     @ObservedObject var store: ControlCenterStore
+    @ObservedObject private var languageStore = AppLanguageStore.shared
     @State private var overflowDeviceId: Data?
+
+    private var copy: ControlCenterCopy { languageStore.controlCenterCopy }
 
     private static let heroQuickActions: [DeviceHubFeature] = [
         .extendDisplay,
@@ -55,11 +58,11 @@ struct DevicesView: View {
     private var header: some View {
         HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("Devices")
+                Text(copy.devicesTitle)
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
 
-                Text("Manage paired hardware and instant interactions")
+                Text(copy.devicesSubtitle)
                     .font(.system(size: 12.5))
                     .foregroundStyle(BrandTheme.muted)
             }
@@ -74,8 +77,8 @@ struct DevicesView: View {
                         .font(.system(size: 11.5, weight: .bold))
                     Text(
                         store.pairingWindowRemaining > 0
-                            ? "Pairing (\(store.pairingWindowRemaining)s)"
-                            : "Pair Device"
+                            ? copy.pairingCountdown(store.pairingWindowRemaining)
+                            : copy.pairDeviceButton
                     )
                     .font(.system(size: 12.5, weight: .semibold))
                 }

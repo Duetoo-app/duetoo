@@ -6,6 +6,8 @@ struct SettingsView: View {
     @ObservedObject var store: ControlCenterStore
     @ObservedObject private var languageStore = AppLanguageStore.shared
 
+    private var ccCopy: ControlCenterCopy { languageStore.controlCenterCopy }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
@@ -30,11 +32,11 @@ struct SettingsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text("Settings")
+            Text(ccCopy.settingsTitle)
                 .font(.system(size: 19, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
 
-            Text("Stream quality, permissions, diagnostics, and host preferences")
+            Text(ccCopy.settingsSubtitle)
                 .font(.system(size: 12.5))
                 .foregroundStyle(BrandTheme.muted)
         }
@@ -42,11 +44,11 @@ struct SettingsView: View {
 
     private var qualityPresetCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Stream Quality Preset")
+            Text(ccCopy.qualityPresetTitle)
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
 
-            Text("Applies on next stream start. Sharp targets native HiDPI up to 3840px at 60 FPS.")
+            Text(ccCopy.qualityPresetSubtitle)
                 .font(.system(size: 12))
                 .foregroundStyle(BrandTheme.muted)
 
@@ -98,10 +100,10 @@ struct SettingsView: View {
         VStack(spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Auto-start display on connect")
+                    Text(ccCopy.autoStartDisplayTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)
-                    Text("Automatically launch a virtual display when a device connects or reconnects")
+                    Text(ccCopy.autoStartDisplaySubtitle)
                         .font(.system(size: 12))
                         .foregroundStyle(BrandTheme.muted)
                 }
@@ -121,10 +123,10 @@ struct SettingsView: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Latency Probe (Diagnostics)")
+                    Text(ccCopy.latencyProbeTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)
-                    Text("Measure end-to-end stream latency for QA and diagnostics")
+                    Text(ccCopy.latencyProbeSubtitle)
                         .font(.system(size: 12))
                         .foregroundStyle(BrandTheme.muted)
                 }
@@ -144,13 +146,13 @@ struct SettingsView: View {
 
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("macOS Permissions")
+                    Text(ccCopy.macPermissionsTitle)
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(BrandTheme.cream)
                     Text(
                         HostSupport.checkPermissions()
-                            ? "Screen Recording & Accessibility granted"
-                            : "Screen Recording or Accessibility permission needed"
+                            ? ccCopy.macPermissionsGranted
+                            : ccCopy.macPermissionsNeeded
                     )
                     .font(.system(size: 12))
                     .foregroundStyle(
@@ -236,11 +238,11 @@ struct SettingsView: View {
     private var hostInfoCard: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Host Endpoint")
+                Text(ccCopy.hostEndpointTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
                 Text(
-                    store.localIPAddress.map { "\($0):7100" } ?? "Listening on port 7100"
+                    store.localIPAddress.map { "\($0):7100" } ?? ccCopy.listeningPortFallback
                 )
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(BrandTheme.muted)
@@ -249,7 +251,7 @@ struct SettingsView: View {
             Spacer()
 
             HStack(spacing: 10) {
-                Button("About Duetoo") { store.showAbout() }
+                Button(ccCopy.aboutDuetooButton) { store.showAbout() }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(BrandTheme.cream)
                     .padding(.horizontal, 12)
@@ -260,7 +262,7 @@ struct SettingsView: View {
                     )
                     .buttonStyle(.plain)
 
-                Button("Quit Duetoo") { store.quitApp() }
+                Button(ccCopy.quitDuetooButton) { store.quitApp() }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Color.red.opacity(0.9))
                     .padding(.horizontal, 12)

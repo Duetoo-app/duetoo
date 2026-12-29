@@ -8,6 +8,7 @@ struct ControlCenterSidebar: View {
     let selectedDeviceId: Data?
     let onSelectDevice: (Data) -> Void
     let footerStatus: ControlCenterFooterStatus
+    @ObservedObject private var languageStore = AppLanguageStore.shared
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -128,7 +129,7 @@ struct ControlCenterSidebar: View {
                     .frame(width: 18)
                     .foregroundStyle(isActive ? BrandTheme.copper : BrandTheme.muted)
 
-                Text(tab.title)
+                Text(languageStore.controlCenterCopy.tabTitle(tab))
                     .font(.system(size: 13.5, weight: isActive ? .semibold : .regular))
                     .foregroundStyle(isActive ? BrandTheme.cream : BrandTheme.cream.opacity(0.75))
 

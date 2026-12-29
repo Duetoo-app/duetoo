@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 
 struct FileDropTabView: View {
     @ObservedObject var store: ControlCenterStore
+    @ObservedObject private var languageStore = AppLanguageStore.shared
     @State private var hoveringDeviceId: Data?
+
+    private var copy: ControlCenterCopy { languageStore.controlCenterCopy }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -48,11 +51,11 @@ struct FileDropTabView: View {
     private var header: some View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
-                Text("File Drop")
+                Text(copy.fileDropTitle)
                     .font(.system(size: 19, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
 
-                Text("Drag & drop files onto a connected device or choose files to send")
+                Text(copy.fileDropTabSubtitle)
                     .font(.system(size: 12.5))
                     .foregroundStyle(BrandTheme.muted)
             }
@@ -65,13 +68,10 @@ struct FileDropTabView: View {
             Image(systemName: "doc.on.doc")
                 .font(.system(size: 26))
                 .foregroundStyle(BrandTheme.muted)
-            Text("No File Drop targets available")
+            Text(copy.noFileDropTargetsTitle)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
-            Text(
-                "Connect a device that supports File Drop and keep Files enabled "
-                    + "to transfer files between Mac and Android."
-            )
+            Text(copy.noFileDropTargetsBody)
                 .font(.system(size: 12.5))
                 .foregroundStyle(BrandTheme.muted)
                 .multilineTextAlignment(.center)
@@ -118,7 +118,7 @@ struct FileDropTabView: View {
                 Text(target.title)
                     .font(.system(size: 14.5, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
-                Text(isTargeted ? "Release to send to \(target.title)" : target.detail)
+                Text(isTargeted ? copy.releaseToSend(target.title) : target.detail)
                     .font(.system(size: 12))
                     .foregroundStyle(isTargeted ? BrandTheme.sand : BrandTheme.muted)
             }
@@ -126,7 +126,7 @@ struct FileDropTabView: View {
             Spacer()
 
             if target.enabled {
-                Button("Choose Files…") {
+                Button(copy.chooseFilesButton) {
                     pickFiles(for: target.deviceId)
                 }
                 .font(.system(size: 12, weight: .semibold))
@@ -146,8 +146,8 @@ struct FileDropTabView: View {
                 .foregroundStyle(isTargeted ? BrandTheme.copper : BrandTheme.muted)
             Text(
                 enabled
-                    ? "Drop files anywhere on this card"
-                    : "Enable File Drop for this device to send files"
+                    ? copy.dropFilesHereHint
+                    : copy.enableFileDropHint
             )
             .font(.system(size: 12))
             .foregroundStyle(BrandTheme.muted)

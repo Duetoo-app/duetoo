@@ -57,5 +57,14 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertNil(ar.permissionTip(.screenRecording))
         XCTAssertFalse(ar.enabledCountText(1).isEmpty)
         XCTAssertFalse(en.enabledCountText(1).isEmpty)
+
+        let ccEn = ControlCenterCopy(language: .english)
+        let ccAr = ControlCenterCopy(language: .arabic)
+        for tab in ControlCenterTab.allCases {
+            XCTAssertNotEqual(ccEn.tabTitle(tab), ccAr.tabTitle(tab))
+        }
+        XCTAssertNotEqual(ccEn.settingsTitle, ccAr.settingsTitle)
+        XCTAssertNotEqual(ccEn.fileDropTitle, ccAr.fileDropTitle)
+        XCTAssertNotEqual(ccEn.clipboardTitle, ccAr.clipboardTitle)
     }
 }
