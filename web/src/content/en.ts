@@ -257,6 +257,7 @@ export const enDictionary: SiteDictionary = {
       },
     ],
     includedBullets: [
+      "Start with a 7-day full Pro free trial with zero credit card (or 14-day closed beta)",
       "Extend macOS over local Wi-Fi or zero-lag USB-C cable",
       "Reverse Cast floating window & direct Mac ⇄ Android File Drop",
       `Hardware-bound key for ${pricing.devicesPerLicense.en} (Android APK is free)`,

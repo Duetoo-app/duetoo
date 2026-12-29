@@ -9,6 +9,7 @@ struct ControlCenterSidebar: View {
     let onSelectDevice: (Data) -> Void
     let footerStatus: ControlCenterFooterStatus
     @ObservedObject private var languageStore = AppLanguageStore.shared
+    @ObservedObject private var licenseStore = TrialLicenseStore.shared
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -45,6 +46,24 @@ struct ControlCenterSidebar: View {
                 .padding(.horizontal, 12)
 
                 Spacer()
+
+                if let badge = licenseStore.runtimeState.badgeText(language: languageStore.language) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(licenseStore.runtimeState.isUsable ? BrandTheme.copper : BrandTheme.sand)
+                            .frame(width: 6, height: 6)
+                        Text(badge)
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(BrandTheme.cream)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(RoundedRectangle(cornerRadius: 8).fill(BrandTheme.copper.opacity(0.14)))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(BrandTheme.copper.opacity(0.32), lineWidth: 1))
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 10)
+                }
 
                 Rectangle()
                     .fill(BrandTheme.hairline)
