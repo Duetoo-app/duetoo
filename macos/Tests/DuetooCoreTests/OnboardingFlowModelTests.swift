@@ -115,5 +115,7 @@ final class OnboardingFlowModelTests: XCTestCase {
         for mode in OnboardingPairingMode.allCases {
             XCTAssertFalse(mode.label.isEmpty)
         }
+        XCTAssertNil(OnboardingPermissionKind.screenRecording.settingsTip)
+        XCTAssertNotNil(OnboardingPermissionKind.accessibility.settingsTip)
     }
 }

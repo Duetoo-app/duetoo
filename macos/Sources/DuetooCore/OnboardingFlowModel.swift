@@ -53,7 +53,17 @@ public enum OnboardingPermissionKind: String, CaseIterable, Equatable, Sendable 
         case .screenRecording:
             return "Privacy & Security › Screen Recording"
         case .accessibility:
-            return "Privacy & Security › Accessibility"
+            return "Privacy & Security › Accessibility (or System & App Protection Override)"
+        }
+    }
+
+    public var settingsTip: String? {
+        switch self {
+        case .screenRecording:
+            return nil
+        case .accessibility:
+            return "If macOS asks \"Choose Apps\", click Override System Protections " +
+                "so touch & mouse work across all windows."
         }
     }
 
