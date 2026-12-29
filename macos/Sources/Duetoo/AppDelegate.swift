@@ -45,6 +45,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var incomingFilePrompt: IncomingFilePromptController?
     private var fileDropPanel: FileDropPanelController?
     private var controlCenterController: ControlCenterWindowController?
+    private var onboardingController: OnboardingWindowController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
     private var incomingRequestsPaused: Bool {
@@ -80,6 +81,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppMainMenuBuilder.install(target: self)
         updateActivationPolicy()
         DuetooLog.log("Duetoo launched, listening on 7100")
+        let completed = UserDefaults.standard.bool(
+            forKey: OnboardingPersistencePolicy.completedUserDefaultsKey
+        )
+        if OnboardingPersistencePolicy.shouldShowOnLaunch(completedFlag: completed) {
+            DispatchQueue.main.async { [weak self] in
+                self?.openOnboardingGuide(initialStep: .welcome)
+            }
+        }
     }
 
     private func observeWindowVisibilityForDock() {
@@ -94,8 +103,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func updateActivationPolicy() {
         let controlCenterVisible = controlCenterController?.window?.isVisible == true
+        let onboardingVisible = onboardingController?.window?.isVisible == true
         let castWindowVisible = CastViewerRegistry.shared.hasVisibleWindows
-        let shouldShowInDock = controlCenterVisible || castWindowVisible
+        let shouldShowInDock = controlCenterVisible || onboardingVisible || castWindowVisible
         let desired: NSApplication.ActivationPolicy = shouldShowInDock ? .regular : .accessory
         if NSApp.activationPolicy() != desired {
             NSApp.setActivationPolicy(desired)
@@ -325,6 +335,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controlCenterController = controller
         }
         controlCenterController?.present()
+    }
+
+    @MainActor
+    func openOnboardingGuide(initialStep: OnboardingStep = .welcome) {
+        if onboardingController == nil {
+            let controller = OnboardingWindowController(
+                appDelegate: self,
+                initialStep: initialStep
+            )
+            controller.onVisibilityChanged = { [weak self] in
+                self?.updateActivationPolicy()
+            }
+            onboardingController = controller
+        }
+        onboardingController?.present(initialStep: initialStep)
     }
 
     var isIncomingRequestsPaused: Bool { incomingRequestsPaused }

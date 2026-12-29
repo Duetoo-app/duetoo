@@ -157,20 +157,33 @@ struct SettingsView: View {
                     )
                 }
                 Spacer()
-                Button("Check Permissions") {
-                    if !HostSupport.checkPermissions() {
-                        HostSupport.showPermissionAlert()
+                HStack(spacing: 8) {
+                    Button("Welcome Guide") {
+                        store.openOnboardingGuide()
                     }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(BrandTheme.cream)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.white.opacity(0.08))
+                    )
+                    .buttonStyle(.plain)
+
+                    Button("Setup Permissions") {
+                        store.openPermissionsGuide()
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(BrandTheme.cream)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.white.opacity(0.08))
+                    )
+                    .buttonStyle(.plain)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(BrandTheme.cream)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Color.white.opacity(0.08))
-                )
-                .buttonStyle(.plain)
             }
         }
         .padding(16)
