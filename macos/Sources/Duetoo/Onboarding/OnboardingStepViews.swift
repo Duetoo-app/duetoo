@@ -161,7 +161,7 @@ struct OnboardingPermissionsStep: View {
         VStack(alignment: .leading, spacing: 14) {
             permissionCardHeader(kind: kind, isGranted: isGranted)
             if isExpanded && !isGranted {
-                settingsMockupPreview(breadcrumb: kind.settingsBreadcrumb)
+                settingsMockupPreview(kind: kind)
             }
         }
         .padding(16)
@@ -227,9 +227,9 @@ struct OnboardingPermissionsStep: View {
         }
     }
 
-    private func settingsMockupPreview(breadcrumb: String) -> some View {
+    private func settingsMockupPreview(kind: OnboardingPermissionKind) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(breadcrumb)
+            Text(kind.settingsBreadcrumb)
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(BrandTheme.muted)
 
@@ -260,6 +260,13 @@ struct OnboardingPermissionsStep: View {
             .padding(.vertical, 8)
             .background(RoundedRectangle(cornerRadius: 10).fill(BrandTheme.ink))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrandTheme.hairline, lineWidth: 1))
+
+            if let tip = kind.settingsTip {
+                Text(tip)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(BrandTheme.sand)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12).fill(BrandTheme.inkRaised.opacity(0.7)))
