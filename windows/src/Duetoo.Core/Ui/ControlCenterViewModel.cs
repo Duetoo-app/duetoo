@@ -9,9 +9,10 @@ namespace Duetoo.Core.Ui;
 /// </summary>
 public enum ControlCenterTab
 {
-    Overview,
-    DevicesHub,
-    Arrangement,
+    Displays,
+    Devices,
+    FileDrop,
+    Clipboard,
     Settings,
 }
 
@@ -34,11 +35,11 @@ public sealed class ControlCenterViewModel
 
     private readonly List<DeviceHubCard> _devices = [];
 
-    public ControlCenterTab ActiveTab { get; set; } = ControlCenterTab.Overview;
+    public ControlCenterTab ActiveTab { get; set; } = ControlCenterTab.Displays;
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool LaunchAtStartup { get; set; }
     public string HostDisplayName { get; set; } = "Windows PC";
-    public IReadOnlyList<DeviceHubCard> Devices => _devices;
+    public IReadOnlyList<DeviceHubCard> Devices => _devices.ToArray();
 
     public void UpsertDevice(DeviceHubCard card)
     {

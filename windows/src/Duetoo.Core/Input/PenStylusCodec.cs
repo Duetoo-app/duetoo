@@ -57,6 +57,8 @@ public sealed record PenEvent(
             return null;
         }
 
+        var tiltX = (sbyte)Math.Clamp((int)unchecked((sbyte)body[9]), -90, 90);
+        var tiltY = (sbyte)Math.Clamp((int)unchecked((sbyte)body[10]), -90, 90);
         return new PenEvent(
             (PenAction)body[0],
             (PenToolType)body[1],
@@ -64,8 +66,8 @@ public sealed record PenEvent(
             BinaryPrimitives.ReadUInt16BigEndian(body[3..5]),
             BinaryPrimitives.ReadUInt16BigEndian(body[5..7]),
             BinaryPrimitives.ReadUInt16BigEndian(body[7..9]),
-            unchecked((sbyte)body[9]),
-            unchecked((sbyte)body[10]),
+            tiltX,
+            tiltY,
             BinaryPrimitives.ReadUInt32BigEndian(body[11..15]));
     }
 }
@@ -117,7 +119,8 @@ public sealed class PalmRejectionGate
             return true;
         }
 
-        if (_lastExitMs is uint exitMs && timestampMs >= exitMs && (timestampMs - exitMs) < GraceWindowMs)
+        // Unchecked subtraction handles uint32 wraparound cleanly.
+        if (_lastExitMs is uint exitMs && unchecked(timestampMs - exitMs) < GraceWindowMs)
         {
             return true;
         }

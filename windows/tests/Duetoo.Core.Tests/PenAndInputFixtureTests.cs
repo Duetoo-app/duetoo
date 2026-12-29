@@ -65,5 +65,10 @@ public sealed class PenAndInputFixtureTests
         gate.OnPenAction(PenAction.Up, 1200);
         Assert.True(gate.ShouldSuppressFinger(1300));
         Assert.False(gate.ShouldSuppressFinger(1500));
+
+        // uint32 wraparound check
+        gate.OnPenAction(PenAction.Up, uint.MaxValue - 50);
+        Assert.True(gate.ShouldSuppressFinger(50));
+        Assert.False(gate.ShouldSuppressFinger(300));
     }
 }

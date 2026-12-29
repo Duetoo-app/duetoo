@@ -8,8 +8,10 @@ public sealed class NotificationTests
     [Fact]
     public void BuildXml_EscapesUntrustedXmlCharacters()
     {
-        var xml = ToastPayloadBuilder.BuildXml("Mail & <App>", "<script>alert(\"x\")</script>", "Body & 'test'");
+        var xml = ToastPayloadBuilder.BuildXml("Mail & <App>", "<script>\u0000alert(\"x\")</script>", "Body & 'test'", "https://evil.example/a.png");
         Assert.DoesNotContain("<script>", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u0000", xml, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil.example", xml, StringComparison.Ordinal);
         Assert.Contains("&lt;script&gt;", xml, StringComparison.Ordinal);
         Assert.Contains("&amp;", xml, StringComparison.Ordinal);
         Assert.Contains("&quot;x&quot;", xml, StringComparison.Ordinal);

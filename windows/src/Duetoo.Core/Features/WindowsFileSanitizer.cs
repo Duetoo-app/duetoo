@@ -43,14 +43,23 @@ public static class WindowsFileSanitizer
             return "file";
         }
 
-        var stem = Path.GetFileNameWithoutExtension(cleaned);
-        var ext = Path.GetExtension(cleaned);
-        if (ReservedNames.Contains(stem))
+        // Check the segment before the first dot (catches CON.tar.gz and "CON .txt").
+        var firstDot = cleaned.IndexOf('.');
+        var firstSegment = (firstDot >= 0 ? cleaned[..firstDot] : cleaned).TrimEnd(' ');
+        if (ReservedNames.Contains(firstSegment))
         {
-            cleaned = $"_{stem}{ext}";
+            cleaned = $"_{cleaned}";
         }
 
-        return cleaned.Length > 200 ? cleaned[..200] : cleaned;
+        if (cleaned.Length > 200)
+        {
+            var ext = Path.GetExtension(cleaned);
+            var keepExt = ext.Length <= 20 ? ext : string.Empty;
+            var stemMax = Math.Max(1, 200 - keepExt.Length);
+            cleaned = cleaned[..stemMax].TrimEnd('.', ' ') + keepExt;
+        }
+
+        return cleaned;
     }
 
     public static string ResolveUniquePath(string targetDirectory, string rawName)

@@ -29,7 +29,10 @@ public static class LetterboxMapper
     {
         normX = 0;
         normY = 0;
-        if (viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0)
+        if (!double.IsFinite(clickX) || !double.IsFinite(clickY)
+            || !double.IsFinite(viewWidth) || !double.IsFinite(viewHeight)
+            || !double.IsFinite(videoWidth) || !double.IsFinite(videoHeight)
+            || viewWidth <= 0 || viewHeight <= 0 || videoWidth <= 0 || videoHeight <= 0)
         {
             return false;
         }

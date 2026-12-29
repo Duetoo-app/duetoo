@@ -18,9 +18,9 @@ public static class ToastPayloadBuilder
         var safeApp = EscapeAndTruncate(appLabel, 64);
         var safeTitle = EscapeAndTruncate(title, MaxTextLength);
         var safeBody = EscapeAndTruncate(body, MaxTextLength);
-        var imageXml = string.IsNullOrWhiteSpace(iconFileUri)
-            ? string.Empty
-            : $"<image placement=\"appLogoOverride\" src=\"{SecurityElement.Escape(iconFileUri)}\"/>";
+        var imageXml = IsAllowedLocalFileUri(iconFileUri)
+            ? $"<image placement=\"appLogoOverride\" src=\"{SecurityElement.Escape(iconFileUri!)}\"/>"
+            : string.Empty;
 
         return $"<toast><visual><binding template=\"ToastGeneric\">{imageXml}<text>{safeTitle}</text><text>{safeBody}</text><text placement=\"attribution\">{safeApp}</text></binding></visual></toast>";
     }
@@ -32,8 +32,9 @@ public static class ToastPayloadBuilder
             return false;
         }
 
-        // PNG: 89 50 4E 47 0D 0A 1A 0A
-        var isPng = data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47;
+        // Full 8-byte PNG signature: 89 50 4E 47 0D 0A 1A 0A
+        var isPng = data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47
+            && data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A;
         // JPEG: FF D8 FF
         var isJpeg = data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF;
         // WebP: RIFF....WEBP
@@ -43,14 +44,37 @@ public static class ToastPayloadBuilder
         return isPng || isJpeg || isWebp;
     }
 
-    private static string EscapeAndTruncate(string value, int maxChars)
+    private static bool IsAllowedLocalFileUri(string? value) =>
+        !string.IsNullOrWhiteSpace(value)
+        && Uri.TryCreate(value, UriKind.Absolute, out var uri)
+        && uri.IsFile;
+
+    private static string EscapeAndTruncate(string value, int maxRunes)
     {
-        var safe = value ?? string.Empty;
-        if (safe.Length > maxChars)
+        if (string.IsNullOrEmpty(value))
         {
-            safe = safe[..maxChars];
+            return string.Empty;
         }
 
-        return SecurityElement.Escape(safe) ?? string.Empty;
+        var sb = new System.Text.StringBuilder(Math.Min(value.Length, maxRunes));
+        var count = 0;
+        foreach (var rune in value.EnumerateRunes())
+        {
+            // Strip XML 1.0 illegal control characters (keep tab, LF, CR).
+            if (rune.Value < 0x20 && rune.Value is not (0x09 or 0x0A or 0x0D))
+            {
+                continue;
+            }
+
+            if (count >= maxRunes)
+            {
+                break;
+            }
+
+            sb.Append(rune.ToString());
+            count++;
+        }
+
+        return SecurityElement.Escape(sb.ToString()) ?? string.Empty;
     }
 }

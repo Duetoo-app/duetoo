@@ -11,7 +11,7 @@ public sealed class ControlCenterTests
     public void ViewModel_ManagesTabsAndDeviceHubCards()
     {
         var vm = new ControlCenterViewModel();
-        Assert.Equal(ControlCenterTab.Overview, vm.ActiveTab);
+        Assert.Equal(ControlCenterTab.Displays, vm.ActiveTab);
         Assert.True(vm.MinimizeToTrayOnClose);
 
         var card = new DeviceHubCard("abc123", "MatePad Pro", true, "USB", 88, DisplayMode.Mirror, DevicePermission.ViewOnly);

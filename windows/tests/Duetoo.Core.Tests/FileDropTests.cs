@@ -9,6 +9,8 @@ public sealed class FileDropTests
     [InlineData("..\\..\\evil.exe", "evil.exe")]
     [InlineData("/etc/passwd", "passwd")]
     [InlineData("CON.txt", "_CON.txt")]
+    [InlineData("CON.tar.gz", "_CON.tar.gz")]
+    [InlineData("CON .txt", "_CON .txt")]
     [InlineData("nul", "_nul")]
     [InlineData("a<b>c:d\"e|f?g*.png", "a_b_c_d_e_f_g_.png")]
     [InlineData("trailing. ", "trailing")]

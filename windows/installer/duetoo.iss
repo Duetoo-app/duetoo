@@ -39,7 +39,8 @@ Name: "{autodesktop}\Duetoo"; Filename: "{app}\Duetoo.exe"; Tasks: desktopicon
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Duetoo"; ValueData: """{app}\Duetoo.exe"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
-; Allow inbound TCP 7100 for Wi-Fi pairing & streaming
+; Remove any existing rule first so upgrades never duplicate entries.
+Filename: "netsh"; Parameters: "advfirewall firewall delete rule name=""Duetoo Host (TCP 7100)"""; Flags: runhidden waituntilterminated
 Filename: "netsh"; Parameters: "advfirewall firewall add rule name=""Duetoo Host (TCP 7100)"" dir=in action=allow protocol=TCP localport=7100"; Flags: runhidden waituntilterminated
 Filename: "{app}\Duetoo.exe"; Description: "{cm:LaunchProgram,Duetoo}"; Flags: nowait postinstall skipifsilent
 
