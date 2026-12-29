@@ -10,7 +10,8 @@ namespace Duetoo.Windows.App;
 
 internal static class Program
 {
-    private static async Task<int> Main(string[] args)
+    [STAThread]
+    private static int Main(string[] args)
     {
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.1.0";
 
@@ -38,8 +39,14 @@ internal static class Program
         };
 
         var runner = new HostSessionRunner();
-        await runner.RunAsync(cts.Token).ConfigureAwait(false);
-        return 0;
+        if (args.Contains("--headless", StringComparer.OrdinalIgnoreCase))
+        {
+            runner.RunAsync(cts.Token).GetAwaiter().GetResult();
+            return 0;
+        }
+
+        var serverTask = Task.Run(() => runner.RunAsync(cts.Token), cts.Token);
+        return TrayHostApp.Run(cts, serverTask);
     }
 
     private static int RunSmokeTest(string version)

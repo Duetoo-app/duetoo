@@ -1,0 +1,92 @@
+<Window x:Class="Duetoo.Windows.App.ControlCenterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Duetoo Control Center"
+        Width="920" Height="600"
+        MinWidth="760" MinHeight="480"
+        Background="#0B0F17"
+        Foreground="#F9FAFB"
+        WindowStartupLocation="CenterScreen">
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="210" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar (1:1 macOS Spec 030 5-tab structure) -->
+        <Border Grid.Column="0" Background="#111827" BorderBrush="#243044" BorderThickness="0,0,1,0">
+            <DockPanel Margin="14,18">
+                <StackPanel DockPanel.Dock="Top" Margin="6,0,0,22">
+                    <TextBlock Text="Duetoo" FontSize="22" FontWeight="Bold" Foreground="#F9FAFB" />
+                    <TextBlock Text="Windows Host · Control Center" FontSize="11" Foreground="#9CA3AF" Margin="0,2,0,0" />
+                </StackPanel>
+
+                <StackPanel DockPanel.Dock="Bottom" Margin="6,0">
+                    <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="8" Padding="10,8">
+                        <StackPanel>
+                            <TextBlock x:Name="HostStatusBadge" Text="● Ready · Port 7100" Foreground="#22C55E" FontSize="11.5" FontWeight="SemiBold" />
+                            <TextBlock x:Name="HostNameLabel" Text="Windows PC" Foreground="#9CA3AF" FontSize="11" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel>
+                    <Button Content="Displays" Tag="Displays" Click="OnTabClicked" Margin="0,0,0,6" Padding="12,10" HorizontalContentAlignment="Left" Background="#1E293B" Foreground="#F9FAFB" BorderThickness="0" />
+                    <Button Content="Devices" Tag="Devices" Click="OnTabClicked" Margin="0,0,0,6" Padding="12,10" HorizontalContentAlignment="Left" Background="Transparent" Foreground="#9CA3AF" BorderThickness="0" />
+                    <Button Content="File Drop" Tag="FileDrop" Click="OnTabClicked" Margin="0,0,0,6" Padding="12,10" HorizontalContentAlignment="Left" Background="Transparent" Foreground="#9CA3AF" BorderThickness="0" />
+                    <Button Content="Clipboard" Tag="Clipboard" Click="OnTabClicked" Margin="0,0,0,6" Padding="12,10" HorizontalContentAlignment="Left" Background="Transparent" Foreground="#9CA3AF" BorderThickness="0" />
+                    <Button Content="Settings" Tag="Settings" Click="OnTabClicked" Margin="0,0,0,6" Padding="12,10" HorizontalContentAlignment="Left" Background="Transparent" Foreground="#9CA3AF" BorderThickness="0" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main content area -->
+        <Grid Grid.Column="1" Margin="28,24">
+            <StackPanel x:Name="TabDisplays">
+                <TextBlock Text="Displays" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Mirror or extend your Windows desktop to any paired Android tablet." Foreground="#9CA3AF" Margin="0,4,0,20" />
+                <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="10" Padding="18">
+                    <StackPanel>
+                        <TextBlock Text="Active Mode" FontWeight="SemiBold" FontSize="14" />
+                        <TextBlock Text="Mirror Mode (OpenH264 · Encrypted ChaCha20-Poly1305)" Foreground="#22C55E" Margin="0,6,0,0" />
+                        <TextBlock Text="Virtual Display Driver (DuetooIdd): Optional for Extend Mode" Foreground="#F59E0B" Margin="0,6,0,0" FontSize="12" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <StackPanel x:Name="TabDevices" Visibility="Collapsed">
+                <TextBlock Text="Devices" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Paired Android tablets and phones (View-only default, Control opt-in)." Foreground="#9CA3AF" Margin="0,4,0,20" />
+                <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="10" Padding="18">
+                    <TextBlock x:Name="DevicesEmptyText" Text="No devices paired yet. Open Duetoo on your Android tablet on the same Wi-Fi or connect via USB." Foreground="#9CA3AF" TextWrapping="Wrap" />
+                </Border>
+            </StackPanel>
+
+            <StackPanel x:Name="TabFileDrop" Visibility="Collapsed">
+                <TextBlock Text="File Drop" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Send and receive files safely into Downloads\Duetoo (0x0010)." Foreground="#9CA3AF" Margin="0,4,0,20" />
+                <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="10" Padding="24">
+                    <TextBlock Text="Connect a paired device to drag &amp; drop files." Foreground="#9CA3AF" HorizontalAlignment="Center" />
+                </Border>
+            </StackPanel>
+
+            <StackPanel x:Name="TabClipboard" Visibility="Collapsed">
+                <TextBlock Text="Clipboard" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Encrypted text clipboard sync across Windows and Android (0x0011)." Foreground="#9CA3AF" Margin="0,4,0,20" />
+                <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="10" Padding="18">
+                    <TextBlock Text="Mode: Off (opt-in per device · respects password-manager exclusion hints)" Foreground="#9CA3AF" />
+                </Border>
+            </StackPanel>
+
+            <StackPanel x:Name="TabSettings" Visibility="Collapsed">
+                <TextBlock Text="Settings" FontSize="24" FontWeight="SemiBold" />
+                <TextBlock Text="Host identity, System Tray behavior, and network status." Foreground="#9CA3AF" Margin="0,4,0,20" />
+                <Border Background="#161E2E" BorderBrush="#243044" BorderThickness="1" CornerRadius="10" Padding="18">
+                    <StackPanel>
+                        <TextBlock x:Name="SettingsInfoText" Foreground="#F9FAFB" FontFamily="Consolas" FontSize="12" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>
