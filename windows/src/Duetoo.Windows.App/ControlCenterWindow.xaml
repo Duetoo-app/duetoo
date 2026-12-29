@@ -1,0 +1,246 @@
+<Window x:Class="Duetoo.Windows.App.ControlCenterWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Duetoo"
+        Icon="pack://application:,,,/Assets/Duetoo.ico"
+        Width="980" Height="640"
+        MinWidth="820" MinHeight="520"
+        Background="#101114"
+        Foreground="#F4F1EA"
+        FontFamily="Segoe UI"
+        WindowStartupLocation="CenterScreen">
+    <Window.Resources>
+        <SolidColorBrush x:Key="InkBrush" Color="#101114" />
+        <SolidColorBrush x:Key="CanvasBrush" Color="#131519" />
+        <SolidColorBrush x:Key="CardBrush" Color="#17191E" />
+        <SolidColorBrush x:Key="RaisedBrush" Color="#1C1F27" />
+        <SolidColorBrush x:Key="LineBrush" Color="#343846" />
+        <SolidColorBrush x:Key="HairlineBrush" Color="#14FFFFFF" />
+        <SolidColorBrush x:Key="CreamBrush" Color="#F4F1EA" />
+        <SolidColorBrush x:Key="MutedBrush" Color="#A8A59C" />
+        <SolidColorBrush x:Key="CopperBrush" Color="#E7A15A" />
+        <SolidColorBrush x:Key="OnCopperBrush" Color="#1A1208" />
+        <SolidColorBrush x:Key="BronzeBrush" Color="#D4843E" />
+        <SolidColorBrush x:Key="EmeraldBrush" Color="#34D399" />
+        <LinearGradientBrush x:Key="SidebarActiveBrush" StartPoint="0,0" EndPoint="1,0">
+            <GradientStop Color="#47E7A15A" Offset="0" />
+            <GradientStop Color="#24D4843E" Offset="1" />
+        </LinearGradientBrush>
+
+        <!-- Custom dark sidebar button (eliminates default white/blue Windows hover flash) -->
+        <Style x:Key="SidebarTabButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#A8A59C" />
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="12"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1C1F27" />
+                                <Setter Property="Foreground" Value="#F4F1EA" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Brand Primary Copper Button (matches BrandPrimaryButton.swift) -->
+        <Style x:Key="BrandPrimaryButton" TargetType="Button">
+            <Setter Property="Background" Value="#E7A15A" />
+            <Setter Property="Foreground" Value="#1A1208" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Padding" Value="18,9" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="12" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F0C88C" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#D4843E" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Brand Secondary Outlined Button (matches BrandSecondaryButton.swift) -->
+        <Style x:Key="BrandSecondaryButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#E7A15A" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="16,8" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="#343846"
+                                BorderThickness="1"
+                                CornerRadius="12"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1C1F27" />
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#E7A15A" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="236" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+
+        <!-- Sidebar matching macOS ControlCenterSidebar -->
+        <Border Grid.Column="0" Background="#131519" BorderBrush="#14FFFFFF" BorderThickness="0,0,1,0">
+            <DockPanel Margin="16,22,16,18">
+                <!-- Real Duetoo Lockup from macOS BrandLockup@2x.png -->
+                <StackPanel DockPanel.Dock="Top" Margin="6,0,6,26">
+                    <Image Source="pack://application:,,,/Assets/BrandLockup.png"
+                           Height="32"
+                           HorizontalAlignment="Left"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock Text="Windows Host · Control Center" FontSize="11" Foreground="#A8A59C" Margin="2,6,0,0" />
+                </StackPanel>
+
+                <!-- Footer status pill -->
+                <Border DockPanel.Dock="Bottom" Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="14" Padding="12,10">
+                    <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <Ellipse Width="7" Height="7" Fill="#34D399" VerticalAlignment="Center" Margin="0,0,7,0" />
+                            <TextBlock x:Name="HostStatusBadge" Text="Ready · Port 7100" Foreground="#34D399" FontSize="12" FontWeight="SemiBold" />
+                        </StackPanel>
+                        <TextBlock x:Name="HostNameLabel" Text="Windows PC" Foreground="#A8A59C" FontSize="11" Margin="14,3,0,0" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 5 macOS Spec 030 tabs -->
+                <StackPanel>
+                    <Button x:Name="NavDisplays" Content="Displays" Tag="Displays" Style="{StaticResource SidebarTabButton}" Click="OnTabClicked" />
+                    <Button x:Name="NavDevices" Content="Devices" Tag="Devices" Style="{StaticResource SidebarTabButton}" Click="OnTabClicked" />
+                    <Button x:Name="NavFileDrop" Content="File Drop" Tag="FileDrop" Style="{StaticResource SidebarTabButton}" Click="OnTabClicked" />
+                    <Button x:Name="NavClipboard" Content="Clipboard" Tag="Clipboard" Style="{StaticResource SidebarTabButton}" Click="OnTabClicked" />
+                    <Button x:Name="NavSettings" Content="Settings" Tag="Settings" Style="{StaticResource SidebarTabButton}" Click="OnTabClicked" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- Main content area (BrandTheme.ink #101114) -->
+        <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <Grid Margin="32,28,32,28">
+                <!-- Displays Tab -->
+                <StackPanel x:Name="TabDisplays">
+                    <TextBlock Text="Displays" FontSize="22" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                    <TextBlock Text="Extend or mirror your Windows desktop to any paired Android tablet." Foreground="#A8A59C" FontSize="13" Margin="0,4,0,22" />
+
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22" Margin="0,0,0,16">
+                        <DockPanel>
+                            <Image DockPanel.Dock="Right" Source="pack://application:,,,/Assets/BrandMark.png" Width="64" Opacity="0.9" RenderOptions.BitmapScalingMode="HighQuality" />
+                            <StackPanel>
+                                <TextBlock Text="ACTIVE STREAM PIPELINE" FontSize="10.5" FontWeight="SemiBold" Foreground="#E7A15A" />
+                                <TextBlock Text="Mirror Mode · Encrypted H.264" FontSize="17" FontWeight="SemiBold" Foreground="#F4F1EA" Margin="0,6,0,4" />
+                                <TextBlock Text="OpenH264 · ChaCha20-Poly1305 AEAD · 30 fps · Per-Monitor V2 DPI" Foreground="#A8A59C" FontSize="12.5" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22">
+                        <StackPanel>
+                            <TextBlock Text="Extend Mode (Virtual Display Driver)" FontSize="14.5" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                            <TextBlock Text="Mirror Mode works immediately with zero drivers. True second-screen Extend Mode uses the optional DuetooIdd UMDF2 driver (Spec 035)." Foreground="#A8A59C" FontSize="12.5" TextWrapping="Wrap" Margin="0,6,0,14" />
+                            <StackPanel Orientation="Horizontal">
+                                <Button Content="Mirror Mode Active" Style="{StaticResource BrandPrimaryButton}" Margin="0,0,10,0" />
+                                <Button Content="Driver Status: Not Installed" Style="{StaticResource BrandSecondaryButton}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Devices Tab -->
+                <StackPanel x:Name="TabDevices" Visibility="Collapsed">
+                    <TextBlock Text="Devices" FontSize="22" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                    <TextBlock Text="Paired Android tablets and phones (View-only default, Control opt-in)." Foreground="#A8A59C" FontSize="13" Margin="0,4,0,22" />
+
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22" Margin="0,0,0,16">
+                        <StackPanel>
+                            <TextBlock x:Name="DevicesHeaderText" Text="Paired Devices" FontSize="14.5" FontWeight="SemiBold" Foreground="#F4F1EA" Margin="0,0,0,8" />
+                            <TextBlock x:Name="DevicesListText" Text="No devices paired yet. Open Duetoo on your Android tablet on the same Wi-Fi or connect via USB." Foreground="#A8A59C" FontSize="13" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22">
+                        <StackPanel>
+                            <TextBlock Text="Available Duetoo Capabilities (Core Parity)" FontSize="13.5" FontWeight="SemiBold" Foreground="#E7A15A" Margin="0,0,0,10" />
+                            <TextBlock Text="•  0x0001  CORE — Encrypted control channel &amp; keepalive&#x0a;•  0x0010  FILE_TRANSFER — Safe Windows Downloads\Duetoo sanitizer&#x0a;•  0x0011  CLIPBOARD — Opt-in text sync + echo suppression&#x0a;•  0x0020  NOTIFICATIONS — Native Windows Toast builder&#x0a;•  0x0030  REVERSE_CAST — Android screen viewer + letterbox mapper&#x0a;•  0x0032  SHARED_KM — Edge-crossing state machine &amp; panic escape&#x0a;•  0x0033  WEBCAM_MIC — Win11 virtual camera / Win10 preview&#x0a;•  0x0034  PEN_STYLUS — Pressure, tilt, hover, eraser &amp; palm rejection&#x0a;•  0x0040  DEVICE_HUB — Unified desktop Control Center"
+                                       Foreground="#F4F1EA" FontSize="12.5" LineHeight="22" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- File Drop Tab -->
+                <StackPanel x:Name="TabFileDrop" Visibility="Collapsed">
+                    <TextBlock Text="File Drop" FontSize="22" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                    <TextBlock Text="Send and receive files safely over your encrypted Duetoo session (0x0010)." Foreground="#A8A59C" FontSize="13" Margin="0,4,0,22" />
+                    <Border Background="#17191E" BorderBrush="#343846" BorderThickness="1" CornerRadius="18" Padding="32">
+                        <StackPanel HorizontalAlignment="Center">
+                            <Image Source="pack://application:,,,/Assets/BrandMark.png" Width="54" Opacity="0.7" Margin="0,0,0,12" />
+                            <TextBlock Text="Receive Folder: %USERPROFILE%\Downloads\Duetoo" Foreground="#F4F1EA" FontWeight="SemiBold" FontSize="13.5" HorizontalAlignment="Center" />
+                            <TextBlock Text="Pair an Android device to enable live drag &amp; drop transfers." Foreground="#A8A59C" FontSize="12.5" Margin="0,6,0,0" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Clipboard Tab -->
+                <StackPanel x:Name="TabClipboard" Visibility="Collapsed">
+                    <TextBlock Text="Clipboard" FontSize="22" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                    <TextBlock Text="Encrypted text clipboard sync across Windows and Android (0x0011)." Foreground="#A8A59C" FontSize="13" Margin="0,4,0,22" />
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22">
+                        <StackPanel>
+                            <TextBlock Text="Sync Mode: Off (Safe Default)" FontSize="15" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                            <TextBlock Text="Per-device opt-in with SHA-256 deduplication, loop prevention, and password-manager exclusion flag support." Foreground="#A8A59C" FontSize="12.5" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- Settings Tab -->
+                <StackPanel x:Name="TabSettings" Visibility="Collapsed">
+                    <TextBlock Text="Settings" FontSize="22" FontWeight="SemiBold" Foreground="#F4F1EA" />
+                    <TextBlock Text="Host identity, encryption protocol, and Windows network details." Foreground="#A8A59C" FontSize="13" Margin="0,4,0,22" />
+                    <Border Background="#17191E" BorderBrush="#14FFFFFF" BorderThickness="1" CornerRadius="18" Padding="22">
+                        <TextBlock x:Name="SettingsInfoText" Foreground="#F4F1EA" FontFamily="Consolas" FontSize="12.5" LineHeight="22" TextWrapping="Wrap" />
+                    </Border>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
+</Window>

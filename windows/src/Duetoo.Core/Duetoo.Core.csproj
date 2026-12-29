@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Duetoo.Core</RootNamespace>
+    <AssemblyName>Duetoo.Core</AssemblyName>
+    <!-- Strict analyzer & warning hygiene on pure core library (Spec 032 FR-004). -->
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+</Project>
