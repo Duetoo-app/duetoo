@@ -1,18 +1,32 @@
 namespace Duetoo.Core.Ui;
 
 /// <summary>
-/// Shared design tokens aligning the Windows Control Center visually with
-/// macOS Spec 030 (dark mode defaults matching Duetoo brand palette).
+/// Exact Duetoo brand tokens matching macOS <c>BrandTheme.swift</c> and Android <c>colors.xml</c>
+/// (Copper + Ink + Cream identity).
 /// </summary>
 public static class DuetooThemeTokens
 {
-    public const string BackgroundHex = "#0B0F17";
-    public const string SidebarHex = "#111827";
-    public const string CardHex = "#161E2E";
-    public const string BorderHex = "#243044";
-    public const string AccentHex = "#3B82F6";
-    public const string SuccessHex = "#22C55E";
-    public const string WarningHex = "#F59E0B";
-    public const string TextPrimaryHex = "#F9FAFB";
-    public const string TextSecondaryHex = "#9CA3AF";
+    public const string InkHex = "#101114";
+    public const string CanvasSurfaceHex = "#131519";
+    public const string CardSurfaceHex = "#17191E";
+    public const string InkRaisedHex = "#1C1F27";
+    public const string InkLineHex = "#343846";
+    public const string CreamHex = "#F4F1EA";
+    public const string MutedHex = "#A8A59C";
+    public const string CopperHex = "#E7A15A";
+    public const string OnCopperHex = "#1A1208";
+    public const string BronzeHex = "#D4843E";
+    public const string SandHex = "#F0C88C";
+    public const string EmeraldHex = "#34D399";
+
+    // Backward-compatible aliases
+    public const string BackgroundHex = InkHex;
+    public const string SidebarHex = CanvasSurfaceHex;
+    public const string CardHex = CardSurfaceHex;
+    public const string BorderHex = InkLineHex;
+    public const string AccentHex = CopperHex;
+    public const string SuccessHex = EmeraldHex;
+    public const string WarningHex = SandHex;
+    public const string TextPrimaryHex = CreamHex;
+    public const string TextSecondaryHex = MutedHex;
 }
