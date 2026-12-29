@@ -6,39 +6,32 @@ import SwiftUI
 struct OnboardingPairingStep: View {
     @Binding var pairingMode: OnboardingPairingMode
     let pairedDeviceName: String?
+    let copy: OnboardingCopy
     let onOpenPairingPanel: () -> Void
 
     var body: some View {
         HStack(spacing: 36) {
             VStack(alignment: .leading, spacing: 14) {
-                Text("PAIR YOUR FIRST DEVICE")
+                Text(copy.pairingEyebrow)
                     .font(.system(size: 11, weight: .semibold))
-                    .tracking(1.4)
+                    .tracking(1.1)
                     .foregroundStyle(BrandTheme.copper)
 
-                Text("Connect in seconds.")
-                    .font(.system(size: 32, weight: .bold))
+                Text(copy.pairingTitle)
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(BrandTheme.cream)
 
-                Text(
-                    "Open Duetoo on your Android tablet or phone (works on " +
-                    "Samsung, Xiaomi, Lenovo, and Huawei without Google Services)."
-                )
-                .font(.system(size: 13.5))
-                .foregroundStyle(BrandTheme.muted)
-                .lineSpacing(3)
+                Text(copy.pairingSubtitle)
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(BrandTheme.muted)
+                    .lineSpacing(3)
 
                 pairingModePicker
 
                 VStack(alignment: .leading, spacing: 8) {
-                    if pairingMode == .wifi {
-                        stepRow("1", "Make sure both devices are on the same Wi-Fi.")
-                        stepRow("2", "Click Start Pairing to display a local QR code or 6-digit code.")
-                        stepRow("3", "Scan from your Android device — encrypted locally, no account.")
-                    } else {
-                        stepRow("1", "Plug your Android tablet into your Mac with a USB-C cable.")
-                        stepRow("2", "Enable USB Debugging once on Android for ultra-low latency.")
-                        stepRow("3", "Open Duetoo on Android — it connects automatically over USB.")
+                    let steps = copy.pairingSteps(for: pairingMode)
+                    ForEach(Array(steps.enumerated()), id: \.offset) { idx, text in
+                        stepRow("\(idx + 1)", text)
                     }
                 }
                 .padding(.top, 4)
@@ -59,7 +52,7 @@ struct OnboardingPairingStep: View {
                         pairingMode = mode
                     }
                 } label: {
-                    Text(mode.label)
+                    Text(copy.pairingModeLabel(mode))
                         .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
                         .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.cream)
                         .padding(.horizontal, 12)
@@ -98,7 +91,7 @@ struct OnboardingPairingStep: View {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 44))
                     .foregroundStyle(BrandTheme.emerald)
-                Text("Connected!")
+                Text(copy.connectedTitle)
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(BrandTheme.cream)
                 Text(deviceName)
@@ -111,16 +104,17 @@ struct OnboardingPairingStep: View {
 
                 Text(
                     pairingMode == .wifi
-                        ? "Ready to pair over Wi-Fi"
-                        : "Ready for USB-C"
+                        ? copy.readyWifiLabel
+                        : copy.readyUsbLabel
                 )
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
+                .multilineTextAlignment(.center)
 
                 Button {
                     onOpenPairingPanel()
                 } label: {
-                    Text("Start Pairing (QR / Code)")
+                    Text(copy.startPairingButton)
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(BrandTheme.onCopper)
                         .padding(.horizontal, 16)
@@ -147,15 +141,17 @@ struct OnboardingPairingStep: View {
 // MARK: - Step 4: Superpowers
 
 struct OnboardingSuperpowersStep: View {
+    let copy: OnboardingCopy
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("MORE THAN A SECOND SCREEN")
+                Text(copy.superpowersEyebrow)
                     .font(.system(size: 11, weight: .semibold))
-                    .tracking(1.4)
+                    .tracking(1.1)
                     .foregroundStyle(BrandTheme.copper)
-                Text("Everything your Mac & Android can now do together.")
-                    .font(.system(size: 26, weight: .bold))
+                Text(copy.superpowersTitle)
+                    .font(.system(size: 25, weight: .bold))
                     .foregroundStyle(BrandTheme.cream)
             }
 
@@ -163,32 +159,15 @@ struct OnboardingSuperpowersStep: View {
                 columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)],
                 spacing: 14
             ) {
-                powerCard(
-                    icon: "display.2",
-                    title: "True Extended Display",
-                    detail: "Expand your macOS desktop onto your Android tablet over Wi-Fi or USB-C."
-                )
-                powerCard(
-                    icon: "iphone.and.arrow.forward",
-                    title: "Reverse Cast & Control",
-                    detail: "View and control your Android screen in a floating Mac window."
-                )
-                powerCard(
-                    icon: "arrow.up.arrow.down.circle",
-                    title: "File Drop & Shared Clipboard",
-                    detail: "Drag files and copy-paste text across devices directly over local LAN."
-                )
-                powerCard(
-                    icon: "cursorarrow.motionlines",
-                    title: "Shared Keyboard & Mouse",
-                    detail: "Glide your Mac cursor right onto your tablet and type seamlessly."
-                )
+                ForEach(Array(copy.powerCards.enumerated()), id: \.offset) { _, card in
+                    powerCard(icon: card.icon, title: card.title, detail: card.detail)
+                }
             }
 
             HStack(spacing: 8) {
                 Image(systemName: "lock.shield.fill")
                     .foregroundStyle(BrandTheme.emerald)
-                Text("100% Local · End-to-End Encrypted · Zero Cloud Accounts")
+                Text(copy.superpowersTrustFooter)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(BrandTheme.muted)
             }
@@ -225,6 +204,8 @@ struct OnboardingSuperpowersStep: View {
 // MARK: - Step 5: Ready
 
 struct OnboardingReadyStep: View {
+    let copy: OnboardingCopy
+
     var body: some View {
         VStack(spacing: 20) {
             ZStack {
@@ -237,17 +218,14 @@ struct OnboardingReadyStep: View {
             }
 
             VStack(spacing: 8) {
-                Text("You’re all set.")
-                    .font(.system(size: 32, weight: .bold))
+                Text(copy.readyTitle)
+                    .font(.system(size: 30, weight: .bold))
                     .foregroundStyle(BrandTheme.cream)
-                Text(
-                    "Duetoo lives quietly in your macOS Menu Bar. " +
-                    "Click its icon anytime or press ⌘O to open Control Center."
-                )
-                .font(.system(size: 14.5))
-                .foregroundStyle(BrandTheme.muted)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 480)
+                Text(copy.readySubtitle)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(BrandTheme.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 480)
             }
 
             menuBarHintPill
@@ -256,10 +234,10 @@ struct OnboardingReadyStep: View {
 
     private var menuBarHintPill: some View {
         HStack(spacing: 12) {
-            Text("Menu Bar")
+            Text(copy.menuBarLabel)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(BrandTheme.muted)
-            Image(systemName: "arrow.right")
+            Image(systemName: copy.language.isRTL ? "arrow.left" : "arrow.right")
                 .font(.system(size: 11))
                 .foregroundStyle(BrandTheme.muted)
             HStack(spacing: 6) {

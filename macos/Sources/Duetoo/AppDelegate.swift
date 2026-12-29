@@ -68,6 +68,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let trustLogObserver = TrustChangeLogObserver { DuetooLog.log($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
         setupMenuBar()
         virtualDisplayManager = VirtualDisplayManager()
         touchInjector = TouchInjector()
@@ -353,6 +354,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor
     func openOnboardingGuide(initialStep: OnboardingStep = .welcome) {
+        closeStraySettingsWindows()
+        if isOnboardingRequired {
+            controlCenterController?.window?.orderOut(nil)
+        }
         if onboardingController == nil {
             let controller = OnboardingWindowController(
                 appDelegate: self,
@@ -364,6 +369,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             onboardingController = controller
         }
         onboardingController?.present(initialStep: initialStep)
+    }
+
+    /// Closes any empty SwiftUI Settings scene window macOS may surface on launch.
+    @MainActor
+    private func closeStraySettingsWindows() {
+        for window in NSApp.windows {
+            let isOwned = window === onboardingController?.window
+                || window === controlCenterController?.window
+                || CastViewerRegistry.shared.primaryVisibleWindow === window
+            if !isOwned && window.title.localizedCaseInsensitiveContains("Settings") {
+                window.orderOut(nil)
+            }
+        }
     }
 
     var isIncomingRequestsPaused: Bool { incomingRequestsPaused }

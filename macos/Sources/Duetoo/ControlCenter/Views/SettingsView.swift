@@ -4,6 +4,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var store: ControlCenterStore
+    @ObservedObject private var languageStore = AppLanguageStore.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -158,7 +159,7 @@ struct SettingsView: View {
                 }
                 Spacer()
                 HStack(spacing: 8) {
-                    Button("Welcome Guide") {
+                    Button(languageStore.copy.welcomeGuideButton) {
                         store.openOnboardingGuide()
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -171,7 +172,7 @@ struct SettingsView: View {
                     )
                     .buttonStyle(.plain)
 
-                    Button("Setup Permissions") {
+                    Button(languageStore.copy.setupPermissionsButton) {
                         store.openPermissionsGuide()
                     }
                     .font(.system(size: 12, weight: .medium))
@@ -184,6 +185,41 @@ struct SettingsView: View {
                     )
                     .buttonStyle(.plain)
                 }
+            }
+
+            Rectangle().fill(BrandTheme.hairline).frame(height: 1)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(languageStore.copy.languageSettingTitle)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(BrandTheme.cream)
+                    Text(languageStore.copy.languageSettingSubtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(BrandTheme.muted)
+                }
+                Spacer()
+                HStack(spacing: 4) {
+                    ForEach(AppLanguage.allCases, id: \.rawValue) { lang in
+                        let selected = languageStore.language == lang
+                        Button(lang.displayName) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                languageStore.language = lang
+                            }
+                        }
+                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
+                        .foregroundStyle(selected ? BrandTheme.onCopper : BrandTheme.cream)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 7)
+                                .fill(selected ? BrandTheme.copper : Color.clear)
+                        )
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.06)))
             }
         }
         .padding(16)

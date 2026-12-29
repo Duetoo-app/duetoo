@@ -3,6 +3,7 @@ import SwiftUI
 
 struct ControlCenterRootView: View {
     @ObservedObject var store: ControlCenterStore
+    @ObservedObject private var languageStore = AppLanguageStore.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -38,6 +39,7 @@ struct ControlCenterRootView: View {
             }
         }
         .ignoresSafeArea(.all, edges: .top)
+        .environment(\.layoutDirection, languageStore.layoutDirection)
         .preferredColorScheme(.dark)
         .onChange(of: store.selectedTab) {
             store.refresh()

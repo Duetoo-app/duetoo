@@ -3,6 +3,9 @@ import SwiftUI
 
 struct OnboardingView: View {
     @ObservedObject var viewModel: OnboardingViewModel
+    @ObservedObject private var languageStore = AppLanguageStore.shared
+
+    private var copy: OnboardingCopy { languageStore.copy }
 
     var body: some View {
         ZStack {
@@ -28,6 +31,7 @@ struct OnboardingView: View {
             }
         }
         .frame(width: 860, height: 560)
+        .environment(\.layoutDirection, languageStore.layoutDirection)
         .preferredColorScheme(.dark)
     }
 
@@ -59,17 +63,37 @@ struct OnboardingView: View {
     private var topBrandBar: some View {
         HStack {
             Spacer()
-            if let lockup = BrandAssets.loadLockup() {
-                Image(nsImage: lockup)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(height: 22)
-                    .opacity(0.9)
-            } else {
-                Text("duetoo")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(BrandTheme.copperGradient)
+            HStack(spacing: 12) {
+                Button {
+                    languageStore.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 11.5, weight: .semibold))
+                        Text(languageStore.language.switchButtonLabel)
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .foregroundStyle(BrandTheme.cream)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(BrandTheme.cardSurface))
+                    .overlay(Capsule().stroke(BrandTheme.hairlineStrong, lineWidth: 1))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                if let lockup = BrandAssets.loadLockup() {
+                    Image(nsImage: lockup)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFit()
+                        .frame(height: 22)
+                        .opacity(0.9)
+                } else {
+                    Text("duetoo")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(BrandTheme.copperGradient)
+                }
             }
         }
     }
@@ -78,10 +102,11 @@ struct OnboardingView: View {
     private var stepContent: some View {
         switch viewModel.model.step {
         case .welcome:
-            OnboardingWelcomeStep()
+            OnboardingWelcomeStep(copy: copy)
         case .permissions:
             OnboardingPermissionsStep(
                 permissions: viewModel.model.permissions,
+                copy: copy,
                 onOpenSettings: { kind in
                     viewModel.openSystemSettings(for: kind)
                 }
@@ -93,12 +118,13 @@ struct OnboardingView: View {
                     set: { viewModel.model.pairingMode = $0 }
                 ),
                 pairedDeviceName: viewModel.model.pairedDeviceName,
+                copy: copy,
                 onOpenPairingPanel: { viewModel.openPairingPanel() }
             )
         case .superpowers:
-            OnboardingSuperpowersStep()
+            OnboardingSuperpowersStep(copy: copy)
         case .ready:
-            OnboardingReadyStep()
+            OnboardingReadyStep(copy: copy)
         }
     }
 
@@ -114,7 +140,7 @@ struct OnboardingView: View {
             Spacer()
 
             rightFooterAction
-                .frame(width: 180, alignment: .trailing)
+                .frame(width: 190, alignment: .trailing)
         }
     }
 
@@ -124,19 +150,19 @@ struct OnboardingView: View {
         case .welcome:
             EmptyView()
         case .permissions:
-            footerSecondaryButton("Set up later") {
+            footerSecondaryButton(copy.setUpLaterButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.skipPermissions()
                 }
             }
         case .pairing:
-            footerSecondaryButton("Skip for now") {
+            footerSecondaryButton(copy.skipForNowButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.skipPairing()
                 }
             }
         case .superpowers, .ready:
-            footerSecondaryButton("Back") {
+            footerSecondaryButton(copy.backButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.goBack()
                 }
@@ -180,39 +206,39 @@ struct OnboardingView: View {
     private var rightFooterAction: some View {
         switch viewModel.model.step {
         case .welcome:
-            onboardingPrimaryButton("Get Started") {
+            onboardingPrimaryButton(copy.getStartedButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.advance()
                 }
             }
         case .permissions:
             if viewModel.model.permissions.allGranted {
-                onboardingPrimaryButton("Continue") {
+                onboardingPrimaryButton(copy.continueButton) {
                     withAnimation(.easeInOut(duration: 0.25)) {
                         viewModel.model.advance()
                     }
                 }
             } else {
-                Text("\(viewModel.model.permissions.grantedCount) of 2 enabled")
+                Text(copy.enabledCountText(viewModel.model.permissions.grantedCount))
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(BrandTheme.muted)
             }
         case .pairing:
             onboardingPrimaryButton(
-                viewModel.model.pairedDeviceName != nil ? "Continue" : "Next"
+                viewModel.model.pairedDeviceName != nil ? copy.continueButton : copy.nextButton
             ) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.advance()
                 }
             }
         case .superpowers:
-            onboardingPrimaryButton("Almost Done") {
+            onboardingPrimaryButton(copy.almostDoneButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.advance()
                 }
             }
         case .ready:
-            onboardingPrimaryButton("Open Control Center") {
+            onboardingPrimaryButton(copy.openControlCenterButton) {
                 viewModel.finishAndOpenControlCenter()
             }
         }
