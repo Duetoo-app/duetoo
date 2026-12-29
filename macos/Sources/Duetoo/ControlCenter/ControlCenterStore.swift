@@ -285,6 +285,8 @@ final class ControlCenterStore: ObservableObject {
     func pairNewDevice() { appDelegate?.pairNewDeviceFromUI() }
     func showQRCode() { appDelegate?.showQRCodeFromUI() }
     func showAbout() { appDelegate?.showAboutFromUI() }
+    func openOnboardingGuide() { appDelegate?.openOnboardingGuide(initialStep: .welcome) }
+    func openPermissionsGuide() { appDelegate?.openOnboardingGuide(initialStep: .permissions) }
     func quitApp() { appDelegate?.quitFromUI() }
 
     func performDeviceAction(_ action: DeviceRowAction, for deviceId: Data) {
