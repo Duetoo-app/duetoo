@@ -66,6 +66,7 @@ struct OnboardingView: View {
             HStack(spacing: 12) {
                 Button {
                     languageStore.toggle()
+                    PostHogClient.shared.capture(.onboardingLanguageToggled)
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "globe")
@@ -103,6 +104,12 @@ struct OnboardingView: View {
         switch viewModel.model.step {
         case .welcome:
             OnboardingWelcomeStep(copy: copy)
+        case .trial:
+            OnboardingTrialStep(copy: copy) {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    viewModel.model.advance()
+                }
+            }
         case .permissions:
             OnboardingPermissionsStep(
                 permissions: viewModel.model.permissions,
@@ -149,6 +156,12 @@ struct OnboardingView: View {
         switch viewModel.model.step {
         case .welcome:
             EmptyView()
+        case .trial:
+            footerSecondaryButton(copy.skipForNowButton) {
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    viewModel.model.advance()
+                }
+            }
         case .permissions:
             footerSecondaryButton(copy.setUpLaterButton) {
                 withAnimation(.easeInOut(duration: 0.25)) {
@@ -207,9 +220,20 @@ struct OnboardingView: View {
         switch viewModel.model.step {
         case .welcome:
             onboardingPrimaryButton(copy.getStartedButton) {
+                PostHogClient.shared.capture(.onboardingStarted)
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.advance()
                 }
+            }
+        case .trial:
+            if TrialLicenseStore.shared.runtimeState.isUsable {
+                onboardingPrimaryButton(copy.continueButton) {
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        viewModel.model.advance()
+                    }
+                }
+            } else {
+                EmptyView()
             }
         case .permissions:
             if viewModel.model.permissions.allGranted {
@@ -239,6 +263,7 @@ struct OnboardingView: View {
             }
         case .ready:
             onboardingPrimaryButton(copy.openControlCenterButton) {
+                PostHogClient.shared.capture(.onboardingCompleted)
                 viewModel.finishAndOpenControlCenter()
             }
         }

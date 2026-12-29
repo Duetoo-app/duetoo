@@ -1,0 +1,12 @@
+name = "duetoo-licensing"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "duetoo-licensing-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[vars]
+TRIAL_DAYS = "7"
+BETA_DAYS = "14"

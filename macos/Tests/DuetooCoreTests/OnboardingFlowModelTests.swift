@@ -15,8 +15,11 @@ final class OnboardingFlowModelTests: XCTestCase {
     func testAdvanceAndGoBackTraverseAllSteps() {
         var model = OnboardingFlowModel()
         model.advance()
-        XCTAssertEqual(model.step, .permissions)
+        XCTAssertEqual(model.step, .trial)
         XCTAssertTrue(model.canGoBack)
+
+        model.advance()
+        XCTAssertEqual(model.step, .permissions)
 
         model.advance()
         XCTAssertEqual(model.step, .pairing)

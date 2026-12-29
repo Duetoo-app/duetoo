@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @ObservedObject var store: ControlCenterStore
     @ObservedObject private var languageStore = AppLanguageStore.shared
+    @ObservedObject private var analytics = PostHogClient.shared
 
     private var ccCopy: ControlCenterCopy { languageStore.controlCenterCopy }
 
@@ -222,6 +223,37 @@ struct SettingsView: View {
                 }
                 .padding(3)
                 .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.06)))
+            }
+
+            Rectangle().fill(BrandTheme.hairline).frame(height: 1)
+
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(
+                        languageStore.language == .arabic
+                            ? "مشاركة إحصائيات الاستخدام المجهولة"
+                            : "Share anonymous usage diagnostics"
+                    )
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(BrandTheme.cream)
+                    Text(
+                        languageStore.language == .arabic
+                            ? "يساعدنا على تحسين Duetoo بدون أي بيانات شخصية أو محتوى شاشة"
+                            : "Helps improve Duetoo via PostHog — never collects personal data or screen content"
+                    )
+                    .font(.system(size: 12))
+                    .foregroundStyle(BrandTheme.muted)
+                }
+                Spacer()
+                Toggle(
+                    "",
+                    isOn: Binding(
+                        get: { analytics.isEnabled },
+                        set: { analytics.isEnabled = $0 }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(CopperToggleStyle())
             }
         }
         .padding(16)

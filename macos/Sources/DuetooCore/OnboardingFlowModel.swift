@@ -3,14 +3,16 @@ import Foundation
 /// Spec 047 — Ordered steps in the macOS first-launch Onboarding Wizard.
 public enum OnboardingStep: Int, CaseIterable, Equatable, Sendable {
     case welcome = 0
-    case permissions = 1
-    case pairing = 2
-    case superpowers = 3
-    case ready = 4
+    case trial = 1
+    case permissions = 2
+    case pairing = 3
+    case superpowers = 4
+    case ready = 5
 
     public var title: String {
         switch self {
         case .welcome: return "Welcome"
+        case .trial: return "Trial"
         case .permissions: return "Permissions"
         case .pairing: return "Connect"
         case .superpowers: return "Features"
