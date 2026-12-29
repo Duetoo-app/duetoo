@@ -34,6 +34,24 @@ public enum AdbReversePlanner {
         ["-s", serial, "reverse", "--list"]
     }
 
+    /// Spec 052 — Grants Android 10+ background clipboard read so Android → Mac copy
+    /// works seamlessly like Apple Universal Clipboard without switching back to Duetoo.
+    public static func clipboardBackgroundGrantArguments(
+        serial: String,
+        packageName: String = "com.dutoo.dutoo"
+    ) -> [String] {
+        [
+            "-s",
+            serial,
+            "shell",
+            "appops",
+            "set",
+            packageName,
+            "READ_CLIPBOARD_IN_BACKGROUND",
+            "allow"
+        ]
+    }
+
     /// True when `adb reverse --list` shows a tcp forward for `port`.
     public static func reverseListContains(
         port: UInt16,

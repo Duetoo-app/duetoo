@@ -7,6 +7,7 @@ final class ADBReverseKeeper {
     private let queue: DispatchQueue
     private var timer: DispatchSourceTimer?
     private var inFlight = false
+    private var grantedClipboardSerials: Set<String> = []
     private(set) var lastHealth: UsbTunnelHealth = .noDevices
 
     init(port: UInt16, queue: DispatchQueue) {
@@ -46,6 +47,7 @@ final class ADBReverseKeeper {
                 timeout: UsbTunnelHealthPolicy.processTimeoutSeconds
             )
             let serials = AdbReversePlanner.parseSerials(devicesOutput: listed.stdout)
+            self.grantBackgroundClipboardIfNeeded(adbPath: adbPath, serials: serials)
             let commands = AdbReversePlanner.reverseCommands(
                 port: self.port,
                 serials: serials
@@ -67,6 +69,22 @@ final class ADBReverseKeeper {
             self.lastHealth = health
             if health != .healthy {
                 print("USB tunnel health: \(health)")
+            }
+        }
+    }
+
+    private func grantBackgroundClipboardIfNeeded(adbPath: String, serials: [String]) {
+        let attached = Set(serials)
+        grantedClipboardSerials = grantedClipboardSerials.intersection(attached)
+        for serial in serials where !grantedClipboardSerials.contains(serial) {
+            let result = Self.runCapturing(
+                adbPath: adbPath,
+                arguments: AdbReversePlanner.clipboardBackgroundGrantArguments(serial: serial),
+                timeout: UsbTunnelHealthPolicy.processTimeoutSeconds
+            )
+            grantedClipboardSerials.insert(serial)
+            if result.exitCode == 0 {
+                DuetooLog.log("Granted READ_CLIPBOARD_IN_BACKGROUND for USB device \(serial)")
             }
         }
     }
