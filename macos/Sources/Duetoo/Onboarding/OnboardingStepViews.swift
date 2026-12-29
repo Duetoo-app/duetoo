@@ -4,36 +4,35 @@ import SwiftUI
 // MARK: - Step 1: Welcome
 
 struct OnboardingWelcomeStep: View {
+    let copy: OnboardingCopy
+
     var body: some View {
         HStack(spacing: 42) {
             VStack(alignment: .leading, spacing: 16) {
-                Text("MAC + ANDROID · ONE WORKSPACE")
+                Text(copy.welcomeEyebrow)
                     .font(.system(size: 11, weight: .semibold))
-                    .tracking(1.4)
+                    .tracking(1.1)
                     .foregroundStyle(BrandTheme.copper)
 
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Your Android tablet.")
-                        .font(.system(size: 34, weight: .bold))
+                    Text(copy.welcomeTitleLine1)
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(BrandTheme.cream)
-                    Text("Now a Mac display.")
-                        .font(.system(size: 34, weight: .bold))
+                    Text(copy.welcomeTitleLine2)
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(BrandTheme.copperGradient)
                 }
 
-                Text(
-                    "Extend your Mac screen, drop files, share your mouse, " +
-                    "and control your Android device — 100% local over Wi-Fi or USB-C."
-                )
-                .font(.system(size: 14.5))
-                .foregroundStyle(BrandTheme.muted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(copy.welcomeSubtitle)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(BrandTheme.muted)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(spacing: 10) {
-                    trustPill("Zero Cloud")
-                    trustPill("Wi-Fi & USB-C")
-                    trustPill("No Google Services")
+                    trustPill(copy.trustZeroCloud)
+                    trustPill(copy.trustWifiUsb)
+                    trustPill(copy.trustNoGms)
                 }
                 .padding(.top, 6)
             }
@@ -77,7 +76,7 @@ struct OnboardingWelcomeStep: View {
                                 .font(.system(size: 28, weight: .light))
                                 .foregroundStyle(BrandTheme.cream)
                         )
-                    Text("Mac")
+                    Text(copy.macLabel)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(BrandTheme.muted)
                 }
@@ -99,7 +98,7 @@ struct OnboardingWelcomeStep: View {
                                 .font(.system(size: 24, weight: .light))
                                 .foregroundStyle(BrandTheme.copper)
                         )
-                    Text("Android")
+                    Text(copy.androidLabel)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(BrandTheme.copper)
                 }
@@ -112,30 +111,28 @@ struct OnboardingWelcomeStep: View {
 
 struct OnboardingPermissionsStep: View {
     let permissions: OnboardingPermissionSnapshot
+    let copy: OnboardingCopy
     let onOpenSettings: (OnboardingPermissionKind) -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 40) {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Two switches,")
-                        .font(.system(size: 34, weight: .bold))
+                    Text(copy.permissionsTitleLine1)
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(BrandTheme.cream)
-                    Text("then you connect.")
-                        .font(.system(size: 34, weight: .bold))
+                    Text(copy.permissionsTitleLine2)
+                        .font(.system(size: 32, weight: .bold))
                         .foregroundStyle(BrandTheme.copperGradient)
                 }
 
-                Text(
-                    "macOS asks once. The next step opens automatically " +
-                    "as soon as both switches are on."
-                )
-                .font(.system(size: 14.5))
-                .foregroundStyle(BrandTheme.muted)
-                .lineSpacing(4)
-                .fixedSize(horizontal: false, vertical: true)
+                Text(copy.permissionsSubtitle)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(BrandTheme.muted)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            .frame(width: 300, alignment: .leading)
+            .frame(width: 290, alignment: .leading)
 
             VStack(spacing: 14) {
                 permissionCard(
@@ -195,10 +192,10 @@ struct OnboardingPermissionsStep: View {
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(kind.title)
+                Text(copy.permissionTitle(kind))
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(BrandTheme.cream)
-                Text(kind.explanation)
+                Text(copy.permissionExplanation(kind))
                     .font(.system(size: 12.5))
                     .foregroundStyle(BrandTheme.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -207,14 +204,14 @@ struct OnboardingPermissionsStep: View {
             Spacer()
 
             if isGranted {
-                Text("On")
+                Text(copy.permissionOnBadge)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(BrandTheme.emerald)
             } else {
                 Button {
                     onOpenSettings(kind)
                 } label: {
-                    Text("Open System Settings")
+                    Text(copy.openSystemSettingsButton)
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(BrandTheme.ink)
                         .padding(.horizontal, 14)
@@ -229,7 +226,7 @@ struct OnboardingPermissionsStep: View {
 
     private func settingsMockupPreview(kind: OnboardingPermissionKind) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(kind.settingsBreadcrumb)
+            Text(copy.permissionBreadcrumb(kind))
                 .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(BrandTheme.muted)
 
@@ -261,7 +258,7 @@ struct OnboardingPermissionsStep: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(BrandTheme.ink))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(BrandTheme.hairline, lineWidth: 1))
 
-            if let tip = kind.settingsTip {
+            if let tip = copy.permissionTip(kind) {
                 Text(tip)
                     .font(.system(size: 11.5))
                     .foregroundStyle(BrandTheme.sand)
