@@ -69,8 +69,8 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
                 : "Test Extended Display, Reverse Cast, File Drop, and Shared Mouse on your real Mac + Android before buying once."}
             </p>
           </div>
-          <CopperButton onClick={onOpenCheckout} size="md" className="shrink-0">
-            {dict.locale === "ar" ? "ابدأ التجربة المجانية" : "Start Free Trial"}
+          <CopperButton href={siteConfig.links.macDmgUrl} size="md" className="shrink-0">
+            {dict.locale === "ar" ? "حمّل للماك مجانًا (DMG)" : "Download Free for Mac"}
           </CopperButton>
         </div>
 

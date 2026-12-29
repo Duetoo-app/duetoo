@@ -3,9 +3,9 @@
 import { useRef, useState } from "react";
 import {
   ArrowDown,
+  Download,
   Film,
   MonitorSmartphone,
-  Sparkles,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -76,11 +76,15 @@ export function Hero({ dict, onOpenCheckout }: HeroProps) {
         <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
           <CopperButton
             size="lg"
-            onClick={onOpenCheckout}
+            href={siteConfig.links.macDmgUrl}
             className="w-full sm:w-auto"
           >
-            <Sparkles className="h-4 w-4" />
-            <span>{dict.hero.primaryCta}</span>
+            <Download className="h-4 w-4" />
+            <span>
+              {isAr
+                ? "حمّل للماك (DMG) — 7 أيام مجانًا"
+                : "Download for Mac (DMG) — 7 Days Free"}
+            </span>
           </CopperButton>
 
           <CopperButton
