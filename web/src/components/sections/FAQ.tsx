@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
+import { BilingualText } from "@/components/ui/PriceTag";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 
 interface FAQProps {
@@ -46,7 +47,7 @@ export function FAQ({ dict }: FAQProps) {
 
                 {isOpen && (
                   <p className="mt-3 text-sm leading-relaxed text-[#A7A6A3]">
-                    {item.answer}
+                    <BilingualText text={item.answer} />
                   </p>
                 )}
               </div>

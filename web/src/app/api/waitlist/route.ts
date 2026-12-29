@@ -16,6 +16,13 @@ export async function POST(request: Request) {
     const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
     const rawTablet = typeof body.tabletBrand === "string" ? body.tabletBrand.trim() : "other_android";
     const locale = body.locale === "ar" ? "ar" : "en";
+    const plan = body.plan === "standard" ? "standard" : "pro";
+    const priceUsd =
+      typeof body.priceUsd === "number" && Number.isFinite(body.priceUsd)
+        ? body.priceUsd
+        : plan === "standard"
+          ? 29
+          : 19;
     const source =
       typeof body.source === "string" ? body.source.slice(0, 64) : "waitlist";
 
@@ -32,6 +39,8 @@ export async function POST(request: Request) {
       type: "duetoo_waitlist",
       email: rawEmail,
       tabletBrand,
+      plan,
+      priceUsd,
       locale,
       source,
       timestamp: new Date().toISOString(),

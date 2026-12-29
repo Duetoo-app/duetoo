@@ -7,6 +7,7 @@ import {
 
 export type CheckoutMode = "waitlist" | "manual" | "mor";
 export type SigningStatus = "unsigned_beta" | "notarized";
+export type PlanId = "standard" | "pro";
 
 const rawCheckoutMode = cleanEnvString(process.env.NEXT_PUBLIC_CHECKOUT_MODE);
 const configuredCheckoutMode: CheckoutMode =
@@ -31,11 +32,15 @@ const hasAnyManualChannel = Boolean(
 );
 
 /**
- * Safe checkout mode resolution:
- * - `mor` requires `checkoutUrl`
- * - `manual` works as soon as ANY personal payment channel (Card link, InstaPay, PayPal, or WhatsApp) is set
- * Otherwise falls back cleanly to `waitlist` so users never hit a dead button.
+ * Single canonical SITE_URL env var (falls back to NEXT_PUBLIC_SITE_URL,
+ * then the current Vercel deployment URL — never the unresolved duetoo.app domain).
  */
+const siteUrl = (
+  cleanEnvString(process.env.SITE_URL) ||
+  cleanEnvString(process.env.NEXT_PUBLIC_SITE_URL) ||
+  "https://duetoo-landing.vercel.app"
+).replace(/\/$/, "");
+
 const effectiveCheckoutMode: CheckoutMode =
   configuredCheckoutMode === "mor" && !checkoutUrl
     ? "waitlist"
@@ -52,16 +57,16 @@ const soldCount = parseBoundedInt(
 );
 
 export const siteConfig = {
-  name: "duetoo",
+  name: "Duetoo",
   displayName: "Duetoo",
-  siteUrl: cleanEnvString(process.env.NEXT_PUBLIC_SITE_URL) || "https://duetoo.app",
+  siteUrl,
 
   checkoutMode: effectiveCheckoutMode,
   configuredCheckoutMode,
   signingStatus,
 
   /**
-   * Actual deployment targets and versions read directly from:
+   * Actual deployment targets and versions read from:
    * - macos/Package.swift (.macOS(.v14)) & macos/Info.plist (LSMinimumSystemVersion = 14.0, CFBundleShortVersionString = 1.0.0)
    * - android/app/build.gradle (minSdk 26, targetSdk 34, versionName "1.0.0")
    */
@@ -99,18 +104,18 @@ export const siteConfig = {
     refundWindowDays: 14,
     macsPerLicense: 2,
     devicesPerLicense: {
-      en: "2 Macs + unlimited personal Android tablets",
-      ar: "جهازين ماك + عدد غير محدود من أجهزة التابلت الشخصية",
+      en: "2 Macs + multiple personal Android tablets",
+      ar: "جهازي ماك + أجهزة تابلت أندرويد متعددة للاستخدام الشخصي",
     },
     tiers: [
       {
-        id: "standard",
+        id: "standard" as PlanId,
         priceUsd: 29,
         renewalUsdPerYear: 15,
         featured: false,
       },
       {
-        id: "pro",
+        id: "pro" as PlanId,
         priceUsd: 59,
         founderPriceUsd: 19,
         renewalUsdPerYear: 25,
@@ -119,23 +124,31 @@ export const siteConfig = {
     ] as const,
   },
 
+  /**
+   * Consistent demo device name across copy, alt text, and UI showcases.
+   */
+  demoDeviceName: "Huawei MatePad 11 (TXZ-W09)",
+
   media: {
-    heroReelUrl:
+    // Optimized <1MB MP4 + WebM hero film
+    // TODO: replace with real device capture (current film contains rendered bedroom scene with Batman logo & "Alexandria" wall text)
+    heroVideoMp4:
       cleanEnvString(process.env.NEXT_PUBLIC_DEMO_VIDEO_URL) ||
       "/brand/media/final-vid-web.mp4",
-    heroPosterUrl: "/brand/media/final-vid-poster.jpg",
-    extendClipUrl: "/brand/media/hero-real-ui.mp4",
-    reverseDropClipUrl: "/brand/media/reverse-drop-clip.mp4",
-    studioExtendImg: "/brand/media/studio-extend.jpg",
-    studioReverseImg: "/brand/media/studio-reverse.jpg",
-    studioFileDropImg: "/brand/media/studio-filedrop.jpg",
-    studioUsbImg: "/brand/media/studio-usb.jpg",
-    shotDisplays: "/brand/screenshots/mac-displays.png",
-    shotDevices: "/brand/screenshots/mac-devices.png",
-    shotReverseCast: "/brand/screenshots/mac-reverse-cast.png",
-    shotFileDrop: "/brand/screenshots/mac-filedrop.png",
-    shotTabletExtended: "/brand/screenshots/tablet-extended.png",
-    shotTabletThumb: "/brand/screenshots/tablet-reverse-thumbnail.png",
+    heroVideoWebm: "/brand/media/final-vid-web.webm",
+    heroPosterUrl: "/brand/media/final-vid-poster.webp",
+    // Actual macOS Control Center product captures (WebP)
+    shotDisplays: "/brand/screenshots/mac-displays.webp",
+    shotDevices: "/brand/screenshots/mac-devices.webp",
+    shotFileDrop: "/brand/screenshots/mac-filedrop.webp",
+    shotTabletThumb: "/brand/screenshots/tablet-reverse-thumbnail.webp",
+    // TODO: replace with real device capture (rendered bedroom background shows Batman logo & "Alexandria" wall text)
+    shotReverseCast: "/brand/screenshots/mac-reverse-cast.webp",
+    // TODO: replace with real device capture (rendered bedroom background shows Batman logo & "Alexandria" wall text)
+    shotTabletExtended: "/brand/screenshots/tablet-extended.webp",
+    // Per-language OpenGraph preview images (1200x630)
+    ogEn: "/brand/og-en.png",
+    ogAr: "/brand/og-ar.png",
   },
 
   tabletMatrix: [
@@ -144,30 +157,30 @@ export const siteConfig = {
       brandEn: "Huawei MatePad",
       brandAr: "Huawei MatePad",
       noteEn: "Direct APK · Works without Google Play Services (HarmonyOS & Android)",
-      noteAr: "ملف APK مباشر · يعمل بدون خدمات قوقل (HarmonyOS وأندرويد)",
+      noteAr: "ملف APK مباشر · يعمل بدون خدمات جوجل (HarmonyOS وأندرويد)",
       highlightDirectApk: true,
     },
     {
       id: "samsung",
       brandEn: "Samsung Galaxy Tab",
       brandAr: "Samsung Galaxy Tab",
-      noteEn: "S / FE / A series · Wi-Fi & USB low-latency streaming",
-      noteAr: "فئات S و FE و A · اتصال محلي عبر Wi-Fi أو سلك USB",
+      noteEn: "S / FE / A series · Wi-Fi & low-latency USB-C",
+      noteAr: "فئات S و FE و A · اتصال محلي عبر Wi-Fi أو USB-C بزمن استجابة منخفض",
       highlightDirectApk: false,
     },
     {
       id: "xiaomi",
       brandEn: "Xiaomi / Redmi Pad",
       brandAr: "Xiaomi / Redmi Pad",
-      noteEn: "HyperOS & MIUI Pad · Full 60fps virtual display",
-      noteAr: "أنظمة HyperOS و MIUI · شاشة ممتدة حقيقية بسلاسة عالية",
+      noteEn: "HyperOS & MIUI Pad · Extended macOS display",
+      noteAr: "أنظمة HyperOS و MIUI · شاشة ممتدة للماك",
       highlightDirectApk: false,
     },
     {
       id: "lenovo",
       brandEn: "Lenovo Tab",
       brandAr: "Lenovo Tab",
-      noteEn: "Tab P / M / Legion · Standard Android 8.0+ (API 26+)",
+      noteEn: "Tab P / M / Legion · Android 8.0+ (API 26+)",
       noteAr: "فئات P و M و Legion · أندرويد 8.0 فأحدث",
       highlightDirectApk: false,
     },

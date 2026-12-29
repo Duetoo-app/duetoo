@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ArrowUpRight, Check, CheckCircle2, FlaskConical, Vote } from "lucide-react";
+import { ArrowUpRight, Check, CheckCircle2 } from "lucide-react";
 import type { RoadmapPlatformId, SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
 import { CopperButton } from "@/components/ui/CopperButton";
-import { Pill } from "@/components/ui/Pill";
+import { BilingualText } from "@/components/ui/PriceTag";
 
 interface BetaAndRoadmapVoteProps {
   dict: SiteDictionary;
@@ -17,9 +17,9 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
   const [selectedPlatform, setSelectedPlatform] =
     useState<RoadmapPlatformId>("windows_host");
   const [email, setEmail] = useState("");
-  const [voteState, setVoteState] = useState<
-    "idle" | "submitting" | "submitted"
-  >("idle");
+  const [voteState, setVoteState] = useState<"idle" | "submitting" | "submitted">(
+    "idle"
+  );
 
   async function handleVoteSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -44,15 +44,14 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
     <section id="beta" className="py-14 sm:py-20 scroll-mt-20">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Card 1: 14-Day Closed Beta Invite */}
+          {/* Card 1: Closed Beta Invite */}
           <div className="flex flex-col justify-between rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-6 sm:p-8">
             <div>
-              <div className="flex items-center justify-between gap-3">
-                <Pill>{dict.betaAndVote.beta.eyebrow}</Pill>
-                <FlaskConical className="h-5 w-5 text-[#E7A15A]" />
-              </div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+                {dict.betaAndVote.beta.eyebrow}
+              </p>
 
-              <h3 className="mt-5 text-xl font-semibold text-[#F4F1EA] sm:text-2xl">
+              <h3 className="mt-2 text-xl font-semibold text-[#F4F1EA] sm:text-2xl">
                 {dict.betaAndVote.beta.title}
               </h3>
               <p className="mt-2.5 text-sm leading-relaxed text-[#A7A6A3]">
@@ -66,33 +65,30 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
                     className="flex items-start gap-2.5 text-xs sm:text-sm text-[#F4F1EA]/90"
                   >
                     <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#E7A15A]" />
-                    <span>{perk}</span>
+                    <span>
+                      <BilingualText text={perk} />
+                    </span>
                   </li>
                 ))}
               </ul>
             </div>
 
             <div className="mt-7">
-              <CopperButton
-                href={`/beta?lang=${dict.locale}`}
-                variant="ghost"
-                fullWidth
-              >
+              <CopperButton href={`/beta?lang=${dict.locale}`} variant="ghost" fullWidth>
                 <span>{dict.betaAndVote.beta.cta}</span>
                 <ArrowUpRight className="h-4 w-4 text-[#E7A15A]" />
               </CopperButton>
             </div>
           </div>
 
-          {/* Card 2: Zero-Code Next Platform Demand Validator */}
+          {/* Card 2: Roadmap Vote */}
           <div className="flex flex-col justify-between rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-6 sm:p-8">
             <div>
-              <div className="flex items-center justify-between gap-3">
-                <Pill>{dict.betaAndVote.vote.eyebrow}</Pill>
-                <Vote className="h-5 w-5 text-[#E7A15A]" />
-              </div>
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+                {dict.betaAndVote.vote.eyebrow}
+              </p>
 
-              <h3 className="mt-5 text-xl font-semibold text-[#F4F1EA] sm:text-2xl">
+              <h3 className="mt-2 text-xl font-semibold text-[#F4F1EA] sm:text-2xl">
                 {dict.betaAndVote.vote.title}
               </h3>
               <p className="mt-2.5 text-sm leading-relaxed text-[#A7A6A3]">
@@ -115,9 +111,9 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
                       }}
                       aria-pressed={isSelected}
                       className={cn(
-                        "rounded-2xl border p-4 text-start transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]",
+                        "rounded-2xl border p-4 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]",
                         isSelected
-                          ? "border-[#E7A15A]/60 bg-[#101114] shadow-copper-glow"
+                          ? "border-[#E7A15A]/60 bg-[#101114]"
                           : "border-[#F4F1EA]/10 bg-[#101114]/60 hover:border-[#F4F1EA]/25"
                       )}
                     >
@@ -130,7 +126,7 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
                             "h-3.5 w-3.5 shrink-0 rounded-full border",
                             isSelected
                               ? "border-[#E7A15A] bg-[#E7A15A]"
-                              : "border-[#6E6E73]"
+                              : "border-[#9A9AA1]"
                           )}
                         />
                       </div>
@@ -156,7 +152,7 @@ export function BetaAndRoadmapVote({ dict }: BetaAndRoadmapVoteProps) {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder={dict.betaAndVote.vote.emailPlaceholder}
                     aria-label={dict.betaAndVote.vote.emailPlaceholder}
-                    className="flex-1 rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#6E6E73] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                    className="flex-1 rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#9A9AA1] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
                   />
                   <CopperButton
                     type="submit"

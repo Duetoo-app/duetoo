@@ -5,29 +5,27 @@ import Link from "next/link";
 import {
   ArrowLeft,
   ArrowRight,
-  ArrowUpRight,
   CheckCircle2,
-  Download,
   Laptop,
   Play,
-  Sparkles,
   Tablet,
 } from "lucide-react";
-import { siteConfig } from "@/config/site";
 import type { SiteDictionary } from "@/content/types";
 import { cn, getDirection, isRtl } from "@/lib/utils";
-import { CheckoutDrawer } from "@/components/checkout/CheckoutDrawer";
 import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
 import { CopperButton } from "@/components/ui/CopperButton";
-import { Pill } from "@/components/ui/Pill";
+import { BilingualText } from "@/components/ui/PriceTag";
 
 interface BetaPageClientProps {
   dict: SiteDictionary;
 }
 
+/**
+ * Honest Closed Beta page — zero public "Download" claims or dead links.
+ * Every track routes cleanly to `#join-beta`.
+ */
 export function BetaPageClient({ dict }: BetaPageClientProps) {
-  const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [tabletBrand, setTabletBrand] = useState(
     dict.checkout.waitlist.tabletOptions[0]?.value ?? "huawei_matepad"
@@ -39,8 +37,6 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
   const switchLangHref = dict.locale === "ar" ? "/beta?lang=en" : "/beta?lang=ar";
   const BackArrow = rtl ? ArrowRight : ArrowLeft;
 
-  const { macDmgUrl, androidApkUrl, playBetaUrl } = siteConfig.links;
-
   async function handleBetaRequest(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("submitting");
@@ -51,6 +47,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
         body: JSON.stringify({
           email,
           tabletBrand,
+          plan: "pro",
           locale: dict.locale,
           source: "closed_beta_14d",
         }),
@@ -63,24 +60,9 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
   }
 
   const channels = [
-    {
-      id: "mac",
-      icon: Laptop,
-      url: macDmgUrl,
-      copy: dict.betaPage.channels.macDmg,
-    },
-    {
-      id: "apk",
-      icon: Tablet,
-      url: androidApkUrl,
-      copy: dict.betaPage.channels.huaweiApk,
-    },
-    {
-      id: "play",
-      icon: Play,
-      url: playBetaUrl,
-      copy: dict.betaPage.channels.googlePlay,
-    },
+    { id: "mac", icon: Laptop, copy: dict.betaPage.channels.macDmg },
+    { id: "apk", icon: Tablet, copy: dict.betaPage.channels.huaweiApk },
+    { id: "play", icon: Play, copy: dict.betaPage.channels.googlePlay },
   ];
 
   return (
@@ -96,7 +78,6 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
         dict={dict}
         basePath={`/${dict.locale}`}
         switchHrefOverride={switchLangHref}
-        onOpenCheckout={() => setCheckoutOpen(true)}
       />
 
       <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
@@ -109,16 +90,21 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
         </Link>
 
         <div className="mt-6">
-          <Pill className="mb-4">{dict.betaPage.eyebrow}</Pill>
-          <h1 className="text-balance text-3xl font-semibold tracking-tight text-[#F4F1EA] sm:text-4xl">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+            {dict.betaPage.eyebrow}
+          </p>
+          <h1 className="mt-2 text-balance text-3xl font-semibold tracking-tight text-[#F4F1EA] sm:text-4xl">
             {dict.betaPage.title}
           </h1>
           <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#A7A6A3] sm:text-base">
             {dict.betaPage.subtitle}
           </p>
+          <div className="mt-5 rounded-2xl border border-[#E7A15A]/30 bg-[#E7A15A]/10 px-4 py-3 text-xs leading-relaxed text-[#F4F1EA]">
+            {dict.betaPage.availabilityNotice}
+          </div>
         </div>
 
-        {/* 1. Download Channels (DMG / Direct APK / Google Play Closed Testing) */}
+        {/* Invite-only tracks */}
         <section className="mt-12">
           <h2 className="text-lg font-semibold text-[#F4F1EA]">
             {dict.betaPage.channelsTitle}
@@ -147,22 +133,9 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
                   </div>
 
                   <div className="mt-6">
-                    {ch.url ? (
-                      <CopperButton href={ch.url} external size="sm" fullWidth>
-                        <Download className="h-3.5 w-3.5" />
-                        <span>{ch.copy.ctaReady}</span>
-                        <ArrowUpRight className="h-3.5 w-3.5" />
-                      </CopperButton>
-                    ) : (
-                      <CopperButton
-                        href="#join-beta"
-                        variant="ghost"
-                        size="sm"
-                        fullWidth
-                      >
-                        <span>{ch.copy.ctaPending}</span>
-                      </CopperButton>
-                    )}
+                    <CopperButton href="#join-beta" variant="ghost" size="sm" fullWidth>
+                      <span>{ch.copy.ctaPending}</span>
+                    </CopperButton>
                   </div>
                 </div>
               );
@@ -170,7 +143,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
           </div>
         </section>
 
-        {/* 2. Setup Guide Steps */}
+        {/* Setup steps */}
         <section className="mt-12">
           <h2 className="text-lg font-semibold text-[#F4F1EA]">
             {dict.betaPage.stepsTitle}
@@ -195,7 +168,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
           </div>
         </section>
 
-        {/* 3. Beta Invite & Founder Discount Registration Form */}
+        {/* Beta invite form */}
         <section
           id="join-beta"
           className="mt-12 scroll-mt-24 rounded-3xl border border-[#E7A15A]/30 bg-[#1A1B1F] p-6 sm:p-8"
@@ -204,7 +177,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
             {dict.betaPage.joinCardTitle}
           </h2>
           <p className="mt-2 max-w-2xl text-sm text-[#A7A6A3]">
-            {dict.betaPage.joinCardSubtitle}
+            <BilingualText text={dict.betaPage.joinCardSubtitle} />
           </p>
 
           {status === "success" ? (
@@ -225,10 +198,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
               className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-[1.2fr_1.2fr_auto] sm:items-end"
             >
               <div>
-                <label
-                  htmlFor="beta-email"
-                  className="block text-xs font-medium text-[#F4F1EA]"
-                >
+                <label htmlFor="beta-email" className="block text-xs font-medium text-[#F4F1EA]">
                   {dict.checkout.waitlist.emailLabel}
                 </label>
                 <input
@@ -239,15 +209,12 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={dict.checkout.waitlist.emailPlaceholder}
-                  className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#6E6E73] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                  className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#9A9AA1] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
                 />
               </div>
 
               <div>
-                <label
-                  htmlFor="beta-tablet"
-                  className="block text-xs font-medium text-[#F4F1EA]"
-                >
+                <label htmlFor="beta-tablet" className="block text-xs font-medium text-[#F4F1EA]">
                   {dict.checkout.waitlist.tabletLabel}
                 </label>
                 <select
@@ -264,16 +231,11 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
                 </select>
               </div>
 
-              <CopperButton
-                type="submit"
-                size="md"
-                disabled={status === "submitting"}
-              >
-                <Sparkles className="h-4 w-4" />
+              <CopperButton type="submit" size="md" disabled={status === "submitting"}>
                 <span>
                   {status === "submitting"
                     ? dict.checkout.waitlist.submittingButton
-                    : dict.checkout.waitlist.submitButton}
+                    : dict.betaPage.joinSubmitLabel}
                 </span>
               </CopperButton>
             </form>
@@ -287,13 +249,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
         </section>
       </main>
 
-      <Footer dict={dict} basePath={`/${dict.locale}`} />
-
-      <CheckoutDrawer
-        open={checkoutOpen}
-        onClose={() => setCheckoutOpen(false)}
-        dict={dict}
-      />
+      <Footer dict={dict} basePath={`/${dict.locale}`} switchHrefOverride={switchLangHref} />
     </div>
   );
 }

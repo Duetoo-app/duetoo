@@ -24,7 +24,7 @@ const config: Config = {
         },
         muted: {
           DEFAULT: "#A7A6A3",
-          subtle: "#6E6E73",
+          subtle: "#9A9AA1",
         },
       },
       fontFamily: {

@@ -10,7 +10,7 @@ export const duetooTheme = {
     bronze: "#D4843E",
     textPrimary: "#F4F1EA",
     textSecondary: "#A7A6A3",
-    textMuted: "#6E6E73",
+    textMuted: "#9A9AA1",
     borderHairline: "rgba(244, 241, 234, 0.08)",
     borderStrong: "rgba(244, 241, 234, 0.15)",
     borderCopper: "rgba(231, 161, 90, 0.32)",

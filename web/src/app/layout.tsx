@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { IBM_Plex_Sans_Arabic, Plus_Jakarta_Sans } from "next/font/google";
 import { siteConfig } from "@/config/site";
 import { enDictionary } from "@/content/en";
+import { getDirection, type Locale } from "@/lib/utils";
 import "./globals.css";
 
 const plusJakarta = Plus_Jakarta_Sans({
@@ -29,54 +31,43 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.siteUrl),
   title: {
     default: enDictionary.seo.title,
-    template: "%s · duetoo",
+    template: "%s · Duetoo",
   },
   description: enDictionary.seo.description,
-  applicationName: "duetoo",
+  applicationName: "Duetoo",
   icons: {
-    icon: "/brand/mark-only.svg",
-    apple: "/brand/app-icon-1024.png",
-  },
-  alternates: {
-    languages: {
-      en: "/en",
-      ar: "/ar",
-    },
-  },
-  openGraph: {
-    type: "website",
-    siteName: "duetoo",
-    title: enDictionary.seo.ogTitle,
-    description: enDictionary.seo.ogDescription,
-    images: [
-      {
-        url: "/brand/static-lockup-on-background.png",
-        width: 1160,
-        height: 400,
-        alt: "duetoo — macOS and Android tablet display link",
-      },
+    icon: [
+      { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
+      { url: "/brand/mark-only.svg", type: "image/svg+xml" },
+    ],
+    apple: [
+      { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
     ],
   },
-  twitter: {
-    card: "summary_large_image",
-    title: enDictionary.seo.ogTitle,
-    description: enDictionary.seo.ogDescription,
-    images: ["/brand/static-lockup-on-background.png"],
-  },
+  manifest: "/manifest.webmanifest",
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const hdrs = await headers();
+  const locale: Locale = hdrs.get("x-duetoo-locale") === "ar" ? "ar" : "en";
+  const dir = getDirection(locale);
+
   return (
     <html
-      lang="en"
+      lang={locale}
+      dir={dir}
       className={`dark ${plusJakarta.variable} ${ibmPlexArabic.variable}`}
       suppressHydrationWarning
     >
-      <body className="bg-[#101114] text-[#F4F1EA] font-sans antialiased">
+      <body
+        className={`bg-[#101114] text-[#F4F1EA] antialiased ${
+          locale === "ar" ? "font-arabic" : "font-sans"
+        }`}
+      >
         {children}
       </body>
     </html>

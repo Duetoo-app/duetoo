@@ -1,5 +1,4 @@
 import { cn } from "@/lib/utils";
-import { Pill } from "./Pill";
 
 interface SectionHeaderProps {
   eyebrow: string;
@@ -24,7 +23,9 @@ export function SectionHeader({
         className
       )}
     >
-      <Pill className="mb-4">{eyebrow}</Pill>
+      <p className="mb-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+        {eyebrow}
+      </p>
       <h2 className="text-balance text-2xl font-semibold tracking-tight text-[#F4F1EA] sm:text-3xl lg:text-4xl">
         {title}
       </h2>

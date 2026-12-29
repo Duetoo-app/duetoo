@@ -8,19 +8,18 @@ import {
   Laptop,
   ShieldAlert,
   ShieldCheck,
-  Sparkles,
   Tablet,
 } from "lucide-react";
-import { siteConfig } from "@/config/site";
+import { siteConfig, type PlanId } from "@/config/site";
 import type { SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
 import { CopperButton } from "@/components/ui/CopperButton";
-import { Pill } from "@/components/ui/Pill";
+import { BilingualText, PriceTag } from "@/components/ui/PriceTag";
 import { SectionHeader } from "@/components/ui/SectionHeader";
 
 interface PricingAndTrustProps {
   dict: SiteDictionary;
-  onOpenCheckout: () => void;
+  onOpenCheckout: (planId: PlanId) => void;
 }
 
 export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) {
@@ -47,11 +46,10 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
           subtitle={dict.pricing.subtitle}
         />
 
-        {/* Buy-Once + Optional Updates Tier Cards (Standard $29 / Pro $59 -> Founder $19) */}
+        {/* Buy-Once + Optional 1-Year Updates Tier Cards */}
         <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
           {dict.pricing.tiers.map((tier) => {
             const isPro = tier.id === "pro";
-            const displayPrice = isPro ? pricing.founderPrice : pricing.standardPrice;
 
             return (
               <div
@@ -68,37 +66,39 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
                     <h3 className="text-xl font-semibold text-[#F4F1EA]">
                       {tier.name}
                     </h3>
-                    {tier.badge && <Pill>{tier.badge}</Pill>}
+                    {tier.badge && (
+                      <span className="rounded-full border border-[#E7A15A]/35 bg-[#E7A15A]/12 px-3 py-1 text-xs font-medium text-[#E7A15A]">
+                        {tier.badge}
+                      </span>
+                    )}
                   </div>
 
                   <p className="mt-2 text-sm text-[#A7A6A3]">{tier.tagline}</p>
 
                   <div className="mt-5 border-b border-[#F4F1EA]/[0.08] pb-5">
                     <div className="flex items-baseline gap-3" dir="ltr">
-                      {isPro && (
-                        <span className="text-lg font-medium text-[#6E6E73] line-through">
-                          ${pricing.proPrice}
+                      {tier.regularPriceUsd && (
+                        <span className="text-lg font-medium text-[#9A9AA1] line-through">
+                          <PriceTag amount={tier.regularPriceUsd} />
                         </span>
                       )}
                       <span
                         className={cn(
                           "text-4xl sm:text-5xl font-bold tracking-tight",
-                          isPro
-                            ? "bg-gradient-to-r from-[#F4F1EA] to-[#E7A15A] bg-clip-text text-transparent"
-                            : "text-[#F4F1EA]"
+                          isPro ? "text-[#E7A15A]" : "text-[#F4F1EA]"
                         )}
                       >
-                        ${displayPrice}
+                        <PriceTag amount={tier.priceUsd} />
                       </span>
                       <span className="text-xs font-semibold uppercase text-[#A7A6A3]">
                         {pricing.currency}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-xs font-medium text-[#F4F1EA]/85">
-                      {tier.priceNote}
+                    <p className="mt-1.5 text-xs font-medium text-[#F4F1EA]/90">
+                      <BilingualText text={tier.priceNote} />
                     </p>
                     <p className="mt-1 text-xs text-[#A7A6A3]">
-                      {tier.renewalNote}
+                      <BilingualText text={tier.renewalNote} />
                     </p>
 
                     {isPro && (
@@ -110,7 +110,7 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
                           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-[#101114]">
                             <div
                               style={{ width: `${progressPct}%` }}
-                              className="h-full rounded-full bg-gradient-to-r from-[#F4F1EA] to-[#E7A15A]"
+                              className="h-full rounded-full bg-[#E7A15A]"
                             />
                           </div>
                         )}
@@ -145,10 +145,9 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
                     size="lg"
                     variant={isPro ? "primary" : "ghost"}
                     fullWidth
-                    onClick={onOpenCheckout}
+                    onClick={() => onOpenCheckout(tier.id)}
                   >
-                    {isPro && <Sparkles className="h-4 w-4" />}
-                    <span>{tier.cta}</span>
+                    <BilingualText text={tier.cta} />
                   </CopperButton>
                 </div>
               </div>
@@ -156,7 +155,7 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
           })}
         </div>
 
-        {/* Buy-Once Model Note + Payment Methods + 14-Day Guarantee */}
+        {/* Model note + payment methods + refund */}
         <div className="mt-6 rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F]/70 p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
             <div className="flex items-start gap-3 max-w-2xl">
@@ -176,7 +175,7 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
           </div>
         </div>
 
-        {/* Explicit Trust & System Specs Box */}
+        {/* Explicit System Specs Box */}
         <div className="mt-6 rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#101114]/90 p-5 sm:p-6">
           <h4 className="text-xs font-semibold uppercase tracking-wider text-[#E7A15A]">
             {dict.pricing.specsTitle}
@@ -265,7 +264,6 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
             </div>
           </div>
 
-          {/* Tested Tablet Matrix */}
           <div className="mt-5 border-t border-[#F4F1EA]/[0.06] pt-5">
             <p className="text-xs font-medium text-[#A7A6A3]">
               {dict.pricing.specs.tabletsTitle}

@@ -11,26 +11,32 @@ import {
   CreditCard,
   MessageCircle,
   ShieldCheck,
-  Sparkles,
   Wallet,
   X,
 } from "lucide-react";
-import { siteConfig } from "@/config/site";
+import { siteConfig, type PlanId } from "@/config/site";
 import type { SiteDictionary } from "@/content/types";
 import { buildWhatsAppUrl, getDirection } from "@/lib/utils";
 import { CopperButton } from "@/components/ui/CopperButton";
-import { Pill } from "@/components/ui/Pill";
+import { BilingualText } from "@/components/ui/PriceTag";
 
 interface CheckoutDrawerProps {
   open: boolean;
+  planId: PlanId;
   onClose: () => void;
   dict: SiteDictionary;
 }
 
-export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
+export function CheckoutDrawer({
+  open,
+  planId,
+  onClose,
+  dict,
+}: CheckoutDrawerProps) {
   const prefersReducedMotion = useReducedMotion();
   const dir = getDirection(dict.locale);
   const mode = siteConfig.checkoutMode;
+  const plan = dict.checkout.plans[planId];
 
   const [email, setEmail] = useState("");
   const [tabletBrand, setTabletBrand] = useState(
@@ -40,12 +46,16 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
   const [errorMsg, setErrorMsg] = useState("");
   const [copiedInstapay, setCopiedInstapay] = useState(false);
 
+  // Reset form error/success when switching between Standard and Pro
+  useEffect(() => {
+    setStatus("idle");
+    setErrorMsg("");
+  }, [planId, open]);
+
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onClose();
-      }
+      if (event.key === "Escape") onClose();
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -63,14 +73,14 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
         body: JSON.stringify({
           email,
           tabletBrand,
+          plan: plan.planId,
+          priceUsd: plan.priceUsd,
           locale: dict.locale,
-          source: "founder_checkout_drawer",
+          source: `pricing_drawer_${plan.planId}`,
         }),
       });
 
-      if (!response.ok) {
-        throw new Error("Invalid submission");
-      }
+      if (!response.ok) throw new Error("Invalid submission");
       setStatus("success");
     } catch {
       setStatus("error");
@@ -91,13 +101,13 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
 
   const manualWhatsAppLink = buildWhatsAppUrl(
     siteConfig.links.whatsappDigits,
-    dict.checkout.manual.whatsappPrefill
+    plan.whatsappPrefill
   );
 
   const manualMailtoLink = siteConfig.links.supportEmail
     ? `mailto:${siteConfig.links.supportEmail}?subject=${encodeURIComponent(
-        "duetoo Pro Founder License Receipt"
-      )}&body=${encodeURIComponent(dict.checkout.manual.whatsappPrefill)}`
+        `Duetoo ${plan.planName} ($${plan.priceUsd})`
+      )}&body=${encodeURIComponent(plan.whatsappPrefill)}`
     : "";
 
   const { checkoutUrl, instapayAddress, instapayUrl, paypalUrl } = siteConfig.links;
@@ -113,7 +123,6 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
           aria-modal="true"
           aria-labelledby="checkout-drawer-title"
         >
-          {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -123,21 +132,22 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
             className="fixed inset-0 bg-black/75 backdrop-blur-sm"
           />
 
-          {/* Panel */}
           <motion.div
-            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 24 }}
+            initial={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 18 }}
-            transition={{ duration: prefersReducedMotion ? 0 : 0.22, ease: "easeOut" }}
+            exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
+            transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: "easeOut" }}
             className="relative z-10 max-h-[92vh] overflow-y-auto w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-[#F4F1EA]/12 bg-[#1A1B1F] p-6 sm:p-7 shadow-card"
           >
             <div className="flex items-start justify-between gap-4">
-              <Pill>{dict.checkout.offerSummary}</Pill>
+              <span className="inline-flex items-center rounded-full border border-[#F4F1EA]/12 bg-[#101114] px-3 py-1 text-xs font-medium text-[#E7A15A]">
+                <BilingualText text={plan.offerSummary} />
+              </span>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={dict.checkout.closeLabel}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-[#F4F1EA]/10 bg-[#101114]/60 text-[#A7A6A3] transition-colors hover:text-[#F4F1EA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#F4F1EA]/10 bg-[#101114]/60 text-[#A7A6A3] transition-colors hover:text-[#F4F1EA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -150,10 +160,10 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                   id="checkout-drawer-title"
                   className="text-xl font-semibold text-[#F4F1EA]"
                 >
-                  {dict.checkout.waitlist.title}
+                  <BilingualText text={plan.title} />
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
-                  {dict.checkout.waitlist.subtitle}
+                  <BilingualText text={plan.subtitle} />
                 </p>
 
                 {status === "success" ? (
@@ -182,32 +192,32 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                   <form onSubmit={handleWaitlistSubmit} className="mt-5 space-y-4">
                     <div>
                       <label
-                        htmlFor="founder-email"
+                        htmlFor="checkout-email"
                         className="block text-xs font-medium text-[#F4F1EA]"
                       >
                         {dict.checkout.waitlist.emailLabel}
                       </label>
                       <input
-                        id="founder-email"
+                        id="checkout-email"
                         type="email"
                         required
                         dir="ltr"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder={dict.checkout.waitlist.emailPlaceholder}
-                        className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#6E6E73] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                        className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#9A9AA1] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
                       />
                     </div>
 
                     <div>
                       <label
-                        htmlFor="founder-tablet"
+                        htmlFor="checkout-tablet"
                         className="block text-xs font-medium text-[#F4F1EA]"
                       >
                         {dict.checkout.waitlist.tabletLabel}
                       </label>
                       <select
-                        id="founder-tablet"
+                        id="checkout-tablet"
                         value={tabletBrand}
                         onChange={(e) => setTabletBrand(e.target.value)}
                         className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
@@ -232,11 +242,12 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                       size="lg"
                       disabled={status === "submitting"}
                     >
-                      <Sparkles className="h-4 w-4" />
                       <span>
-                        {status === "submitting"
-                          ? dict.checkout.waitlist.submittingButton
-                          : dict.checkout.waitlist.submitButton}
+                        {status === "submitting" ? (
+                          dict.checkout.waitlist.submittingButton
+                        ) : (
+                          <BilingualText text={plan.submitLabel} />
+                        )}
                       </span>
                     </CopperButton>
                   </form>
@@ -244,46 +255,38 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
               </div>
             )}
 
-            {/* MODE 2: PERSONAL / P2P MULTI-COUNTRY CHECKOUT (Card/STC Pay, InstaPay, PayPal, WhatsApp) */}
+            {/* MODE 2: PERSONAL / P2P MULTI-COUNTRY CHECKOUT */}
             {mode === "manual" && (
               <div className="mt-5">
                 <h3
                   id="checkout-drawer-title"
                   className="text-xl font-semibold text-[#F4F1EA]"
                 >
-                  {dict.checkout.manual.title}
+                  <BilingualText text={plan.title} />
                 </h3>
                 <p className="mt-1.5 text-sm text-[#A7A6A3]">
                   {dict.checkout.manual.subtitle}
                 </p>
 
                 <div className="mt-5 space-y-3.5">
-                  {/* Step 1: Available personal payment channels */}
                   <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4 space-y-3">
                     <p className="text-sm font-semibold text-[#F4F1EA]">
                       {dict.checkout.manual.methodsLabel}
                     </p>
 
-                    {/* Channel A: Card / Apple Pay / STC Pay Visa link */}
                     {checkoutUrl && (
                       <div>
-                        <CopperButton
-                          href={checkoutUrl}
-                          external
-                          size="sm"
-                          fullWidth
-                        >
+                        <CopperButton href={checkoutUrl} external size="sm" fullWidth>
                           <CreditCard className="h-4 w-4" />
                           <span>{dict.checkout.manual.cardCta}</span>
                           <ArrowUpRight className="h-3.5 w-3.5" />
                         </CopperButton>
-                        <p className="mt-1 text-[11px] text-[#6E6E73]">
+                        <p className="mt-1 text-[11px] text-[#9A9AA1]">
                           {dict.checkout.manual.cardSubnote}
                         </p>
                       </div>
                     )}
 
-                    {/* Channel B: InstaPay Instant Transfer (Egypt) */}
                     {(instapayAddress || instapayUrl) && (
                       <div className="rounded-xl border border-[#E7A15A]/25 bg-[#1A1B1F] p-3">
                         <div className="flex items-center justify-between gap-2">
@@ -291,7 +294,7 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                             <Wallet className="h-3.5 w-3.5 text-[#E7A15A]" />
                             <span>{dict.checkout.manual.instapayTitle}</span>
                           </span>
-                          {founderPriceEgp && (
+                          {founderPriceEgp && planId === "pro" && (
                             <span
                               dir="ltr"
                               className="rounded-md bg-[#E7A15A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#E7A15A]"
@@ -303,10 +306,7 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
 
                         {instapayAddress && (
                           <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#F4F1EA]/10 bg-[#101114] px-3 py-2">
-                            <code
-                              dir="ltr"
-                              className="truncate text-xs font-medium text-[#F4F1EA]"
-                            >
+                            <code dir="ltr" className="truncate text-xs font-medium text-[#F4F1EA]">
                               {instapayAddress}
                             </code>
                             <button
@@ -314,11 +314,7 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                               onClick={handleCopyInstapay}
                               className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#E7A15A]/20 px-2.5 py-1 text-[11px] font-semibold text-[#E7A15A] hover:bg-[#E7A15A]/30"
                             >
-                              {copiedInstapay ? (
-                                <Check className="h-3 w-3" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
+                              {copiedInstapay ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                               <span>
                                 {copiedInstapay
                                   ? dict.checkout.manual.instapayCopied
@@ -330,13 +326,7 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
 
                         {instapayUrl && (
                           <div className="mt-2">
-                            <CopperButton
-                              href={instapayUrl}
-                              external
-                              variant="ghost"
-                              size="sm"
-                              fullWidth
-                            >
+                            <CopperButton href={instapayUrl} external variant="ghost" size="sm" fullWidth>
                               <span>{dict.checkout.manual.instapayOpenApp}</span>
                               <ArrowUpRight className="h-3.5 w-3.5" />
                             </CopperButton>
@@ -345,15 +335,8 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                       </div>
                     )}
 
-                    {/* Channel C: Personal PayPal.me link */}
                     {paypalUrl && (
-                      <CopperButton
-                        href={paypalUrl}
-                        external
-                        variant="ghost"
-                        size="sm"
-                        fullWidth
-                      >
+                      <CopperButton href={paypalUrl} external variant="ghost" size="sm" fullWidth>
                         <span>{dict.checkout.manual.paypalCta}</span>
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </CopperButton>
@@ -364,7 +347,6 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                     </p>
                   </div>
 
-                  {/* Step 2: Send receipt via WhatsApp (or email fallback) */}
                   <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4">
                     <p className="text-sm font-semibold text-[#F4F1EA]">
                       {dict.checkout.manual.step2Title}
@@ -387,13 +369,7 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                           </CopperButton>
                         )}
                         {!manualWhatsAppLink && manualMailtoLink && (
-                          <CopperButton
-                            href={manualMailtoLink}
-                            external
-                            variant="ghost"
-                            size="sm"
-                            fullWidth
-                          >
+                          <CopperButton href={manualMailtoLink} external variant="ghost" size="sm" fullWidth>
                             <span>{dict.checkout.manual.step2EmailFallback}</span>
                           </CopperButton>
                         )}
@@ -401,7 +377,6 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                     )}
                   </div>
 
-                  {/* Step 3: Receive hardware-bound personal Mac License Key */}
                   <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4">
                     <p className="text-sm font-semibold text-[#F4F1EA]">
                       {dict.checkout.manual.step3Title}
@@ -412,21 +387,21 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
                   </div>
                 </div>
 
-                <p className="mt-4 flex items-center gap-2 text-xs text-[#6E6E73]">
+                <p className="mt-4 flex items-center gap-2 text-xs text-[#9A9AA1]">
                   <ShieldCheck className="h-4 w-4 shrink-0 text-[#E7A15A]" />
                   <span>{dict.checkout.manual.noAccountNote}</span>
                 </p>
               </div>
             )}
 
-            {/* MODE 3: MERCHANT OF RECORD (Lemon Squeezy / Gumroad / Paddle) */}
+            {/* MODE 3: MERCHANT OF RECORD */}
             {mode === "mor" && (
               <div className="mt-5">
                 <h3
                   id="checkout-drawer-title"
                   className="text-xl font-semibold text-[#F4F1EA]"
                 >
-                  {dict.checkout.mor.title}
+                  <BilingualText text={plan.title} />
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
                   {dict.checkout.mor.subtitle}
@@ -434,14 +409,12 @@ export function CheckoutDrawer({ open, onClose, dict }: CheckoutDrawerProps) {
 
                 {checkoutUrl && (
                   <div className="mt-6">
-                    <CopperButton
-                      href={checkoutUrl}
-                      external
-                      size="lg"
-                      fullWidth
-                    >
+                    <CopperButton href={checkoutUrl} external size="lg" fullWidth>
                       <CreditCard className="h-4 w-4" />
-                      <span>{dict.checkout.mor.cta}</span>
+                      <span>
+                        {dict.checkout.mor.ctaPrefix} —{" "}
+                        <bdi dir="ltr">${plan.priceUsd}</bdi>
+                      </span>
                       <ArrowUpRight className="h-4 w-4" />
                     </CopperButton>
                   </div>

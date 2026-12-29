@@ -7,9 +7,7 @@ interface BrandLogoProps {
 }
 
 /**
- * Renders the exact official Duetoo SVG identity from `brand/source/static-lockup-transparent.svg`
- * (linked-screen emblem + wordmark with interlocking `oo`) — zero HTML font approximation,
- * 100% unified with the macOS Control Center (`BrandLockup`) and Android home (`ic_lockup`).
+ * Renders the official Duetoo SVG identity (linked-screen emblem + interlocking `oo`).
  */
 export function BrandLogo({
   variant = "compact",
@@ -36,11 +34,11 @@ export function BrandLogo({
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/brand/lockup-tight.svg"
-        alt="duetoo"
+        alt="Duetoo"
         width={156}
         height={34}
         className={cn(
-          variant === "lockup" ? "h-9 sm:h-10 w-auto" : "h-7 sm:h-8 w-auto",
+          variant === "lockup" ? "h-8 sm:h-10 w-auto" : "h-6 sm:h-7 w-auto",
           imgClassName
         )}
       />

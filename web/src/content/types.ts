@@ -1,13 +1,13 @@
 import type { Locale } from "@/lib/utils";
+import type { PlanId } from "@/config/site";
 
-export type DemoModeId = "extend" | "reverse" | "filedrop";
 export type FeatureIconId = "extend" | "reverse" | "filedrop" | "license";
 export type ComparisonStatus = "yes" | "no" | "partial";
 export type RoadmapPlatformId = "windows_host" | "ipados_guest";
 
 export interface NavDictionary {
-  demo: string;
   features: string;
+  screens: string;
   compare: string;
   pricing: string;
   beta: string;
@@ -17,18 +17,16 @@ export interface NavDictionary {
 }
 
 export interface HeroDictionary {
-  badge: string;
   headline: string;
-  headlineAccent: string;
   subheadline: string;
   primaryCta: string;
   secondaryCta: string;
   trustLine: string;
-  clips: {
-    reel: string;
-    extend: string;
-    reverseDrop: string;
-  };
+  videoToggleFilm: string;
+  videoToggleTour: string;
+  soundOn: string;
+  soundOff: string;
+  videoTodoNote: string;
   quickSteps: [
     { step: string; title: string; detail: string },
     { step: string; title: string; detail: string },
@@ -36,56 +34,39 @@ export interface HeroDictionary {
   ];
 }
 
-export interface InteractiveDemoDictionary {
+export interface ShowcaseGalleryDictionary {
   eyebrow: string;
   title: string;
   subtitle: string;
-  macLabel: string;
-  tabletLabel: string;
-  connectionPill: string;
-  modes: Record<
-    DemoModeId,
-    {
-      tab: string;
-      badge: string;
-      caption: string;
-      actionButton: string;
-      activeStateLabel: string;
-    }
-  >;
-  mockUi: {
-    macWindowTitle: string;
-    macCodeTitle: string;
-    tabletReadyLabel: string;
-    reverseWindowTitle: string;
-    reverseChromeHint: string;
-    reverseReplyPlaceholder: string;
-    reverseReplySent: string;
-    fileName: string;
-    fileSize: string;
-    fileDropPrompt: string;
-    fileSavedToastTitle: string;
-    fileSavedToastPath: string;
-  };
+  recordingTodoLabel: string;
+  items: Array<{
+    id: "devices" | "displays" | "filedrop";
+    label: string;
+    caption: string;
+    alt: string;
+  }>;
+}
+
+export interface CoreFeatureItem {
+  id: FeatureIconId;
+  tag: string;
+  badgeBeta?: string;
+  title: string;
+  description: string;
+  alt: string;
 }
 
 export interface CoreFeaturesDictionary {
   eyebrow: string;
   title: string;
   subtitle: string;
-  items: [
-    CoreFeatureItem,
-    CoreFeatureItem,
-    CoreFeatureItem,
-    CoreFeatureItem,
-  ];
-}
-
-export interface CoreFeatureItem {
-  id: FeatureIconId;
-  tag: string;
-  title: string;
-  description: string;
+  items: [CoreFeatureItem, CoreFeatureItem, CoreFeatureItem, CoreFeatureItem];
+  betaStripTitle: string;
+  betaStripItems: Array<{
+    name: string;
+    badge: string;
+    description: string;
+  }>;
 }
 
 export interface ComparisonRow {
@@ -100,6 +81,7 @@ export interface ComparisonDictionary {
   eyebrow: string;
   title: string;
   subtitle: string;
+  swipeHint: string;
   columns: {
     feature: string;
     sidecar: string;
@@ -112,10 +94,12 @@ export interface ComparisonDictionary {
 }
 
 export interface TierCopy {
-  id: "standard" | "pro";
+  id: PlanId;
   name: string;
   badge?: string;
   tagline: string;
+  priceUsd: number;
+  regularPriceUsd?: number;
   priceNote: string;
   renewalNote: string;
   features: string[];
@@ -126,18 +110,11 @@ export interface PricingAndTrustDictionary {
   eyebrow: string;
   title: string;
   subtitle: string;
-  offerBadge: string;
-  planName: string;
-  oneTimeLabel: string;
-  regularPricePrefix: string;
   scarcityZeroSold: string;
   scarcityWithSold: string;
-  ctaWaitlist: string;
-  ctaBuyNow: string;
   paymentMethodsHint: string;
   tiers: [TierCopy, TierCopy];
   modelNote: string;
-  includedBullets: string[];
   refundHeadline: string;
   refundBody: string;
   specsTitle: string;
@@ -158,24 +135,32 @@ export interface PricingAndTrustDictionary {
   };
 }
 
+export interface PlanCheckoutSummary {
+  planId: PlanId;
+  planName: string;
+  priceUsd: number;
+  regularPriceUsd?: number;
+  offerSummary: string;
+  title: string;
+  subtitle: string;
+  submitLabel: string;
+  whatsappPrefill: string;
+}
+
 export interface CheckoutDrawerDictionary {
   closeLabel: string;
-  offerSummary: string;
+  plans: Record<PlanId, PlanCheckoutSummary>;
   waitlist: {
-    title: string;
-    subtitle: string;
     emailLabel: string;
     emailPlaceholder: string;
     tabletLabel: string;
     tabletOptions: Array<{ value: string; label: string }>;
-    submitButton: string;
     submittingButton: string;
     successTitle: string;
     successBody: string;
     errorGeneric: string;
   };
   manual: {
-    title: string;
     subtitle: string;
     methodsLabel: string;
     cardCta: string;
@@ -192,16 +177,25 @@ export interface CheckoutDrawerDictionary {
     step2EmailFallback: string;
     step3Title: string;
     step3Body: string;
-    whatsappPrefill: string;
     noAccountNote: string;
   };
   mor: {
-    title: string;
     subtitle: string;
-    cta: string;
+    ctaPrefix: string;
     instantDeliveryNote: string;
     refundReminder: string;
   };
+}
+
+export interface MakerAndProofDictionary {
+  makerEyebrow: string;
+  makerTitle: string;
+  makerBody: string;
+  makerNamePlaceholder: string;
+  makerRolePlaceholder: string;
+  proofEyebrow: string;
+  proofTitle: string;
+  proofPlaceholder: string;
 }
 
 export interface BetaAndVoteDictionary {
@@ -241,10 +235,13 @@ export interface FaqDictionary {
 }
 
 export interface BetaPageDictionary {
+  seoTitle: string;
+  seoDescription: string;
   backHome: string;
   eyebrow: string;
   title: string;
   subtitle: string;
+  availabilityNotice: string;
   channelsTitle: string;
   channels: {
     macDmg: {
@@ -276,18 +273,36 @@ export interface BetaPageDictionary {
   }>;
   joinCardTitle: string;
   joinCardSubtitle: string;
+  joinSubmitLabel: string;
 }
 
 export interface GuidesPageDictionary {
+  seoTitle: string;
+  seoDescription: string;
   backHome: string;
   eyebrow: string;
   title: string;
   subtitle: string;
-  upcomingBadge: string;
-  plannedTopics: Array<{
+  guides: Array<{
     slug: string;
+    badge: string;
     title: string;
     summary: string;
+    steps: string[];
+  }>;
+  betaCta: string;
+}
+
+export interface LegalPageDictionary {
+  seoTitle: string;
+  seoDescription: string;
+  backHome: string;
+  draftNotice: string;
+  title: string;
+  lastUpdated: string;
+  sections: Array<{
+    heading: string;
+    body: string;
   }>;
 }
 
@@ -295,7 +310,10 @@ export interface FooterDictionary {
   tagline: string;
   guidesLabel: string;
   betaLabel: string;
+  privacyLabel: string;
+  termsLabel: string;
   supportEmailLabel: string;
+  supportTodoLabel: string;
   whatsappLabel: string;
   copyright: string;
   localPrivacyNote: string;
@@ -304,8 +322,6 @@ export interface FooterDictionary {
 export interface SeoDictionary {
   title: string;
   description: string;
-  ogTitle: string;
-  ogDescription: string;
 }
 
 export interface SiteDictionary {
@@ -313,14 +329,17 @@ export interface SiteDictionary {
   seo: SeoDictionary;
   nav: NavDictionary;
   hero: HeroDictionary;
-  demo: InteractiveDemoDictionary;
+  gallery: ShowcaseGalleryDictionary;
   features: CoreFeaturesDictionary;
   comparison: ComparisonDictionary;
   pricing: PricingAndTrustDictionary;
   checkout: CheckoutDrawerDictionary;
+  makerAndProof: MakerAndProofDictionary;
   betaAndVote: BetaAndVoteDictionary;
   faq: FaqDictionary;
   betaPage: BetaPageDictionary;
   guidesPage: GuidesPageDictionary;
+  privacyPage: LegalPageDictionary;
+  termsPage: LegalPageDictionary;
   footer: FooterDictionary;
 }
