@@ -24,11 +24,11 @@ export const enDictionary: SiteDictionary = {
     switchLangHref: "/ar",
   },
   hero: {
-    badge: "macOS ↔ Any Android Tablet · Local Wi-Fi & USB",
-    headline: "Your Android tablet,",
-    headlineAccent: "now a second screen for your Mac.",
+    badge: "macOS ↔ Any Android Tablet or Phone · Local Wi-Fi & USB-C",
+    headline: "Mac + Android.",
+    headlineAccent: "Finally one workspace.",
     subheadline:
-      "Drag Mac windows straight onto your Android tablet, control your tablet or phone right from your Mac screen, and drop files across in one move. No accounts, no cloud, no monthly fees.",
+      "Extend your Mac desktop onto any Android tablet, control your phone right inside macOS, share your mouse, and drop files locally in one move — zero cloud accounts, zero monthly fees.",
     primaryCta: `Founder Offer — Pro $${pricing.founderPrice}`,
     secondaryCta: "Try Interactive Desk",
     trustLine: `macOS ${versions.macos.minVersion}+ · Android ${versions.android.minVersion}+ · Works on Huawei MatePad without Google services`,

@@ -7,8 +7,11 @@ import { CheckoutDrawer } from "@/components/checkout/CheckoutDrawer";
 import { Footer } from "@/components/layout/Footer";
 import { Navbar } from "@/components/layout/Navbar";
 import { BetaAndRoadmapVote } from "@/components/sections/BetaAndRoadmapVote";
+import { BeforeAfterPainSection } from "@/components/sections/BeforeAfterPainSection";
+import { BrandStoryStrip } from "@/components/sections/BrandStoryStrip";
 import { ComparisonTable } from "@/components/sections/ComparisonTable";
 import { CoreFeatures } from "@/components/sections/CoreFeatures";
+import { DeviceShowcaseSection } from "@/components/sections/DeviceShowcaseSection";
 import { FAQ } from "@/components/sections/FAQ";
 import { Hero } from "@/components/sections/Hero";
 import { InteractiveDeskDemo } from "@/components/sections/InteractiveDeskDemo";
@@ -37,8 +40,11 @@ export function LandingPageShell({ dict }: LandingPageShellProps) {
       <main>
         <Hero dict={dict} onOpenCheckout={() => setCheckoutOpen(true)} />
         <InteractiveDeskDemo dict={dict} />
+        <BeforeAfterPainSection locale={dict.locale} />
         <CoreFeatures dict={dict} />
+        <DeviceShowcaseSection locale={dict.locale} />
         <ComparisonTable dict={dict} />
+        <BrandStoryStrip locale={dict.locale} />
         <PricingAndTrust
           dict={dict}
           onOpenCheckout={() => setCheckoutOpen(true)}
