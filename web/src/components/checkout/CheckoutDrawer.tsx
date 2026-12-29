@@ -137,17 +137,17 @@ export function CheckoutDrawer({
             animate={{ opacity: 1, y: 0 }}
             exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 16 }}
             transition={{ duration: prefersReducedMotion ? 0 : 0.2, ease: "easeOut" }}
-            className="relative z-10 max-h-[92vh] overflow-y-auto w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-[#F4F1EA]/12 bg-[#1A1B1F] p-6 sm:p-7 shadow-card"
+            className="relative z-10 max-h-[92vh] overflow-y-auto w-full max-w-lg rounded-t-3xl sm:rounded-3xl border border-cream/15 bg-surface p-6 sm:p-7 shadow-card"
           >
             <div className="flex items-start justify-between gap-4">
-              <span className="inline-flex items-center rounded-full border border-[#F4F1EA]/12 bg-[#101114] px-3 py-1 text-xs font-medium text-[#E7A15A]">
+              <span className="inline-flex items-center rounded-full border border-cream/15 bg-bg px-3 py-1 text-xs font-medium text-cta">
                 <BilingualText text={plan.offerSummary} />
               </span>
               <button
                 type="button"
                 onClick={onClose}
                 aria-label={dict.checkout.closeLabel}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#F4F1EA]/10 bg-[#101114]/60 text-[#A7A6A3] transition-colors hover:text-[#F4F1EA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-cream/10 bg-bg/60 text-muted transition-colors hover:text-cream focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cta"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -158,32 +158,32 @@ export function CheckoutDrawer({
               <div className="mt-5">
                 <h3
                   id="checkout-drawer-title"
-                  className="text-xl font-semibold text-[#F4F1EA]"
+                  className="text-xl font-semibold text-cream"
                 >
                   <BilingualText text={plan.title} />
                 </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
+                <p className="mt-2 text-sm leading-relaxed text-muted">
                   <BilingualText text={plan.subtitle} />
                 </p>
 
                 {status === "success" ? (
-                  <div className="mt-6 rounded-2xl border border-[#E7A15A]/30 bg-[#101114]/80 p-5">
-                    <div className="flex items-center gap-2.5 text-[#E7A15A]">
+                  <div className="mt-6 rounded-2xl border border-cta/30 bg-bg/80 p-5">
+                    <div className="flex items-center gap-2.5 text-cta">
                       <CheckCircle2 className="h-5 w-5 shrink-0" />
-                      <span className="font-semibold text-[#F4F1EA]">
+                      <span className="font-semibold text-cream">
                         {dict.checkout.waitlist.successTitle}
                       </span>
                     </div>
-                    <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
+                    <p className="mt-2 text-sm leading-relaxed text-muted">
                       {dict.checkout.waitlist.successBody}
                     </p>
                     <div className="mt-4">
                       <Link
                         href={`/beta?lang=${dict.locale}`}
                         onClick={onClose}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#E7A15A] hover:underline"
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-cta hover:underline"
                       >
-                        <span>{dict.betaAndVote.beta.cta}</span>
+                        <span>{dict.betaAndVote.closing.cta}</span>
                         <ArrowUpRight className="h-3.5 w-3.5" />
                       </Link>
                     </div>
@@ -193,7 +193,7 @@ export function CheckoutDrawer({
                     <div>
                       <label
                         htmlFor="checkout-email"
-                        className="block text-xs font-medium text-[#F4F1EA]"
+                        className="block text-xs font-medium text-cream"
                       >
                         {dict.checkout.waitlist.emailLabel}
                       </label>
@@ -205,14 +205,14 @@ export function CheckoutDrawer({
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder={dict.checkout.waitlist.emailPlaceholder}
-                        className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#9A9AA1] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                        className="mt-1.5 w-full rounded-xl border border-cream/15 bg-bg px-3.5 py-2.5 text-sm text-cream placeholder:text-muted focus:border-cta focus:outline-none focus:ring-1 focus:ring-cta"
                       />
                     </div>
 
                     <div>
                       <label
                         htmlFor="checkout-tablet"
-                        className="block text-xs font-medium text-[#F4F1EA]"
+                        className="block text-xs font-medium text-cream"
                       >
                         {dict.checkout.waitlist.tabletLabel}
                       </label>
@@ -220,7 +220,7 @@ export function CheckoutDrawer({
                         id="checkout-tablet"
                         value={tabletBrand}
                         onChange={(e) => setTabletBrand(e.target.value)}
-                        className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                        className="mt-1.5 w-full rounded-xl border border-cream/15 bg-bg px-3.5 py-2.5 text-sm text-cream focus:border-cta focus:outline-none focus:ring-1 focus:ring-cta"
                       >
                         {dict.checkout.waitlist.tabletOptions.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -260,17 +260,17 @@ export function CheckoutDrawer({
               <div className="mt-5">
                 <h3
                   id="checkout-drawer-title"
-                  className="text-xl font-semibold text-[#F4F1EA]"
+                  className="text-xl font-semibold text-cream"
                 >
                   <BilingualText text={plan.title} />
                 </h3>
-                <p className="mt-1.5 text-sm text-[#A7A6A3]">
+                <p className="mt-1.5 text-sm text-muted">
                   {dict.checkout.manual.subtitle}
                 </p>
 
                 <div className="mt-5 space-y-3.5">
-                  <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4 space-y-3">
-                    <p className="text-sm font-semibold text-[#F4F1EA]">
+                  <div className="rounded-2xl border border-cream/10 bg-bg/80 p-4 space-y-3">
+                    <p className="text-sm font-semibold text-cream">
                       {dict.checkout.manual.methodsLabel}
                     </p>
 
@@ -281,23 +281,23 @@ export function CheckoutDrawer({
                           <span>{dict.checkout.manual.cardCta}</span>
                           <ArrowUpRight className="h-3.5 w-3.5" />
                         </CopperButton>
-                        <p className="mt-1 text-[11px] text-[#9A9AA1]">
+                        <p className="mt-1 text-body-min text-muted">
                           {dict.checkout.manual.cardSubnote}
                         </p>
                       </div>
                     )}
 
                     {(instapayAddress || instapayUrl) && (
-                      <div className="rounded-xl border border-[#E7A15A]/25 bg-[#1A1B1F] p-3">
+                      <div className="rounded-xl border border-cta/25 bg-surface p-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F4F1EA]">
-                            <Wallet className="h-3.5 w-3.5 text-[#E7A15A]" />
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cream">
+                            <Wallet className="h-3.5 w-3.5 text-cta" />
                             <span>{dict.checkout.manual.instapayTitle}</span>
                           </span>
                           {founderPriceEgp && planId === "pro" && (
                             <span
                               dir="ltr"
-                              className="rounded-md bg-[#E7A15A]/15 px-2 py-0.5 text-[11px] font-semibold text-[#E7A15A]"
+                              className="rounded-md bg-cta/15 px-2 py-0.5 text-body-min font-semibold text-cta"
                             >
                               {founderPriceEgp}
                             </span>
@@ -305,14 +305,14 @@ export function CheckoutDrawer({
                         </div>
 
                         {instapayAddress && (
-                          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[#F4F1EA]/10 bg-[#101114] px-3 py-2">
-                            <code dir="ltr" className="truncate text-xs font-medium text-[#F4F1EA]">
+                          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-cream/10 bg-bg px-3 py-2">
+                            <code dir="ltr" className="truncate text-xs font-medium text-cream">
                               {instapayAddress}
                             </code>
                             <button
                               type="button"
                               onClick={handleCopyInstapay}
-                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#E7A15A]/20 px-2.5 py-1 text-[11px] font-semibold text-[#E7A15A] hover:bg-[#E7A15A]/30"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-cta/20 px-2.5 py-1 text-body-min font-semibold text-cta hover:bg-cta/30"
                             >
                               {copiedInstapay ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
                               <span>
@@ -342,16 +342,16 @@ export function CheckoutDrawer({
                       </CopperButton>
                     )}
 
-                    <p className="text-[11px] leading-relaxed text-[#A7A6A3]">
+                    <p className="text-body-min leading-relaxed text-muted">
                       {dict.checkout.manual.directTransferNote}
                     </p>
                   </div>
 
-                  <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4">
-                    <p className="text-sm font-semibold text-[#F4F1EA]">
+                  <div className="rounded-2xl border border-cream/10 bg-bg/80 p-4">
+                    <p className="text-sm font-semibold text-cream">
                       {dict.checkout.manual.step2Title}
                     </p>
-                    <p className="mt-1 text-xs leading-relaxed text-[#A7A6A3]">
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
                       {dict.checkout.manual.step2Body}
                     </p>
                     {(manualWhatsAppLink || manualMailtoLink) && (
@@ -377,18 +377,18 @@ export function CheckoutDrawer({
                     )}
                   </div>
 
-                  <div className="rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/80 p-4">
-                    <p className="text-sm font-semibold text-[#F4F1EA]">
+                  <div className="rounded-2xl border border-cream/10 bg-bg/80 p-4">
+                    <p className="text-sm font-semibold text-cream">
                       {dict.checkout.manual.step3Title}
                     </p>
-                    <p className="mt-1 text-xs leading-relaxed text-[#A7A6A3]">
+                    <p className="mt-1 text-xs leading-relaxed text-muted">
                       {dict.checkout.manual.step3Body}
                     </p>
                   </div>
                 </div>
 
-                <p className="mt-4 flex items-center gap-2 text-xs text-[#9A9AA1]">
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#E7A15A]" />
+                <p className="mt-4 flex items-center gap-2 text-xs text-muted">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-cta" />
                   <span>{dict.checkout.manual.noAccountNote}</span>
                 </p>
               </div>
@@ -399,11 +399,11 @@ export function CheckoutDrawer({
               <div className="mt-5">
                 <h3
                   id="checkout-drawer-title"
-                  className="text-xl font-semibold text-[#F4F1EA]"
+                  className="text-xl font-semibold text-cream"
                 >
                   <BilingualText text={plan.title} />
                 </h3>
-                <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
+                <p className="mt-2 text-sm leading-relaxed text-muted">
                   {dict.checkout.mor.subtitle}
                 </p>
 
@@ -420,12 +420,12 @@ export function CheckoutDrawer({
                   </div>
                 )}
 
-                <div className="mt-4 space-y-1.5 rounded-2xl border border-[#F4F1EA]/10 bg-[#101114]/70 p-4 text-xs text-[#A7A6A3]">
-                  <p className="font-medium text-[#F4F1EA]">
+                <div className="mt-4 space-y-1.5 rounded-2xl border border-cream/10 bg-bg/70 p-4 text-xs text-muted">
+                  <p className="font-medium text-cream">
                     {dict.checkout.mor.instantDeliveryNote}
                   </p>
-                  <p className="flex items-center gap-1.5 text-[#A7A6A3]">
-                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#E7A15A]" />
+                  <p className="flex items-center gap-1.5 text-muted">
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-cta" />
                     <span>{dict.checkout.mor.refundReminder}</span>
                   </p>
                 </div>

@@ -29,17 +29,17 @@ export type CopperButtonProps = ButtonAsButton | ButtonAsLink;
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    "bg-copper-cta text-[#101114] font-semibold shadow-copper-glow hover:brightness-105 active:scale-[0.99] border border-[#F4F1EA]/25",
+    "bg-cta text-cta-text font-semibold shadow-copper-glow hover:brightness-105 active:scale-[0.99] border border-cream/20",
   ghost:
-    "bg-[#1A1B1F]/90 text-[#F4F1EA] font-medium border border-[#F4F1EA]/12 hover:border-[#E7A15A]/45 hover:bg-[#202227]",
+    "bg-surface/90 text-cream font-medium border border-cream/15 hover:border-cta/45 hover:bg-elevated",
   subtle:
-    "bg-transparent text-[#A7A6A3] font-medium border border-[#F4F1EA]/10 hover:text-[#F4F1EA] hover:border-[#F4F1EA]/20",
+    "bg-transparent text-muted font-medium border border-cream/10 hover:text-cream hover:border-cream/20",
 };
 
 const sizeStyles: Record<ButtonSize, string> = {
-  sm: "px-3.5 py-2 text-xs sm:text-sm rounded-xl",
-  md: "px-5 py-2.5 text-sm rounded-xl",
-  lg: "px-6 py-3.5 text-sm sm:text-base rounded-2xl",
+  sm: "px-3.5 py-2 text-body-min sm:text-sm rounded-full",
+  md: "px-5 py-2.5 text-sm rounded-full",
+  lg: "px-6 py-3.5 text-sm sm:text-base rounded-full",
 };
 
 export function CopperButton(props: CopperButtonProps) {
@@ -52,7 +52,7 @@ export function CopperButton(props: CopperButtonProps) {
   } = props;
 
   const classes = cn(
-    "inline-flex items-center justify-center gap-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101114] disabled:opacity-50 disabled:pointer-events-none select-none",
+    "inline-flex items-center justify-center gap-2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cta focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:opacity-50 disabled:pointer-events-none select-none",
     variantStyles[variant],
     sizeStyles[size],
     fullWidth && "w-full",

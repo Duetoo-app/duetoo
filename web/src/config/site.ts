@@ -57,8 +57,8 @@ const soldCount = parseBoundedInt(
 );
 
 export const siteConfig = {
-  name: "Duetoo",
-  displayName: "Duetoo",
+  name: "duetoo",
+  displayName: "duetoo",
   siteUrl,
 
   checkoutMode: effectiveCheckoutMode,

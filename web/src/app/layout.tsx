@@ -1,15 +1,26 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
-import { IBM_Plex_Sans_Arabic, Plus_Jakarta_Sans } from "next/font/google";
+import {
+  Alexandria,
+  IBM_Plex_Sans_Arabic,
+  Manrope,
+} from "next/font/google";
 import { siteConfig } from "@/config/site";
 import { enDictionary } from "@/content/en";
 import { getDirection, type Locale } from "@/lib/utils";
 import "./globals.css";
 
-const plusJakarta = Plus_Jakarta_Sans({
+const manrope = Manrope({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-sans",
+  display: "swap",
+});
+
+const manropeDisplay = Manrope({
+  subsets: ["latin"],
+  weight: ["700"],
+  variable: "--font-display",
   display: "swap",
 });
 
@@ -17,6 +28,13 @@ const ibmPlexArabic = IBM_Plex_Sans_Arabic({
   subsets: ["arabic", "latin"],
   weight: ["400", "500", "600", "700"],
   variable: "--font-arabic",
+  display: "swap",
+});
+
+const alexandria = Alexandria({
+  subsets: ["arabic", "latin"],
+  weight: ["600", "700"],
+  variable: "--font-arabic-display",
   display: "swap",
 });
 
@@ -31,10 +49,10 @@ export const metadata: Metadata = {
   metadataBase: new URL(siteConfig.siteUrl),
   title: {
     default: enDictionary.seo.title,
-    template: "%s · Duetoo",
+    template: "%s · duetoo",
   },
   description: enDictionary.seo.description,
-  applicationName: "Duetoo",
+  applicationName: "duetoo",
   icons: {
     icon: [
       { url: "/icons/favicon-32.png", sizes: "32x32", type: "image/png" },
@@ -60,11 +78,11 @@ export default async function RootLayout({
     <html
       lang={locale}
       dir={dir}
-      className={`dark ${plusJakarta.variable} ${ibmPlexArabic.variable}`}
+      className={`dark ${manrope.variable} ${manropeDisplay.variable} ${ibmPlexArabic.variable} ${alexandria.variable}`}
       suppressHydrationWarning
     >
       <body
-        className={`bg-[#101114] text-[#F4F1EA] antialiased ${
+        className={`bg-bg text-cream antialiased ${
           locale === "ar" ? "font-arabic" : "font-sans"
         }`}
       >

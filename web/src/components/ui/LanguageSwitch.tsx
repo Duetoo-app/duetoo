@@ -36,7 +36,7 @@ export function LanguageSwitch({ baseHref, label, className }: LanguageSwitchPro
         }
       }}
       className={cn(
-        "inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-[#F4F1EA]/12 bg-[#1A1B1F] px-2.5 sm:px-3 text-xs font-semibold text-[#F4F1EA] transition-colors hover:border-[#E7A15A]/45 hover:bg-[#202227] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]",
+        "inline-flex h-8 sm:h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-cream/15 bg-surface px-2.5 sm:px-3 text-body-min font-semibold text-cream transition-colors hover:border-cta/45 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cta",
         className
       )}
     >

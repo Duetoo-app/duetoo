@@ -6,6 +6,7 @@ interface SectionHeaderProps {
   subtitle?: string;
   align?: "center" | "start";
   className?: string;
+  light?: boolean;
 }
 
 export function SectionHeader({
@@ -14,6 +15,7 @@ export function SectionHeader({
   subtitle,
   align = "center",
   className,
+  light = false,
 }: SectionHeaderProps) {
   return (
     <div
@@ -23,14 +25,29 @@ export function SectionHeader({
         className
       )}
     >
-      <p className="mb-2.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+      <p
+        className={cn(
+          "mb-2.5 text-body-min font-semibold uppercase tracking-[0.08em] [html[lang=ar]_&]:tracking-normal",
+          light ? "text-ink-copper" : "text-cta"
+        )}
+      >
         {eyebrow}
       </p>
-      <h2 className="text-balance text-2xl font-semibold tracking-tight text-[#F4F1EA] sm:text-3xl lg:text-4xl">
+      <h2
+        className={cn(
+          "font-display text-balance text-2xl sm:text-[2.375rem] lg:text-[2.625rem] tracking-tight",
+          light ? "text-ink" : "text-cream"
+        )}
+      >
         {title}
       </h2>
       {subtitle && (
-        <p className="mt-3 text-pretty text-sm leading-relaxed text-[#A7A6A3] sm:text-base">
+        <p
+          className={cn(
+            "mt-3 text-pretty text-sm leading-relaxed sm:text-base body-copy",
+            light ? "text-ink-secondary" : "text-muted"
+          )}
+        >
           {subtitle}
         </p>
       )}

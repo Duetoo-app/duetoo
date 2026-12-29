@@ -11,9 +11,11 @@ interface ComparisonTableProps {
 function StatusBadge({
   status,
   highlight = false,
+  onLight = false,
 }: {
   status: ComparisonStatus;
   highlight?: boolean;
+  onLight?: boolean;
 }) {
   if (status === "yes") {
     return (
@@ -21,7 +23,13 @@ function StatusBadge({
         aria-label="Supported"
         className={cn(
           "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
-          highlight ? "bg-[#E7A15A]/25 text-[#E7A15A]" : "bg-[#F4F1EA]/12 text-[#F4F1EA]"
+          highlight
+            ? onLight
+              ? "bg-ink-copper/20 text-ink-copper"
+              : "bg-cta/25 text-cta"
+            : onLight
+              ? "bg-ink/10 text-ink"
+              : "bg-cream/15 text-cream"
         )}
       >
         <Check className="h-3.5 w-3.5" />
@@ -32,7 +40,10 @@ function StatusBadge({
     return (
       <span
         aria-label="Limited or partial"
-        className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA]/[0.08] text-[#A7A6A3]"
+        className={cn(
+          "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+          onLight ? "bg-ink/8 text-ink-secondary" : "bg-cream/10 text-muted"
+        )}
       >
         <Minus className="h-3.5 w-3.5" />
       </span>
@@ -41,7 +52,10 @@ function StatusBadge({
   return (
     <span
       aria-label="Not supported"
-      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#F4F1EA]/[0.05] text-[#9A9AA1]"
+      className={cn(
+        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+        onLight ? "bg-ink/5 text-ink-secondary" : "bg-cream/5 text-muted"
+      )}
     >
       <X className="h-3.5 w-3.5" />
     </span>
@@ -49,37 +63,35 @@ function StatusBadge({
 }
 
 /**
- * Responsive comparison:
- * - Under 768px: stacked cards (Duetoo is always visible at the top of every card!)
- * - 768px+: full side-by-side table with Duetoo pinned as the highlighted column
+ * Light-band comparison section for visual rhythm.
+ * Mobile: condensed cards with duetoo first.
+ * Desktop: table with duetoo column next to labels.
  */
 export function ComparisonTable({ dict }: ComparisonTableProps) {
   const { columns, rows, candidNote } = dict.comparison;
 
   return (
-    <section id="compare" className="py-14 sm:py-20 scroll-mt-20">
+    <section id="compare" className="py-14 sm:py-20 scroll-mt-20 bg-[var(--duetoo-light-band)] text-ink">
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <SectionHeader
           eyebrow={dict.comparison.eyebrow}
           title={dict.comparison.title}
           subtitle={dict.comparison.subtitle}
+          light
         />
 
-        {/* Mobile (< 768px): Stacked cards so Duetoo is never hidden off-screen */}
+        {/* Mobile: condensed — duetoo first */}
         <div className="mt-8 space-y-3 md:hidden">
           {rows.map((row) => (
             <article
               key={row.feature}
-              className="rounded-2xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-4"
+              className="rounded-2xl border border-ink/10 bg-white/60 p-4 backdrop-blur-sm"
             >
-              <h3 className="text-sm font-semibold text-[#F4F1EA]">
-                {row.feature}
-              </h3>
+              <h3 className="text-sm font-semibold text-ink">{row.feature}</h3>
 
-              {/* Highlighted Duetoo row always visible */}
-              <div className="mt-3 flex items-center gap-2 rounded-xl border border-[#E7A15A]/30 bg-[#E7A15A]/[0.08] px-3 py-2 text-xs font-medium text-[#F4F1EA]">
-                <StatusBadge status={row.duetoo.status} highlight />
-                <span className="font-semibold text-[#E7A15A]" dir="ltr">
+              <div className="mt-3 flex items-center gap-2 rounded-xl border border-ink-copper/25 bg-ink-copper/8 px-3 py-2 text-body-min font-medium text-ink sm:text-sm">
+                <StatusBadge status={row.duetoo.status} highlight onLight />
+                <span className="font-semibold text-ink-copper" dir="ltr">
                   {columns.duetoo}:
                 </span>
                 <span>
@@ -87,89 +99,78 @@ export function ComparisonTable({ dict }: ComparisonTableProps) {
                 </span>
               </div>
 
-              <div className="mt-3 space-y-2 text-xs text-[#A7A6A3]">
-                <div className="flex items-start gap-2">
-                  <StatusBadge status={row.sidecar.status} />
-                  <span>
-                    <strong className="text-[#F4F1EA]/90">{columns.sidecar}:</strong>{" "}
-                    {row.sidecar.text}
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <StatusBadge status={row.phoneLink.status} />
-                  <span>
-                    <strong className="text-[#F4F1EA]/90">{columns.phoneLink}:</strong>{" "}
-                    {row.phoneLink.text}
-                  </span>
-                </div>
-                <div className="flex items-start gap-2">
-                  <StatusBadge status={row.ecosystems.status} />
-                  <span>
-                    <strong className="text-[#F4F1EA]/90">{columns.ecosystems}:</strong>{" "}
-                    {row.ecosystems.text}
-                  </span>
-                </div>
+              <div className="mt-3 space-y-2 text-body-min text-ink-secondary">
+                {(
+                  [
+                    ["sidecar", row.sidecar] as const,
+                    ["phoneLink", row.phoneLink] as const,
+                    ["ecosystems", row.ecosystems] as const,
+                  ] as const
+                ).map(([key, cell]) => (
+                  <div key={key} className="flex items-start gap-2">
+                    <StatusBadge status={cell.status} onLight />
+                    <span>
+                      <strong className="text-ink/80">{columns[key]}:</strong>{" "}
+                      {cell.text}
+                    </span>
+                  </div>
+                ))}
               </div>
             </article>
           ))}
         </div>
 
-        {/* Desktop (>= 768px): Full side-by-side table */}
-        <div className="mt-10 hidden overflow-hidden rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] md:block">
+        {/* Desktop: duetoo column next to feature labels */}
+        <div className="mt-10 hidden overflow-hidden rounded-3xl border border-ink/10 bg-white/70 shadow-sm md:block">
           <div className="overflow-x-auto">
             <table className="w-full min-w-[740px] border-collapse text-start text-sm">
               <thead>
-                <tr className="border-b border-[#F4F1EA]/[0.08] bg-[#15161A]">
-                  <th className="py-4 px-5 text-start text-xs font-semibold uppercase tracking-wider text-[#A7A6A3]">
+                <tr className="border-b border-ink/10 bg-ink/[0.03]">
+                  <th className="py-4 px-5 text-start text-body-min font-semibold uppercase tracking-wide text-ink-secondary">
                     {columns.feature}
                   </th>
-                  <th className="py-4 px-4 text-start text-xs font-semibold text-[#A7A6A3]">
+                  <th className="py-4 px-5 text-start text-sm font-semibold text-ink-copper bg-ink-copper/10 border-s border-ink-copper/20">
+                    <span dir="ltr">{columns.duetoo}</span>
+                  </th>
+                  <th className="py-4 px-4 text-start text-body-min font-semibold text-ink-secondary">
                     {columns.sidecar}
                   </th>
-                  <th className="py-4 px-4 text-start text-xs font-semibold text-[#A7A6A3]">
+                  <th className="py-4 px-4 text-start text-body-min font-semibold text-ink-secondary">
                     {columns.phoneLink}
                   </th>
-                  <th className="py-4 px-4 text-start text-xs font-semibold text-[#A7A6A3]">
+                  <th className="py-4 px-4 text-start text-body-min font-semibold text-ink-secondary">
                     {columns.ecosystems}
-                  </th>
-                  <th className="py-4 px-5 text-start text-sm font-semibold text-[#E7A15A] bg-[#E7A15A]/[0.07] border-s border-[#E7A15A]/25">
-                    <span dir="ltr">{columns.duetoo}</span>
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#F4F1EA]/[0.06]">
+              <tbody className="divide-y divide-ink/8">
                 {rows.map((row) => (
-                  <tr
-                    key={row.feature}
-                    className="transition-colors hover:bg-[#202227]/40"
-                  >
-                    <td className="py-4 px-5 font-medium text-[#F4F1EA]">
-                      {row.feature}
-                    </td>
-                    <td className="py-4 px-4 text-xs text-[#A7A6A3]">
+                  <tr key={row.feature} className="transition-colors hover:bg-ink/[0.03]">
+                    <td className="py-4 px-5 font-medium text-ink">{row.feature}</td>
+                    <td className="py-4 px-5 text-body-min font-medium text-ink bg-ink-copper/[0.06] border-s border-ink-copper/20 sm:text-sm">
                       <div className="flex items-center gap-2">
-                        <StatusBadge status={row.sidecar.status} />
-                        <span>{row.sidecar.text}</span>
-                      </div>
-                    </td>
-                    <td className="py-4 px-4 text-xs text-[#A7A6A3]">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={row.phoneLink.status} />
-                        <span>{row.phoneLink.text}</span>
-                      </div>
-                    </td>
-                    <td className="py-4 px-4 text-xs text-[#A7A6A3]">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={row.ecosystems.status} />
-                        <span>{row.ecosystems.text}</span>
-                      </div>
-                    </td>
-                    <td className="py-4 px-5 text-xs font-medium text-[#F4F1EA] bg-[#E7A15A]/[0.04] border-s border-[#E7A15A]/25">
-                      <div className="flex items-center gap-2">
-                        <StatusBadge status={row.duetoo.status} highlight />
+                        <StatusBadge status={row.duetoo.status} highlight onLight />
                         <span>
                           <BilingualText text={row.duetoo.text} />
                         </span>
+                      </div>
+                    </td>
+                    <td className="py-4 px-4 text-body-min text-ink-secondary sm:text-sm">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={row.sidecar.status} onLight />
+                        <span>{row.sidecar.text}</span>
+                      </div>
+                    </td>
+                    <td className="py-4 px-4 text-body-min text-ink-secondary sm:text-sm">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={row.phoneLink.status} onLight />
+                        <span>{row.phoneLink.text}</span>
+                      </div>
+                    </td>
+                    <td className="py-4 px-4 text-body-min text-ink-secondary sm:text-sm">
+                      <div className="flex items-center gap-2">
+                        <StatusBadge status={row.ecosystems.status} onLight />
+                        <span>{row.ecosystems.text}</span>
                       </div>
                     </td>
                   </tr>
@@ -179,7 +180,7 @@ export function ComparisonTable({ dict }: ComparisonTableProps) {
           </div>
         </div>
 
-        <p className="mx-auto mt-5 max-w-3xl rounded-2xl border border-[#F4F1EA]/[0.07] bg-[#1A1B1F]/60 px-5 py-3.5 text-center text-xs leading-relaxed text-[#A7A6A3] sm:text-sm">
+        <p className="mx-auto mt-5 max-w-3xl rounded-2xl border border-ink/10 bg-white/50 px-5 py-3.5 text-center text-body-min leading-relaxed text-ink-secondary sm:text-sm">
           {candidNote}
         </p>
       </div>

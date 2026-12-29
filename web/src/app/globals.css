@@ -3,21 +3,30 @@
 @tailwind utilities;
 
 :root {
-  --duetoo-canvas: #101114;
+  --duetoo-bg: #101114;
   --duetoo-surface: #1a1b1f;
-  --duetoo-surface-elevated: #202227;
+  --duetoo-elevated: #24252a;
+  --duetoo-surface-subtle: #15161a;
   --duetoo-cream: #f4f1ea;
   --duetoo-sand: #f0c88c;
   --duetoo-copper: #e7a15a;
   --duetoo-bronze: #d4843e;
-  --duetoo-muted: #a7a6a3;
-  --duetoo-subtle: #9a9aa1;
+  --duetoo-cta: #e7a15a;
+  --duetoo-cta-text: #17120d;
+  --duetoo-info: #6fb7c2;
+  --duetoo-success: #7cc79a;
+  --duetoo-secondary: #b8b4ac;
+  --duetoo-muted: #9c9891;
+  --duetoo-light-band: #f4f1ea;
+  --duetoo-light-text: #17181c;
+  --duetoo-light-secondary: #5c5850;
+  --duetoo-copper-on-light: #9a5420;
   --duetoo-hairline: rgba(244, 241, 234, 0.08);
   color-scheme: dark;
 }
 
 html {
-  background-color: var(--duetoo-canvas);
+  background-color: var(--duetoo-bg);
   color: var(--duetoo-cream);
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
@@ -28,13 +37,70 @@ html {
   html {
     scroll-behavior: auto;
   }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 body {
-  background-color: var(--duetoo-canvas);
+  background-color: var(--duetoo-bg);
   color: var(--duetoo-cream);
   min-height: 100vh;
   overflow-x: hidden;
+  font-size: 0.9375rem; /* 15px base — above 13.5px floor */
+  line-height: 1.6;
+}
+
+/* Latin headings */
+html[lang="en"] h1,
+html[lang="en"] h2,
+html[lang="en"] h3,
+html[lang="en"] .font-display {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+/* Arabic: zero letter-spacing, relaxed line-height */
+html[lang="ar"] {
+  letter-spacing: 0;
+}
+
+html[lang="ar"] h1,
+html[lang="ar"] h2,
+html[lang="ar"] h3,
+html[lang="ar"] .font-display {
+  font-family: var(--font-arabic-display), var(--font-arabic), system-ui, sans-serif;
+  font-weight: 600;
+  letter-spacing: 0;
+  line-height: 1.4;
+}
+
+html[lang="ar"] p,
+html[lang="ar"] li,
+html[lang="ar"] .body-copy {
+  letter-spacing: 0;
+  line-height: 1.75;
+}
+
+/* Thin cream→copper arc divider */
+.arc-divider {
+  height: 1px;
+  width: 100%;
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--duetoo-cream) 15%,
+    var(--duetoo-sand) 50%,
+    var(--duetoo-copper) 85%,
+    transparent 100%
+  );
+  opacity: 0.55;
 }
 
 /* Hide horizontal scrollbar on compact mobile nav strip */
