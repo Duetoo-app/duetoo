@@ -70,14 +70,14 @@ public partial class ControlCenterWindow : Window
 
     private void SetActiveNav(string activeTag)
     {
-        var activeBrush = (Brush)FindResource("SidebarActiveBrush");
-        var creamBrush = (Brush)FindResource("CreamBrush");
-        var mutedBrush = (Brush)FindResource("MutedBrush");
+        var activeBrush = (System.Windows.Media.Brush)FindResource("SidebarActiveBrush");
+        var creamBrush = (System.Windows.Media.Brush)FindResource("CreamBrush");
+        var mutedBrush = (System.Windows.Media.Brush)FindResource("MutedBrush");
         var navs = new[] { NavDisplays, NavDevices, NavFileDrop, NavClipboard, NavSettings };
         foreach (var btn in navs)
         {
             var isActive = string.Equals(btn.Tag as string, activeTag, StringComparison.Ordinal);
-            btn.Background = isActive ? activeBrush : Brushes.Transparent;
+            btn.Background = isActive ? activeBrush : System.Windows.Media.Brushes.Transparent;
             btn.Foreground = isActive ? creamBrush : mutedBrush;
             btn.FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Medium;
         }
