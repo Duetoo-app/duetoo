@@ -4,8 +4,8 @@ import { useState } from "react";
 import { ChevronDown } from "lucide-react";
 import type { SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
-import { BilingualText } from "@/components/ui/PriceTag";
 import { SectionHeader } from "@/components/ui/SectionHeader";
+import { BilingualText } from "@/components/ui/PriceTag";
 
 interface FAQProps {
   dict: SiteDictionary;
@@ -23,32 +23,31 @@ export function FAQ({ dict }: FAQProps) {
           subtitle={dict.faq.subtitle}
         />
 
-        <div className="mt-10 divide-y divide-[#F4F1EA]/[0.08] rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F]">
-          {dict.faq.items.map((item, idx) => {
-            const isOpen = openIndex === idx;
+        <div className="mt-10 divide-y divide-cream/10 rounded-3xl border border-cream/10 bg-elevated">
+          {dict.faq.items.map((item, index) => {
+            const open = openIndex === index;
             return (
-              <div key={item.question} className="p-5 sm:p-6">
+              <div key={item.question}>
                 <button
                   type="button"
-                  onClick={() => setOpenIndex(isOpen ? null : idx)}
-                  aria-expanded={isOpen}
-                  className="flex w-full items-center justify-between gap-4 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A] rounded-lg"
+                  aria-expanded={open}
+                  onClick={() => setOpenIndex(open ? null : index)}
+                  className="flex w-full items-center justify-between gap-4 px-5 py-4 text-start sm:px-6 sm:py-5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cta"
                 >
-                  <span className="text-sm font-semibold text-[#F4F1EA] sm:text-base">
+                  <span className="text-sm font-semibold text-cream sm:text-base">
                     {item.question}
                   </span>
                   <ChevronDown
                     className={cn(
-                      "h-4 w-4 shrink-0 text-[#A7A6A3] transition-transform duration-200",
-                      isOpen && "rotate-180 text-[#E7A15A]"
+                      "h-4 w-4 shrink-0 text-muted transition-transform",
+                      open && "rotate-180 text-cta"
                     )}
                   />
                 </button>
-
-                {isOpen && (
-                  <p className="mt-3 text-sm leading-relaxed text-[#A7A6A3]">
+                {open && (
+                  <div className="body-copy px-5 pb-5 text-sm leading-relaxed text-muted sm:px-6">
                     <BilingualText text={item.answer} />
-                  </p>
+                  </div>
                 )}
               </div>
             );

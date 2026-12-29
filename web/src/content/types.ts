@@ -4,6 +4,7 @@ import type { PlanId } from "@/config/site";
 export type FeatureIconId = "extend" | "reverse" | "filedrop" | "license";
 export type ComparisonStatus = "yes" | "no" | "partial";
 export type RoadmapPlatformId = "windows_host" | "ipados_guest";
+export type PricingCardId = "beta" | PlanId;
 
 export interface NavDictionary {
   features: string;
@@ -17,16 +18,19 @@ export interface NavDictionary {
 }
 
 export interface HeroDictionary {
+  badge: string;
   headline: string;
+  headlineAccentParts?: [string, string] | [string];
   subheadline: string;
   primaryCta: string;
   secondaryCta: string;
-  trustLine: string;
+  trustChecks: [string, string, string];
+  nearbyPill: string;
+  startLabel: string;
   videoToggleFilm: string;
   videoToggleTour: string;
   soundOn: string;
   soundOff: string;
-  videoTodoNote: string;
   quickSteps: [
     { step: string; title: string; detail: string },
     { step: string; title: string; detail: string },
@@ -60,6 +64,7 @@ export interface CoreFeaturesDictionary {
   eyebrow: string;
   title: string;
   subtitle: string;
+  tabletChipsTitle: string;
   items: [CoreFeatureItem, CoreFeatureItem, CoreFeatureItem, CoreFeatureItem];
   betaStripTitle: string;
   betaStripItems: Array<{
@@ -97,11 +102,25 @@ export interface TierCopy {
   id: PlanId;
   name: string;
   badge?: string;
+  saveBadge?: string;
   tagline: string;
   priceUsd: number;
   regularPriceUsd?: number;
   priceNote: string;
   renewalNote: string;
+  features: string[];
+  comingLater?: string[];
+  comingLaterLabel?: string;
+  cta: string;
+}
+
+export interface BetaTierCopy {
+  id: "beta";
+  name: string;
+  badge: string;
+  tagline: string;
+  priceLabel: string;
+  priceNote: string;
   features: string[];
   cta: string;
 }
@@ -112,7 +131,8 @@ export interface PricingAndTrustDictionary {
   subtitle: string;
   scarcityZeroSold: string;
   scarcityWithSold: string;
-  paymentMethodsHint: string;
+  paymentMethods: string[];
+  betaTier: BetaTierCopy;
   tiers: [TierCopy, TierCopy];
   modelNote: string;
   refundHeadline: string;
@@ -198,14 +218,16 @@ export interface MakerAndProofDictionary {
   proofPlaceholder: string;
 }
 
+export interface ClosingCtaDictionary {
+  eyebrow: string;
+  title: string;
+  description: string;
+  perks: string[];
+  cta: string;
+}
+
 export interface BetaAndVoteDictionary {
-  beta: {
-    eyebrow: string;
-    title: string;
-    description: string;
-    perks: string[];
-    cta: string;
-  };
+  closing: ClosingCtaDictionary;
   vote: {
     eyebrow: string;
     title: string;

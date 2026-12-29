@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { contentFlags } from "@/config/theme";
 import type { PlanId } from "@/config/site";
 import type { SiteDictionary } from "@/content/types";
 import { cn, getDirection, isRtl } from "@/lib/utils";
@@ -20,6 +21,11 @@ interface LandingPageShellProps {
   dict: SiteDictionary;
 }
 
+/**
+ * Section order (spec):
+ * Hero → Features → Screenshots → Comparison → Pricing → FAQ
+ * → closing CTA → vote (demoted) → footer
+ */
 export function LandingPageShell({ dict }: LandingPageShellProps) {
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [selectedPlan, setSelectedPlan] = useState<PlanId>("pro");
@@ -36,21 +42,22 @@ export function LandingPageShell({ dict }: LandingPageShellProps) {
       dir={dir}
       lang={dict.locale}
       className={cn(
-        "min-h-screen bg-[#101114] text-[#F4F1EA] selection:bg-[#E7A15A]/30 selection:text-[#F4F1EA]",
+        "min-h-screen bg-bg text-cream selection:bg-cta/30 selection:text-cream",
         rtl ? "font-arabic" : "font-sans"
       )}
     >
       <Navbar dict={dict} />
 
       <main>
-        <Hero dict={dict} onOpenCheckout={openPlanCheckout} />
-        <ProductGallery dict={dict} />
+        <Hero dict={dict} />
         <CoreFeatures dict={dict} />
+        <ProductGallery dict={dict} />
         <ComparisonTable dict={dict} />
         <PricingAndTrust dict={dict} onOpenCheckout={openPlanCheckout} />
-        <MakerAndProof dict={dict} />
-        <BetaAndRoadmapVote dict={dict} />
+        {contentFlags.showMakerAndProof && <MakerAndProof dict={dict} />}
         <FAQ dict={dict} />
+        <BetaAndRoadmapVote dict={dict} mode="closing" />
+        <BetaAndRoadmapVote dict={dict} mode="vote" />
       </main>
 
       <Footer dict={dict} />

@@ -70,7 +70,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
       dir={dir}
       lang={dict.locale}
       className={cn(
-        "min-h-screen bg-[#101114] text-[#F4F1EA]",
+        "min-h-screen bg-bg text-cream",
         rtl ? "font-arabic" : "font-sans"
       )}
     >
@@ -83,30 +83,30 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
       <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
         <Link
           href={`/${dict.locale}`}
-          className="inline-flex items-center gap-2 text-xs font-medium text-[#A7A6A3] transition-colors hover:text-[#F4F1EA]"
+          className="inline-flex items-center gap-2 text-xs font-medium text-muted transition-colors hover:text-cream"
         >
           <BackArrow className="h-3.5 w-3.5" />
           <span>{dict.betaPage.backHome}</span>
         </Link>
 
         <div className="mt-6">
-          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+          <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cta">
             {dict.betaPage.eyebrow}
           </p>
-          <h1 className="mt-2 text-balance text-3xl font-semibold tracking-tight text-[#F4F1EA] sm:text-4xl">
+          <h1 className="mt-2 text-balance text-3xl font-semibold tracking-tight text-cream sm:text-4xl">
             {dict.betaPage.title}
           </h1>
-          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#A7A6A3] sm:text-base">
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted sm:text-base">
             {dict.betaPage.subtitle}
           </p>
-          <div className="mt-5 rounded-2xl border border-[#E7A15A]/30 bg-[#E7A15A]/10 px-4 py-3 text-xs leading-relaxed text-[#F4F1EA]">
+          <div className="mt-5 rounded-2xl border border-cta/30 bg-cta/10 px-4 py-3 text-xs leading-relaxed text-cream">
             {dict.betaPage.availabilityNotice}
           </div>
         </div>
 
         {/* Invite-only tracks */}
         <section className="mt-12">
-          <h2 className="text-lg font-semibold text-[#F4F1EA]">
+          <h2 className="text-lg font-semibold text-cream">
             {dict.betaPage.channelsTitle}
           </h2>
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -115,19 +115,19 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
               return (
                 <div
                   key={ch.id}
-                  className="flex flex-col justify-between rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-6"
+                  className="flex flex-col justify-between rounded-3xl border border-cream/10 bg-surface p-6"
                 >
                   <div>
-                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[#F4F1EA]/10 bg-[#101114] text-[#E7A15A]">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-cream/10 bg-bg text-cta">
                       <Icon className="h-5 w-5" />
                     </div>
-                    <p className="mt-4 text-xs font-medium text-[#E7A15A]">
+                    <p className="mt-4 text-xs font-medium text-cta">
                       {ch.copy.badge}
                     </p>
-                    <h3 className="mt-1 text-base font-semibold text-[#F4F1EA]">
+                    <h3 className="mt-1 text-base font-semibold text-cream">
                       {ch.copy.title}
                     </h3>
-                    <p className="mt-2 text-xs leading-relaxed text-[#A7A6A3]">
+                    <p className="mt-2 text-xs leading-relaxed text-muted">
                       {ch.copy.description}
                     </p>
                   </div>
@@ -145,22 +145,22 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
 
         {/* Setup steps */}
         <section className="mt-12">
-          <h2 className="text-lg font-semibold text-[#F4F1EA]">
+          <h2 className="text-lg font-semibold text-cream">
             {dict.betaPage.stepsTitle}
           </h2>
           <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
             {dict.betaPage.steps.map((step, index) => (
               <div
                 key={step.title}
-                className="rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F]/80 p-6"
+                className="rounded-3xl border border-cream/10 bg-surface/80 p-6"
               >
-                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-[#E7A15A]/15 text-xs font-bold text-[#E7A15A]">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-cta/15 text-xs font-bold text-cta">
                   {index + 1}
                 </span>
-                <h3 className="mt-3 text-sm font-semibold text-[#F4F1EA]">
+                <h3 className="mt-3 text-sm font-semibold text-cream">
                   {step.title}
                 </h3>
-                <p className="mt-2 text-xs leading-relaxed text-[#A7A6A3]">
+                <p className="mt-2 text-xs leading-relaxed text-muted">
                   {step.body}
                 </p>
               </div>
@@ -171,23 +171,23 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
         {/* Beta invite form */}
         <section
           id="join-beta"
-          className="mt-12 scroll-mt-24 rounded-3xl border border-[#E7A15A]/30 bg-[#1A1B1F] p-6 sm:p-8"
+          className="mt-12 scroll-mt-24 rounded-3xl border border-cta/30 bg-surface p-6 sm:p-8"
         >
-          <h2 className="text-xl font-semibold text-[#F4F1EA]">
+          <h2 className="text-xl font-semibold text-cream">
             {dict.betaPage.joinCardTitle}
           </h2>
-          <p className="mt-2 max-w-2xl text-sm text-[#A7A6A3]">
+          <p className="mt-2 max-w-2xl text-sm text-muted">
             <BilingualText text={dict.betaPage.joinCardSubtitle} />
           </p>
 
           {status === "success" ? (
-            <div className="mt-6 flex items-start gap-3 rounded-2xl border border-[#E7A15A]/30 bg-[#101114] p-5">
-              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#E7A15A]" />
+            <div className="mt-6 flex items-start gap-3 rounded-2xl border border-cta/30 bg-bg p-5">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-cta" />
               <div>
-                <p className="text-sm font-semibold text-[#F4F1EA]">
+                <p className="text-sm font-semibold text-cream">
                   {dict.checkout.waitlist.successTitle}
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-[#A7A6A3]">
+                <p className="mt-1 text-xs leading-relaxed text-muted">
                   {dict.checkout.waitlist.successBody}
                 </p>
               </div>
@@ -198,7 +198,7 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
               className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-[1.2fr_1.2fr_auto] sm:items-end"
             >
               <div>
-                <label htmlFor="beta-email" className="block text-xs font-medium text-[#F4F1EA]">
+                <label htmlFor="beta-email" className="block text-xs font-medium text-cream">
                   {dict.checkout.waitlist.emailLabel}
                 </label>
                 <input
@@ -209,19 +209,19 @@ export function BetaPageClient({ dict }: BetaPageClientProps) {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder={dict.checkout.waitlist.emailPlaceholder}
-                  className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] placeholder:text-[#9A9AA1] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                  className="mt-1.5 w-full rounded-xl border border-cream/15 bg-bg px-3.5 py-2.5 text-sm text-cream placeholder:text-muted focus:border-cta focus:outline-none focus:ring-1 focus:ring-cta"
                 />
               </div>
 
               <div>
-                <label htmlFor="beta-tablet" className="block text-xs font-medium text-[#F4F1EA]">
+                <label htmlFor="beta-tablet" className="block text-xs font-medium text-cream">
                   {dict.checkout.waitlist.tabletLabel}
                 </label>
                 <select
                   id="beta-tablet"
                   value={tabletBrand}
                   onChange={(e) => setTabletBrand(e.target.value)}
-                  className="mt-1.5 w-full rounded-xl border border-[#F4F1EA]/12 bg-[#101114] px-3.5 py-2.5 text-sm text-[#F4F1EA] focus:border-[#E7A15A] focus:outline-none focus:ring-1 focus:ring-[#E7A15A]"
+                  className="mt-1.5 w-full rounded-xl border border-cream/15 bg-bg px-3.5 py-2.5 text-sm text-cream focus:border-cta focus:outline-none focus:ring-1 focus:ring-cta"
                 >
                   {dict.checkout.waitlist.tabletOptions.map((opt) => (
                     <option key={opt.value} value={opt.value}>

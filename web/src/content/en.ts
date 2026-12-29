@@ -2,13 +2,14 @@ import { siteConfig } from "@/config/site";
 import type { SiteDictionary } from "./types";
 
 const { versions, pricing, demoDeviceName } = siteConfig;
+const saveAmount = pricing.proPrice - pricing.founderPrice;
 
 export const enDictionary: SiteDictionary = {
   locale: "en",
   seo: {
-    title: "Duetoo — One desk. Two screens. (macOS & Android Tablet)",
+    title: "duetoo — One desk. Two screens. (Mac & Android Tablet)",
     description:
-      "Extend or mirror your Mac screen to an Android tablet like Huawei MatePad 11 (TXZ-W09) over local Wi-Fi or USB-C. Reverse Cast and File Drop with no cloud accounts.",
+      "Extend or mirror your Mac screen to an Android tablet like Huawei MatePad 11 over local Wi-Fi or USB-C. Reverse Cast and File Drop with no cloud accounts.",
   },
   nav: {
     features: "Features",
@@ -21,27 +22,34 @@ export const enDictionary: SiteDictionary = {
     switchLangHref: "/ar",
   },
   hero: {
-    headline: "One desk. Two screens.",
+    badge: "Closed beta · Applications open",
+    headline: "Your Android tablet is a real second screen for Mac",
+    headlineAccentParts: ["Android tablet", "Mac"],
     subheadline:
-      "Extend or mirror your Mac to an Android tablet over local Wi-Fi or USB-C. Drag files both ways and control your tablet from macOS — no cloud accounts or forced subscriptions.",
-    primaryCta: `Reserve Pro Founder — $${pricing.founderPrice}`,
-    secondaryCta: "Join the beta",
-    trustLine: `macOS ${versions.macos.minVersion}+ · Android ${versions.android.minVersion}+ · Tested on ${demoDeviceName} without Google Play Services`,
+      "Extend or mirror your Mac to the Android tablet you already own over local Wi-Fi or USB-C. Drag files both ways — no cloud accounts or forced subscriptions.",
+    primaryCta: "Join the beta",
+    secondaryCta: "Watch the video (37s)",
+    trustChecks: [
+      "Works without Google services",
+      "14-day returns",
+      `Founders price $${pricing.founderPrice}`,
+    ],
+    nearbyPill: "Android Tablet Nearby",
+    startLabel: "Start",
     videoToggleFilm: "Overview video (37s)",
     videoToggleTour: "App screenshots",
     soundOn: "Mute",
     soundOff: "Play with sound",
-    videoTodoNote: "Arabic voiceover · Captures include early rendered desk scenes",
     quickSteps: [
       {
         step: "01",
-        title: "Open Duetoo on Mac & Android",
-        detail: "Menu-bar host app on macOS and companion receiver on your tablet.",
+        title: "Open duetoo on Mac & Android",
+        detail: "Menu-bar host on macOS and companion receiver on your tablet.",
       },
       {
         step: "02",
         title: "Pair over Wi-Fi or USB-C",
-        detail: "Scan a local QR code on Wi-Fi, or plug in a USB-C cable for the lowest latency.",
+        detail: "Scan a local QR code on Wi-Fi, or plug in USB-C for the lowest latency.",
       },
       {
         step: "03",
@@ -51,86 +59,89 @@ export const enDictionary: SiteDictionary = {
     ],
   },
   gallery: {
-    eyebrow: "Inside Duetoo",
+    eyebrow: "Inside duetoo",
     title: "Actual macOS Control Center captures",
-    subtitle: `Direct screenshots from Duetoo v${versions.appVersion} paired with ${demoDeviceName}.`,
-    recordingTodoLabel: "TODO: Add a short real screen recording of dragging a window from Mac to tablet.",
+    subtitle: `Direct screenshots from duetoo v${versions.appVersion} paired with ${demoDeviceName}.`,
+    recordingTodoLabel: "",
     items: [
       {
         id: "devices",
         label: "Devices",
         caption: `Connected ${demoDeviceName} card showing link type, quick actions, and paired device list.`,
-        alt: `Duetoo macOS Control Center Devices tab showing ${demoDeviceName} connected over Wi-Fi`,
+        alt: `duetoo macOS Control Center Devices tab showing ${demoDeviceName} connected over Wi-Fi`,
       },
       {
         id: "displays",
         label: "Displays",
         caption: "Display arrangement canvas with Extend / Mirror switching and encoding controls.",
-        alt: "Duetoo macOS Control Center Displays tab showing built-in display and external display arrangement",
+        alt: "duetoo macOS Control Center Displays tab showing built-in display and external display arrangement",
       },
       {
         id: "filedrop",
         label: "File Drop",
         caption: `Direct file transfer queue sending an image to ${demoDeviceName} over the local connection.`,
-        alt: `Duetoo macOS Control Center File Drop tab transferring an image to ${demoDeviceName}`,
+        alt: `duetoo macOS Control Center File Drop tab transferring an image to ${demoDeviceName}`,
       },
     ],
   },
   features: {
     eyebrow: "Core Features",
     title: "Built for Mac + Android desks",
-    subtitle: "Four focused workflows running locally over your network or USB-C cable.",
+    subtitle: "Benefit-led workflows that run locally over your network or USB-C cable.",
+    tabletChipsTitle: "Supported tablet families",
     items: [
       {
         id: "extend",
         tag: "Wi-Fi & USB-C",
-        title: "Extend or Mirror Your Mac Display",
+        title: "Extend or mirror your Mac display",
         description:
-          "Use Huawei MatePad, Samsung Galaxy Tab, Xiaomi Pad, or Lenovo Tab as a secondary macOS monitor. Plug in a USB-C cable for the lowest latency.",
-        alt: `Staged scene showing an extended macOS desktop displayed on ${demoDeviceName}`,
+          "Use Huawei MatePad, Samsung Galaxy Tab, Xiaomi Pad, or Lenovo Tab as a secondary macOS monitor. Plug in USB-C for the lowest latency.",
+        alt: "Illustration of a Mac and Android tablet linked as an extended display",
       },
       {
         id: "reverse",
         tag: "Pro",
-        title: "Reverse Cast (Android on Mac)",
+        title: "Reverse Cast — Android on Mac",
         description:
           "View and control your Android tablet inside a floating window on macOS using your Mac keyboard and trackpad.",
-        alt: `Staged scene showing a floating ${demoDeviceName} screen above the Duetoo Control Center window on macOS`,
+        alt: "Illustration of an Android tablet screen floating above a Mac desk",
       },
       {
         id: "filedrop",
         tag: "Local transfer",
         title: "File Drop (Mac ⇄ Android)",
         description:
-          "Send photos, PDFs, and documents between Mac and Android over your encrypted local connection. Files save to Downloads/Duetoo.",
-        alt: `Duetoo macOS File Drop tab showing an active local transfer to ${demoDeviceName}`,
+          "Send photos, PDFs, and documents between Mac and Android over your encrypted local connection. Files save to Downloads/duetoo.",
+        alt: "Stylized PDF, JPG, and DOCX icons representing local file transfer",
       },
       {
         id: "license",
         tag: "No cloud lock-in",
-        title: "Offline After Activation",
+        title: "Offline after activation",
         description:
           "Pair with a local QR code or 6-digit PIN. Your license activates once on macOS and works offline on up to 2 personal Macs.",
-        alt: `Duetoo macOS Devices tab showing ${demoDeviceName} connected locally via Wi-Fi`,
+        alt: "Six-digit local pairing code boxes",
       },
     ],
-    betaStripTitle: "In active testing (Beta)",
+    betaStripTitle: "In active testing",
     betaStripItems: [
       {
         name: "Shared Keyboard & Mouse",
-        badge: "Beta",
-        description: "Move your Mac cursor across the edge onto your tablet. Still being stabilized for production.",
+        badge: "In testing",
+        description:
+          "Move your Mac cursor across the edge onto your tablet. Still being stabilized for production.",
       },
       {
         name: "Shared Clipboard",
-        badge: "Beta",
-        description: "Copy text between Mac and Android devices. Marked Beta while edge cases are resolved.",
+        badge: "In testing",
+        description:
+          "Copy text between Mac and Android devices. Marked while edge cases are resolved.",
       },
     ],
   },
   comparison: {
     eyebrow: "Comparison",
-    title: "How Duetoo fits in",
+    title: "How duetoo fits in",
     subtitle: "A straightforward breakdown for desks pairing a MacBook with an Android tablet.",
     swipeHint: "Swipe horizontally to compare all columns",
     columns: {
@@ -138,7 +149,7 @@ export const enDictionary: SiteDictionary = {
       sidecar: "Apple Sidecar",
       phoneLink: "Microsoft Phone Link",
       ecosystems: "Brand Ecosystems (Huawei / Samsung / Xiaomi)",
-      duetoo: "Duetoo",
+      duetoo: "duetoo",
     },
     rows: [
       {
@@ -185,25 +196,40 @@ export const enDictionary: SiteDictionary = {
       },
       {
         feature: "Pricing model",
-        sidecar: { status: "partial", text: "Free (requires iPad)" },
-        phoneLink: { status: "partial", text: "Free (requires Windows)" },
+        sidecar: { status: "partial", text: "Included with iPad" },
+        phoneLink: { status: "partial", text: "Requires Windows" },
         ecosystems: { status: "no", text: "Requires matching brand PC" },
-        duetoo: { status: "yes", text: `Buy once from $${pricing.standardPrice}` },
+        duetoo: {
+          status: "yes",
+          text: `One-time from $${pricing.standardPrice}`,
+        },
       },
     ],
     candidNote:
-      "Already using a recent Mac and iPad on the same Apple Account? Apple Sidecar is free and works well. Duetoo is built for Mac + Android tablet setups.",
+      "Already using a recent Mac and iPad on the same Apple Account? Apple Sidecar works well. duetoo is built for Mac + Android tablet setups.",
   },
   pricing: {
     eyebrow: "Pricing",
-    title: "Buy once. Keep this version forever. Updates for 1 year included.",
+    title: "Buy once. Keep this version forever.",
     subtitle:
-      "No forced subscriptions. Renewing updates after year one is optional — the version you bought keeps running.",
+      "No forced subscriptions. Year-one updates included — renewing later is optional.",
     scarcityZeroSold: `Founder offer limited to the first ${pricing.founderCap} licenses`,
     scarcityWithSold: `${pricing.soldCount} of ${pricing.founderCap} founder licenses claimed · ${pricing.remainingCount} remaining`,
-    paymentMethodsHint: "Cards · Apple Pay · STC Pay Card · InstaPay · PayPal",
-    modelNote:
-      "When your update window ends, your installed version keeps working offline. Renewing updates is optional.",
+    paymentMethods: ["Cards", "Apple Pay", "STC Pay", "InstaPay", "PayPal"],
+    betaTier: {
+      id: "beta",
+      name: "Beta",
+      badge: "By invite",
+      tagline: "14-day closed beta for invited Mac + Android testers.",
+      priceLabel: "Invite",
+      priceNote: "14 days · no public download",
+      features: [
+        "macOS host + Android companion",
+        "Wi-Fi & USB-C pairing",
+        "Direct APK for non-GMS tablets",
+      ],
+      cta: "Join the beta",
+    },
     tiers: [
       {
         id: "standard",
@@ -215,7 +241,7 @@ export const enDictionary: SiteDictionary = {
         features: [
           "Extend & Mirror macOS (Wi-Fi + USB-C)",
           "File Drop (Mac ⇄ Android)",
-          "Shared Clipboard (Beta)",
+          "Shared Clipboard (in testing)",
           "2 Macs + multiple personal Android tablets",
           "Huawei MatePad support (no Google Play Services)",
         ],
@@ -224,8 +250,9 @@ export const enDictionary: SiteDictionary = {
       {
         id: "pro",
         name: "Pro",
-        badge: `Founder Offer · first ${pricing.founderCap}`,
-        tagline: "Two-way control, multi-tablet support, and future Windows Host.",
+        badge: `Founder · first ${pricing.founderCap}`,
+        saveBadge: `Save $${saveAmount}`,
+        tagline: "Two-way control and multi-tablet support.",
         priceUsd: pricing.founderPrice,
         regularPriceUsd: pricing.proPrice,
         priceNote: `founder price (regular $${pricing.proPrice})`,
@@ -233,33 +260,36 @@ export const enDictionary: SiteDictionary = {
         features: [
           "Everything in Standard",
           "Reverse Cast with mouse & keyboard control",
-          "Shared Keyboard & Mouse (Beta)",
+          "Shared Keyboard & Mouse (in testing)",
           "Android Webcam & Mic for macOS",
           "Multi-tablet simultaneous displays",
-          "Windows Host access when Phase 2 launches",
         ],
+        comingLaterLabel: "Coming later",
+        comingLater: ["Windows Host access when Phase 2 launches"],
         cta: `Reserve Pro Founder — $${pricing.founderPrice}`,
       },
     ],
-    refundHeadline: `${pricing.refundWindowDays}-Day Compatibility Refund Guarantee`,
+    modelNote:
+      "When your update window ends, your installed version keeps working offline. Renewing updates is optional.",
+    refundHeadline: `${pricing.refundWindowDays}-day compatibility refund`,
     refundBody:
-      "If Duetoo doesn't run properly on your Mac and Android tablet within 14 days of purchase, contact support with your receipt for a refund.",
-    specsTitle: "System Specs & Status",
+      "If duetoo doesn't run properly on your Mac and Android tablet within 14 days of purchase, contact support with your receipt for a refund.",
+    specsTitle: "Requirements",
     specs: {
-      macosLabel: "macOS Host",
-      macosValue: `macOS ${versions.macos.minVersion}+ (${versions.macos.codename}) · Apple Silicon (arm64) & Intel (x86_64)`,
-      androidLabel: "Android Companion",
-      androidValue: `Android ${versions.android.minVersion}+ (minSdk ${versions.android.minSdk}) · No Google Play Services required`,
+      macosLabel: "The Mac",
+      macosValue: `macOS ${versions.macos.minVersion} or later · Apple Silicon & Intel`,
+      androidLabel: "The tablet",
+      androidValue: `Android ${versions.android.minVersion} or later · No Google Play Services required`,
       versionLabel: "Build",
-      versionValue: `Duetoo v${versions.appVersion} (closed beta — no public download yet)`,
-      licenseLabel: "License Scope",
-      signingLabel: "macOS Signing Status",
-      signingNotarized: "Signed & Notarized by Apple",
-      signingUnsignedBadge: "Early Access Build (Pre-Notarization)",
-      signingUnsignedToggle: "How first launch works with macOS Gatekeeper",
+      versionValue: `duetoo v${versions.appVersion} · closed beta`,
+      licenseLabel: "License",
+      signingLabel: "macOS signing",
+      signingNotarized: "Signed & notarized by Apple",
+      signingUnsignedBadge: "Early access build (pre-notarization)",
+      signingUnsignedToggle: "How first launch works with Gatekeeper",
       signingUnsignedExplanation:
         "Apple Developer notarization is still pending for general release. During the closed beta, right-click Duetoo.app and click Open once, then allow Screen Recording & Accessibility in System Settings.",
-      tabletsTitle: "Target Tablet Families",
+      tabletsTitle: "Tablet families",
     },
   },
   checkout: {
@@ -274,7 +304,7 @@ export const enDictionary: SiteDictionary = {
         subtitle:
           "Buy once and keep this version forever with 1 year of updates included. Leave your email and tablet model to be notified when checkout opens.",
         submitLabel: `Reserve Standard — $${pricing.standardPrice}`,
-        whatsappPrefill: `Hi Duetoo! I'd like to reserve the Standard plan ($${pricing.standardPrice} one-time).`,
+        whatsappPrefill: `Hi duetoo! I'd like to reserve the Standard plan ($${pricing.standardPrice} one-time).`,
       },
       pro: {
         planId: "pro",
@@ -285,7 +315,7 @@ export const enDictionary: SiteDictionary = {
         title: `Reserve Pro Founder — $${pricing.founderPrice}`,
         subtitle: `Lock in Pro for $${pricing.founderPrice} (regular $${pricing.proPrice}) with updates included until Windows Host launches. Leave your email and tablet model — no account needed.`,
         submitLabel: `Reserve Pro Founder — $${pricing.founderPrice}`,
-        whatsappPrefill: `Hi Duetoo! I'd like to reserve the Pro Founder plan ($${pricing.founderPrice} one-time).`,
+        whatsappPrefill: `Hi duetoo! I'd like to reserve the Pro Founder plan ($${pricing.founderPrice} one-time).`,
       },
     },
     waitlist: {
@@ -330,37 +360,35 @@ export const enDictionary: SiteDictionary = {
       subtitle:
         "Pay with Card or Apple Pay. Your license key and setup instructions are sent automatically after checkout.",
       ctaPrefix: "Continue to checkout",
-      instantDeliveryNote: "Automated email delivery · No Duetoo account needed.",
+      instantDeliveryNote: "Automated email delivery · No duetoo account needed.",
       refundReminder: `Backed by our ${pricing.refundWindowDays}-day refund guarantee.`,
     },
   },
   makerAndProof: {
     makerEyebrow: "About the Maker",
     makerTitle: "Built by an independent developer",
-    makerBody:
-      "TODO: Add a short, authentic founder bio explaining why Duetoo was built (e.g., owning a MacBook + Huawei MatePad 11 and missing a clean local second screen).",
-    makerNamePlaceholder: "TODO: Founder Name",
-    makerRolePlaceholder: "TODO: Role / City · Real photo goes here",
+    makerBody: "",
+    makerNamePlaceholder: "",
+    makerRolePlaceholder: "",
     proofEyebrow: "Beta Feedback",
     proofTitle: "Quotes from real beta testers",
-    proofPlaceholder:
-      "TODO: Replace this slot strictly with verified quotes from real beta users after the 14-day test wave. Do not add placeholder or fabricated testimonials.",
+    proofPlaceholder: "",
   },
   betaAndVote: {
-    beta: {
-      eyebrow: "Closed Beta",
+    closing: {
+      eyebrow: "Closed beta",
       title: "Own a Mac + Android tablet? Join the beta.",
       description:
         "There is no public download yet. Request access to the 14-day closed beta for macOS and Android (Google Play Closed Testing or direct APK for Huawei MatePad).",
       perks: [
-        "No public download link — invites are sent in small test waves",
-        "Tested on macOS 14+ (Apple Silicon & Intel) and Android 8.0+",
+        "Invites are sent in small test waves",
+        "Tested on macOS 14+ and Android 8.0+",
         `Active testers can lock in the $${pricing.founderPrice} Pro Founder price`,
       ],
       cta: "Join the beta",
     },
     vote: {
-      eyebrow: "Roadmap Vote",
+      eyebrow: "Roadmap vote",
       title: "Which platform should come next?",
       subtitle: "macOS + Android comes first. Vote for what to prioritize next.",
       options: {
@@ -385,9 +413,9 @@ export const enDictionary: SiteDictionary = {
     subtitle: "Compatibility, Huawei support, licensing, and beta availability.",
     items: [
       {
-        question: "Can I download Duetoo right now?",
+        question: "Can I download duetoo right now?",
         answer:
-          "Not publicly yet. Duetoo is in a 14-day closed beta. Submit your email and tablet model on the Beta page and we'll invite you in the next test batch.",
+          "Not publicly yet. duetoo is in a 14-day closed beta. Submit your email and tablet model on the Beta page and we'll invite you in the next test batch.",
       },
       {
         question: "Does it work on Huawei MatePad without Google Play Services?",
@@ -405,7 +433,7 @@ export const enDictionary: SiteDictionary = {
       {
         question: "Are Shared Keyboard & Mouse and Shared Clipboard stable?",
         answer:
-          "Both are currently labeled Beta while edge cases across Android vendors are stabilized. Extend/Mirror, Reverse Cast, and File Drop are the primary focus.",
+          "Both are currently in testing while edge cases across Android vendors are stabilized. Extend/Mirror, Reverse Cast, and File Drop are the primary focus.",
       },
       {
         question: "What if it doesn't work well on my tablet?",
@@ -414,12 +442,12 @@ export const enDictionary: SiteDictionary = {
     ],
   },
   betaPage: {
-    seoTitle: "Join the Closed Beta & Setup Guide · Duetoo",
+    seoTitle: "Join the Closed Beta & Setup Guide · duetoo",
     seoDescription:
-      "Request an invite to the Duetoo 14-day closed beta for macOS and Android tablets (Huawei MatePad, Galaxy Tab, Xiaomi Pad, Lenovo Tab).",
-    backHome: "Back to Duetoo home",
+      "Request an invite to the duetoo 14-day closed beta for macOS and Android tablets (Huawei MatePad, Galaxy Tab, Xiaomi Pad, Lenovo Tab).",
+    backHome: "Back to duetoo home",
     eyebrow: "Closed Beta",
-    title: "Join the Duetoo 14-day beta",
+    title: "Join the duetoo 14-day beta",
     subtitle: `There is no public download yet. Request an invite for macOS ${versions.macos.minVersion}+ and Android ${versions.android.minVersion}+ (${demoDeviceName} and other Android tablets).`,
     availabilityNotice:
       "Closed beta notice: Builds are shared only with invited testers via email. No public download links are active.",
@@ -469,23 +497,23 @@ export const enDictionary: SiteDictionary = {
     joinSubmitLabel: "Join the beta",
   },
   guidesPage: {
-    seoTitle: "Setup Guides · Duetoo",
+    seoTitle: "Setup Guides · duetoo",
     seoDescription:
-      "Concise setup guides for installing Duetoo and pairing your Mac with an Android tablet over USB-C or local Wi-Fi.",
+      "Concise setup guides for installing duetoo and pairing your Mac with an Android tablet over USB-C or local Wi-Fi.",
     backHome: "Back to home",
     eyebrow: "Guides",
     title: "Setup guides",
-    subtitle: "Short, practical walkthroughs for installing and pairing Duetoo.",
+    subtitle: "Short, practical walkthroughs for installing and pairing duetoo.",
     guides: [
       {
         slug: "install-duetoo",
         badge: "Guide 01",
-        title: "Install Duetoo on macOS & Android",
+        title: "Install duetoo on macOS & Android",
         summary: "Prerequisites, macOS permissions, and non-GMS Huawei MatePad installation.",
         steps: [
           `macOS host: Requires macOS ${versions.macos.minVersion}+ (Apple Silicon or Intel). Move Duetoo.app to /Applications.`,
-          "Grant Screen Recording and Accessibility permissions in System Settings → Privacy & Security, then restart Duetoo.",
-          `Android companion: Requires Android ${versions.android.minVersion}+ (API ${versions.android.minSdk}+). Direct APK works on ${demoDeviceName} without Google Play Services.`,
+          "Grant Screen Recording and Accessibility permissions in System Settings → Privacy & Security, then restart duetoo.",
+          `Android companion: Requires Android ${versions.android.minVersion}+. Direct APK works on ${demoDeviceName} without Google Play Services.`,
         ],
       },
       {
@@ -496,7 +524,7 @@ export const enDictionary: SiteDictionary = {
         steps: [
           "Enable Developer Options and USB Debugging on your Android tablet.",
           "Plug in a USB-C data cable between your Mac and tablet, then tap Allow on the USB debugging prompt.",
-          "Open Duetoo on both devices and select the USB cable connection option to establish the local tunnel.",
+          "Open duetoo on both devices and select the USB cable connection option to establish the local tunnel.",
         ],
       },
       {
@@ -506,7 +534,7 @@ export const enDictionary: SiteDictionary = {
         summary: "Connect wirelessly on the same 5 GHz Wi-Fi network using QR or 6-digit PIN.",
         steps: [
           "Keep both your Mac and Android tablet connected to the same local Wi-Fi network (5 GHz recommended).",
-          "Open Duetoo on your Mac and open the pairing window to display the QR code and 6-digit PIN.",
+          "Open duetoo on your Mac and open the pairing window to display the QR code and 6-digit PIN.",
           "Scan the QR code from the Android app (or enter the PIN) to trust the device locally.",
         ],
       },
@@ -514,46 +542,48 @@ export const enDictionary: SiteDictionary = {
     betaCta: "Join the beta to test these steps",
   },
   privacyPage: {
-    seoTitle: "Privacy Policy (Draft) · Duetoo",
-    seoDescription: "Draft privacy policy for the Duetoo website and local desktop/tablet app.",
+    seoTitle: "Privacy Policy (Draft) · duetoo",
+    seoDescription: "Draft privacy policy for the duetoo website and local desktop/tablet app.",
     backHome: "Back to home",
-    draftNotice: "Draft — TODO: Have reviewed and finalize legal entity, jurisdiction, and contact email before public launch.",
+    draftNotice:
+      "Draft — legal entity, jurisdiction, and contact email will be finalized before public launch.",
     title: "Privacy Policy",
     lastUpdated: "Draft · Last updated December 2026",
     sections: [
       {
         heading: "1. Who we are",
-        body: "TODO: Insert legal entity or individual operator name, mailing address/country, and official privacy contact email.",
+        body: "Operator details (legal entity or individual, mailing address/country, and privacy contact email) will be published before general availability.",
       },
       {
         heading: "2. Local-first screen & file data",
-        body: "Duetoo streams display video, input events, and transferred files directly between your paired Mac and Android device over your local Wi-Fi network or USB-C cable. Screen content and transferred files are not routed through Duetoo servers.",
+        body: "duetoo streams display video, input events, and transferred files directly between your paired Mac and Android device over your local Wi-Fi network or USB-C cable. Screen content and transferred files are not routed through duetoo servers.",
       },
       {
         heading: "3. Website forms (Beta, Waitlist, Roadmap Vote)",
-        body: "When you submit your email and tablet model on this site, we store that information solely to send closed beta invites, launch notifications, or respond to your roadmap vote. TODO: Specify exact storage/webhook provider and retention period.",
+        body: "When you submit your email and tablet model on this site, we store that information solely to send closed beta invites, launch notifications, or respond to your roadmap vote. Storage provider and retention details will be specified before public launch.",
       },
       {
         heading: "4. Contact & deletion requests",
-        body: "TODO: Replace with your real support email so users can request export or deletion of their waitlist/beta email at any time.",
+        body: "A support email for export or deletion requests will be published when available. Until then, use the contact channels listed on the site when configured.",
       },
     ],
   },
   termsPage: {
-    seoTitle: "Terms of Service (Draft) · Duetoo",
-    seoDescription: "Draft terms of service for the Duetoo closed beta and software licenses.",
+    seoTitle: "Terms of Service (Draft) · duetoo",
+    seoDescription: "Draft terms of service for the duetoo closed beta and software licenses.",
     backHome: "Back to home",
-    draftNotice: "Draft — TODO: Have reviewed and finalize legal entity, governing law, and contact email before public launch.",
+    draftNotice:
+      "Draft — legal entity, governing law, and contact email will be finalized before public launch.",
     title: "Terms of Service",
     lastUpdated: "Draft · Last updated December 2026",
     sections: [
       {
         heading: "1. Operator & acceptance",
-        body: "TODO: Insert legal entity or individual operator name and governing jurisdiction. By joining the beta or purchasing a license, you agree to these draft terms.",
+        body: "By joining the beta or purchasing a license, you agree to these draft terms. Operator name and governing jurisdiction will be published before general availability.",
       },
       {
         heading: "2. Closed beta software",
-        body: "Duetoo is currently offered in a closed beta. Features labeled Beta (such as Shared Keyboard & Mouse and Shared Clipboard) may change or have known limitations while under active development.",
+        body: "duetoo is currently offered in a closed beta. Features labeled as in testing (such as Shared Keyboard & Mouse and Shared Clipboard) may change or have known limitations while under active development.",
       },
       {
         heading: "3. License terms (buy once + optional updates)",
@@ -561,20 +591,20 @@ export const enDictionary: SiteDictionary = {
       },
       {
         heading: "4. Refunds & contact",
-        body: `Eligible purchases include a ${pricing.refundWindowDays}-day compatibility refund window. TODO: Add final billing processor details and official support email.`,
+        body: `Eligible purchases include a ${pricing.refundWindowDays}-day compatibility refund window. Final billing processor details and official support email will be published before public launch.`,
       },
     ],
   },
   footer: {
-    tagline: "One desk. Two screens. Local macOS & Android display bridge.",
+    tagline: "One desk. Two screens. Local Mac & Android display bridge.",
     guidesLabel: "Guides",
     betaLabel: "Join the beta",
     privacyLabel: "Privacy",
     termsLabel: "Terms",
     supportEmailLabel: "Support",
-    supportTodoLabel: "Support (TODO: email)",
+    supportTodoLabel: "Support",
     whatsappLabel: "WhatsApp",
-    copyright: `© ${new Date().getFullYear()} Duetoo.`,
+    copyright: `© ${new Date().getFullYear()} duetoo.`,
     localPrivacyNote: "Local encrypted pairing · No cloud accounts.",
   },
 };

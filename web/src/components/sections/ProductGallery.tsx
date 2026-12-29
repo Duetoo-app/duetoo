@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useState } from "react";
+import { contentFlags } from "@/config/theme";
 import { siteConfig } from "@/config/site";
 import type { SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
@@ -17,12 +18,11 @@ const SHOT_SRC_MAP = {
   filedrop: siteConfig.media.shotFileDrop,
 } as const;
 
-/**
- * Replaces the earlier simulated HTML desk mockup with actual macOS Control Center
- * captures (`mac-devices`, `mac-displays`, `mac-filedrop`) in WebP via `next/image`.
- */
 export function ProductGallery({ dict }: ProductGalleryProps) {
-  const [activeId, setActiveId] = useState<"devices" | "displays" | "filedrop">("displays");
+  // Default to connected Devices view (not Waiting / Displays-first)
+  const [activeId, setActiveId] = useState<"devices" | "displays" | "filedrop">(
+    "devices"
+  );
   const activeItem =
     dict.gallery.items.find((item) => item.id === activeId) ?? dict.gallery.items[0];
 
@@ -45,10 +45,10 @@ export function ProductGallery({ dict }: ProductGalleryProps) {
                 onClick={() => setActiveId(item.id)}
                 aria-pressed={selected}
                 className={cn(
-                  "rounded-xl px-4 py-2 text-xs sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]",
+                  "rounded-full px-4 py-2 text-body-min sm:text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cta",
                   selected
-                    ? "bg-[#E7A15A] text-[#101114] font-semibold"
-                    : "border border-[#F4F1EA]/12 bg-[#1A1B1F] text-[#A7A6A3] hover:text-[#F4F1EA]"
+                    ? "bg-cta text-cta-text font-semibold"
+                    : "border border-cream/15 bg-surface text-muted hover:text-cream"
                 )}
               >
                 {item.label}
@@ -57,8 +57,8 @@ export function ProductGallery({ dict }: ProductGalleryProps) {
           })}
         </div>
 
-        <div className="mt-6 overflow-hidden rounded-3xl border border-[#F4F1EA]/[0.09] bg-[#1A1B1F] p-2.5 sm:p-4 shadow-card">
-          <div className="relative aspect-[1215/798] w-full overflow-hidden rounded-2xl bg-[#101114]">
+        <div className="mt-6 overflow-hidden rounded-3xl border border-cream/10 bg-elevated p-2.5 sm:p-4 shadow-card">
+          <div className="relative aspect-[1215/798] w-full overflow-hidden rounded-2xl bg-bg">
             <Image
               key={activeItem.id}
               src={SHOT_SRC_MAP[activeItem.id]}
@@ -66,15 +66,17 @@ export function ProductGallery({ dict }: ProductGalleryProps) {
               width={1215}
               height={798}
               sizes="(max-width: 768px) 100vw, 1088px"
-              className="h-full w-full object-contain bg-[#101114]"
+              className="h-full w-full object-contain bg-bg"
             />
           </div>
           <div className="mt-3 flex flex-col justify-between gap-2 px-1.5 sm:flex-row sm:items-center">
-            <p className="text-xs sm:text-sm text-[#A7A6A3]">{activeItem.caption}</p>
-            {/* TODO: Replace with a real short screen recording showing drag-to-tablet flow */}
-            <span className="text-[11px] text-[#9A9AA1]">
-              {dict.gallery.recordingTodoLabel}
-            </span>
+            <p className="text-body-min sm:text-sm text-muted">{activeItem.caption}</p>
+            {contentFlags.showGalleryRecordingTodo &&
+              dict.gallery.recordingTodoLabel && (
+                <span className="text-body-min text-muted">
+                  {dict.gallery.recordingTodoLabel}
+                </span>
+              )}
           </div>
         </div>
       </div>

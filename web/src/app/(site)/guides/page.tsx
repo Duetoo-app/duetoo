@@ -44,7 +44,7 @@ export default async function GuidesIndexPage({ searchParams }: GuidesRouteProps
       dir={dir}
       lang={locale}
       className={cn(
-        "min-h-screen bg-[#101114] text-[#F4F1EA] flex flex-col justify-between",
+        "min-h-screen bg-bg text-cream flex flex-col justify-between",
         rtl ? "font-arabic" : "font-sans"
       )}
     >
@@ -54,20 +54,20 @@ export default async function GuidesIndexPage({ searchParams }: GuidesRouteProps
         <main className="mx-auto max-w-5xl px-4 py-12 sm:px-6 sm:py-16">
           <Link
             href={`/${locale}`}
-            className="inline-flex items-center gap-2 text-xs font-medium text-[#A7A6A3] hover:text-[#F4F1EA]"
+            className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-cream"
           >
             <BackArrow className="h-3.5 w-3.5" />
             <span>{dict.guidesPage.backHome}</span>
           </Link>
 
           <div className="mt-6">
-            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#E7A15A]">
+            <p className="text-xs font-semibold uppercase tracking-[0.14em] text-cta">
               {dict.guidesPage.eyebrow}
             </p>
-            <h1 className="mt-2 text-balance text-3xl font-semibold tracking-tight text-[#F4F1EA] sm:text-4xl">
+            <h1 className="mt-2 text-balance text-3xl font-semibold tracking-tight text-cream sm:text-4xl">
               {dict.guidesPage.title}
             </h1>
-            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#A7A6A3] sm:text-base">
+            <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted sm:text-base">
               {dict.guidesPage.subtitle}
             </p>
           </div>
@@ -77,21 +77,21 @@ export default async function GuidesIndexPage({ searchParams }: GuidesRouteProps
               <article
                 key={guide.slug}
                 id={guide.slug}
-                className="rounded-3xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-6 sm:p-8"
+                className="rounded-3xl border border-cream/10 bg-surface p-6 sm:p-8"
               >
-                <span className="font-mono text-xs font-semibold text-[#E7A15A]">
+                <span className="font-mono text-xs font-semibold text-cta">
                   {guide.badge}
                 </span>
-                <h2 className="mt-2 text-xl font-semibold text-[#F4F1EA]">
+                <h2 className="mt-2 text-xl font-semibold text-cream">
                   {guide.title}
                 </h2>
-                <p className="mt-2 text-sm text-[#A7A6A3]">{guide.summary}</p>
-                <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-[#F4F1EA]/90">
+                <p className="mt-2 text-sm text-muted">{guide.summary}</p>
+                <ol className="mt-4 space-y-2.5 text-sm leading-relaxed text-cream/90">
                   {guide.steps.map((step, i) => (
                     <li key={step} className="flex items-start gap-3">
                       <span
                         dir="ltr"
-                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#E7A15A]/20 font-mono text-[11px] font-bold text-[#E7A15A]"
+                        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-cta/20 font-mono text-body-min font-bold text-cta"
                       >
                         {i + 1}
                       </span>

@@ -44,7 +44,7 @@ export default async function PrivacyPage({ searchParams }: LegalRouteProps) {
       dir={dir}
       lang={locale}
       className={cn(
-        "min-h-screen bg-[#101114] text-[#F4F1EA] flex flex-col justify-between",
+        "min-h-screen bg-bg text-cream flex flex-col justify-between",
         rtl ? "font-arabic" : "font-sans"
       )}
     >
@@ -54,31 +54,31 @@ export default async function PrivacyPage({ searchParams }: LegalRouteProps) {
         <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
           <Link
             href={`/${locale}`}
-            className="inline-flex items-center gap-2 text-xs font-medium text-[#A7A6A3] hover:text-[#F4F1EA]"
+            className="inline-flex items-center gap-2 text-xs font-medium text-muted hover:text-cream"
           >
             <BackArrow className="h-3.5 w-3.5" />
             <span>{page.backHome}</span>
           </Link>
 
-          <div className="mt-6 rounded-2xl border border-[#E7A15A]/35 bg-[#E7A15A]/10 px-4 py-3 text-xs leading-relaxed text-[#F4F1EA]">
+          <div className="mt-6 rounded-2xl border border-cta/35 bg-cta/10 px-4 py-3 text-xs leading-relaxed text-cream">
             {page.draftNotice}
           </div>
 
-          <h1 className="mt-6 text-3xl font-semibold tracking-tight text-[#F4F1EA]">
+          <h1 className="mt-6 text-3xl font-semibold tracking-tight text-cream">
             {page.title}
           </h1>
-          <p className="mt-2 text-xs text-[#9A9AA1]">{page.lastUpdated}</p>
+          <p className="mt-2 text-xs text-muted">{page.lastUpdated}</p>
 
           <div className="mt-8 space-y-6">
             {page.sections.map((section) => (
               <section
                 key={section.heading}
-                className="rounded-2xl border border-[#F4F1EA]/[0.08] bg-[#1A1B1F] p-6"
+                className="rounded-2xl border border-cream/10 bg-surface p-6"
               >
-                <h2 className="text-base font-semibold text-[#F4F1EA]">
+                <h2 className="text-base font-semibold text-cream">
                   {section.heading}
                 </h2>
-                <p className="mt-2 text-sm leading-relaxed text-[#A7A6A3]">
+                <p className="mt-2 text-sm leading-relaxed text-muted">
                   {section.body}
                 </p>
               </section>
