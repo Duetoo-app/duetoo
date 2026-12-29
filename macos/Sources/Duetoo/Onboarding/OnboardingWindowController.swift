@@ -46,12 +46,19 @@ final class OnboardingViewModel: ObservableObject {
     }
 
     private func pollTick() {
-        refreshPermissionsNow()
-        refreshPairedDeviceStatus()
+        switch model.step {
+        case .permissions:
+            refreshPermissionsNow()
+        case .pairing:
+            refreshPairedDeviceStatus()
+        default:
+            break
+        }
     }
 
     func refreshPermissionsNow() {
         let snapshot = Self.currentPermissionSnapshot()
+        guard snapshot != model.permissions else { return }
         withAnimation(.easeInOut(duration: 0.25)) {
             _ = model.updatePermissions(snapshot)
         }
@@ -129,7 +136,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         window.title = "Welcome to Duetoo"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(
             srgbRed: 16.0 / 255.0,

@@ -68,6 +68,7 @@ struct OnboardingPairingStep: View {
                             RoundedRectangle(cornerRadius: 9)
                                 .fill(selected ? BrandTheme.copper : Color.clear)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
             }
@@ -116,14 +117,17 @@ struct OnboardingPairingStep: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
 
-                Button("Start Pairing (QR / Code)") {
+                Button {
                     onOpenPairingPanel()
+                } label: {
+                    Text("Start Pairing (QR / Code)")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(BrandTheme.onCopper)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 9)
+                        .background(Capsule().fill(BrandTheme.warmCopperGradient))
+                        .contentShape(Capsule())
                 }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(BrandTheme.onCopper)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(Capsule().fill(BrandTheme.warmCopperGradient))
                 .buttonStyle(.plain)
             }
         }
