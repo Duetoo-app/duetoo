@@ -33,7 +33,7 @@ struct OnboardingView: View {
 
     private var ambientBackground: some View {
         ZStack {
-            BrandTheme.ink.ignoresSafeArea()
+            BrandTheme.ink
             RadialGradient(
                 colors: [
                     BrandTheme.copper.opacity(0.14),
@@ -44,7 +44,6 @@ struct OnboardingView: View {
                 startRadius: 20,
                 endRadius: 460
             )
-            .ignoresSafeArea()
 
             VStack {
                 Spacer()
@@ -52,8 +51,9 @@ struct OnboardingView: View {
                     .stroke(BrandTheme.copper.opacity(0.12), lineWidth: 1.2)
                     .frame(height: 64)
             }
-            .ignoresSafeArea()
         }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
     private var topBrandBar: some View {
@@ -122,40 +122,43 @@ struct OnboardingView: View {
     private var leftFooterAction: some View {
         switch viewModel.model.step {
         case .welcome:
-            Button("Skip setup") {
+            footerSecondaryButton("Skip setup") {
                 viewModel.dismissForLater()
             }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(BrandTheme.muted)
-            .buttonStyle(.plain)
         case .permissions:
-            Button("Set up later") {
+            footerSecondaryButton("Set up later") {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.skipPermissions()
                 }
             }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(BrandTheme.muted)
-            .buttonStyle(.plain)
         case .pairing:
-            Button("Skip for now") {
+            footerSecondaryButton("Skip for now") {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.skipPairing()
                 }
             }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(BrandTheme.muted)
-            .buttonStyle(.plain)
         case .superpowers, .ready:
-            Button("Back") {
+            footerSecondaryButton("Back") {
                 withAnimation(.easeInOut(duration: 0.25)) {
                     viewModel.model.goBack()
                 }
             }
-            .font(.system(size: 13, weight: .medium))
-            .foregroundStyle(BrandTheme.muted)
-            .buttonStyle(.plain)
         }
+    }
+
+    private func footerSecondaryButton(
+        _ title: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(BrandTheme.muted)
+                .padding(.vertical, 8)
+                .padding(.horizontal, 10)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var progressDots: some View {
@@ -225,11 +228,12 @@ struct OnboardingView: View {
             Text(title)
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(BrandTheme.onCopper)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 9)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
                 .background(
                     Capsule().fill(BrandTheme.warmCopperGradient)
                 )
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }

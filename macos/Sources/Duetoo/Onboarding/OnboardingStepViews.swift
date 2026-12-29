@@ -4,8 +4,6 @@ import SwiftUI
 // MARK: - Step 1: Welcome
 
 struct OnboardingWelcomeStep: View {
-    @State private var pulse = false
-
     var body: some View {
         HStack(spacing: 42) {
             VStack(alignment: .leading, spacing: 16) {
@@ -43,11 +41,6 @@ struct OnboardingWelcomeStep: View {
 
             welcomeDualDeviceVisual
                 .frame(width: 310, height: 240)
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
-                pulse = true
-            }
         }
     }
 
@@ -92,8 +85,6 @@ struct OnboardingWelcomeStep: View {
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(BrandTheme.copper)
-                    .scaleEffect(pulse ? 1.15 : 0.92)
-                    .opacity(pulse ? 1.0 : 0.65)
 
                 VStack(spacing: 6) {
                     RoundedRectangle(cornerRadius: 10)
@@ -220,14 +211,17 @@ struct OnboardingPermissionsStep: View {
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(BrandTheme.emerald)
             } else {
-                Button("Open System Settings") {
+                Button {
                     onOpenSettings(kind)
+                } label: {
+                    Text("Open System Settings")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(BrandTheme.ink)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule().fill(BrandTheme.cream))
+                        .contentShape(Capsule())
                 }
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(BrandTheme.ink)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(BrandTheme.cream))
                 .buttonStyle(.plain)
             }
         }
