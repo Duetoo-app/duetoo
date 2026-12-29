@@ -35,3 +35,10 @@ brand/derived/*-tmp*.png
 
 # Local CI scratch
 **/.build-warnings/
+
+# Windows
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+windows/**/*.user
+windows/.vs/

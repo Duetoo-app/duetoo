@@ -52,4 +52,20 @@ final class AdbReversePlannerTests: XCTestCase {
         let cmds = AdbReversePlanner.reverseCommands(port: 7100, serials: [])
         XCTAssertEqual(cmds, [["reverse", "tcp:7100", "tcp:7100"]])
     }
+
+    func test_clipboardBackgroundGrantArguments() {
+        XCTAssertEqual(
+            AdbReversePlanner.clipboardBackgroundGrantArguments(serial: "6034df18"),
+            [
+                "-s",
+                "6034df18",
+                "shell",
+                "appops",
+                "set",
+                "com.dutoo.dutoo",
+                "READ_CLIPBOARD_IN_BACKGROUND",
+                "allow"
+            ]
+        )
+    }
 }

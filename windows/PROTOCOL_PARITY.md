@@ -6,7 +6,7 @@ Every Windows 11 host implementation MUST pass 100% byte-for-byte round-trip ver
 
 - **TCP port:** `7100` (binds all interfaces; USB cable works identically via `adb reverse tcp:7100 tcp:7100`).
 - **mDNS service:** `_duetoo._tcp.` with TXT keys `dn` (host display name), `id` (host ID hex), `v` (protocol version).
-- **Handshake:** `HELLO v3` (`magic = "DUET"`, `version = 3`) + `HACK` / `HREJ` + X25519 ephemeral key exchange + 6-digit SAS / QR pairing + `ChaCha20-Poly1305` sealed frames (Spec 015).
+- **Handshake:** `HELLO v3` (`magic = "DUET"`, `version = 3`) + `HACK` / `HREJ` + P-256 ephemeral ECDH key exchange + 6-digit SAS / QR pairing + `ChaCha20-Poly1305` sealed frames (Spec 015).
 - **Permission Gate (Spec 012 & Spec 028 D3=A):** When a trusted device is set to `View only` (`DevicePermission = 0`), the host MUST drop all inbound `TouchEvent` and `0x0034 PEN_STYLUS` (`PEN_EVENT`) messages and release any active synthetic pointer/pen contact immediately.
 
 ## 2. Spec 029 Control Capabilities Parity Table

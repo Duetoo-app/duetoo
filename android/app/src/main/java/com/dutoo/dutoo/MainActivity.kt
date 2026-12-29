@@ -295,8 +295,16 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         webcamPrompter.attach()
         refreshSavedHosts()
+        ClipboardFocusBridge.startBackgroundListener(this)
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         promptNotificationAccessIfNeeded()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            ClipboardFocusBridge.onFocusGained(this)
+        }
     }
 
     private var notificationAccessPrompted = false
