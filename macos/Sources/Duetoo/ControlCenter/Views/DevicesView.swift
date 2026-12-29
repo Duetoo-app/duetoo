@@ -295,18 +295,18 @@ private extension DevicesView {
     func overflowPopoverContent(for row: DeviceRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if row.status == .connected {
-                popoverButton("Use as Webcam", icon: "video.fill") {
+                popoverButton(copy.useAsWebcamMenu, icon: "video.fill") {
                     store.requestWebcam(for: row.deviceId)
                 }
-                popoverButton("Request Notification Access", icon: "bell.badge") {
+                popoverButton(copy.requestNotificationsMenu, icon: "bell.badge") {
                     store.triggerQuickAction(.notifications, for: row.deviceId)
                 }
                 Divider()
             }
             popoverButton(
                 row.permission == .control
-                    ? "Switch to View Only"
-                    : "Allow Touch & Input Control",
+                    ? copy.switchToViewOnlyMenu
+                    : copy.allowTouchControlMenu,
                 icon: row.permission == .control ? "eye" : "hand.tap"
             ) {
                 let next: DeviceRowAction = row.permission == .control
@@ -314,22 +314,23 @@ private extension DevicesView {
                     : .setControl
                 performDeferred(next, for: row.deviceId)
             }
-            popoverButton("Show Pairing QR Code", icon: "qrcode") {
+            popoverButton(copy.showPairingQrMenu, icon: "qrcode") {
                 store.showQRCode()
             }
             if row.status == .connected {
                 Divider()
-                popoverButton("Disconnect", icon: "wifi.slash") {
+                popoverButton(copy.disconnectMenu, icon: "wifi.slash") {
                     performDeferred(.disconnect, for: row.deviceId)
                 }
             }
             Divider()
-            popoverButton("Forget Device", icon: "trash", destructive: true) {
+            popoverButton(copy.forgetDeviceMenu, icon: "trash", destructive: true) {
                 performDeferred(.forget, for: row.deviceId)
             }
         }
         .padding(8)
         .frame(width: 220)
+        .environment(\.layoutDirection, languageStore.layoutDirection)
     }
 
     func popoverButton(
@@ -368,7 +369,7 @@ private extension DevicesView {
 
     private func otherPairedDevicesSection(_ others: [DeviceRow]) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Other Paired Devices")
+            Text(copy.otherPairedDevicesHeader)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(BrandTheme.muted)
 
@@ -398,7 +399,7 @@ private extension DevicesView {
                 Text(
                     isConnected
                         ? "Connected · \(ControlCenterPresenter.shortTransportLabel(row.transport))"
-                        : "Ready to connect · Tap to wake"
+                        : copy.readyToConnectSubtitle
                 )
                 .font(.system(size: 12))
                 .foregroundStyle(BrandTheme.muted)
@@ -430,7 +431,7 @@ private extension DevicesView {
             HStack(spacing: 6) {
                 Image(systemName: isConnected ? "checkmark.circle" : "wifi")
                     .font(.system(size: 11.5, weight: .medium))
-                Text(isConnected ? "Inspect" : "Connect")
+                Text(isConnected ? copy.inspectButton : copy.connectButton)
                     .font(.system(size: 12, weight: .medium))
             }
             .foregroundStyle(BrandTheme.cream)
@@ -456,14 +457,11 @@ private extension DevicesView {
                 .font(.system(size: 30, weight: .light))
                 .foregroundStyle(BrandTheme.copperGradient)
 
-            Text("No paired devices yet")
+            Text(copy.noPairedDevicesTitle)
                 .font(.system(size: 15.5, weight: .semibold))
                 .foregroundStyle(BrandTheme.cream)
 
-            Text(
-                "Connect your Android tablet or phone over USB-C or Wi-Fi "
-                    + "and click + Pair Device to link it with your Mac."
-            )
+            Text(copy.noPairedDevicesBody)
             .font(.system(size: 12.5))
             .foregroundStyle(BrandTheme.muted)
             .multilineTextAlignment(.center)
@@ -472,7 +470,7 @@ private extension DevicesView {
             Button {
                 store.showQRCode()
             } label: {
-                Label("Show QR Code", systemImage: "qrcode")
+                Label(copy.showQrCodeButton, systemImage: "qrcode")
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(BrandTheme.cream)
                     .padding(.horizontal, 13)
