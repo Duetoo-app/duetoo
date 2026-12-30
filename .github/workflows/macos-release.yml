@@ -1,0 +1,71 @@
+name: macOS Release DMG
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: false
+        default: "v1.0.0-beta"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release-dmg:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Import Apple Developer ID certificate (when configured)
+        if: ${{ secrets.MACOS_CERT_P12_B64 != '' }}
+        env:
+          CERT_P12_B64: ${{ secrets.MACOS_CERT_P12_B64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          security create-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" build.keychain
+          echo "$CERT_P12_B64" | base64 --decode > /tmp/cert.p12
+          security import /tmp/cert.p12 -k build.keychain -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" build.keychain
+          rm -f /tmp/cert.p12
+
+      - name: Build Duetoo.app (Release)
+        env:
+          DUETOO_SKIP_INSTALL: "1"
+          DUETOO_BUNDLE_DIR: ${{ runner.temp }}/duetoo-bundle
+          DUETOO_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          DUETOO_HARDENED_RUNTIME: ${{ secrets.MACOS_SIGN_IDENTITY != '' && '1' || '0' }}
+        run: ./scripts/build-mac-app.sh
+
+      - name: Package branded Duetoo.dmg (and notarize when configured)
+        env:
+          DUETOO_DMG_HEADLESS: "1"
+          DUETOO_SIGN_IDENTITY: ${{ secrets.MACOS_SIGN_IDENTITY }}
+          DUETOO_NOTARIZE: ${{ secrets.APPLE_ID != '' && '1' || '0' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          ./scripts/build-mac-dmg.sh \
+            --app "${{ runner.temp }}/duetoo-bundle/Duetoo.app" \
+            --out "${{ runner.temp }}/Duetoo.dmg"
+
+      - name: Upload Duetoo.dmg artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Duetoo-macOS-DMG
+          path: ${{ runner.temp }}/Duetoo.dmg
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ runner.temp }}/Duetoo.dmg
+          generate_release_notes: true

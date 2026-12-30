@@ -72,14 +72,25 @@ package_duetoo_app() {
   fi
 
   local sign_identity="${DUETOO_SIGN_IDENTITY:-Apple Development: mostafa.aboheaba.dev@gmail.com (7ZVVQ2N3YG)}"
+  local entitlements="$repo_root/macos/Duetoo.entitlements"
   if [ "${DUETOO_SKIP_SIGN:-0}" = "1" ]; then
     echo "🔏 Code signing skipped (DUETOO_SKIP_SIGN=1)"
   elif ! command -v codesign >/dev/null 2>&1; then
     echo "🔏 codesign not available; leaving unsigned"
   elif security find-identity -v -p codesigning 2>/dev/null \
     | grep -F "$sign_identity" >/dev/null; then
-    echo "🔏 Code signing..."
-    codesign --force --deep --sign "$sign_identity" "$app_bundle"
+    echo "🔏 Code signing with $sign_identity..."
+    if [[ "$sign_identity" == *"Developer ID Application"* ]] || [ "${DUETOO_HARDENED_RUNTIME:-0}" = "1" ]; then
+      if [ -f "$entitlements" ]; then
+        codesign --force --deep --options runtime --timestamp \
+          --entitlements "$entitlements" --sign "$sign_identity" "$app_bundle"
+      else
+        codesign --force --deep --options runtime --timestamp \
+          --sign "$sign_identity" "$app_bundle"
+      fi
+    else
+      codesign --force --deep --sign "$sign_identity" "$app_bundle"
+    fi
     echo "✅ Verifying signature..."
     codesign -vv "$app_bundle"
   else

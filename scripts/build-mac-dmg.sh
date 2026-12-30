@@ -13,10 +13,11 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP_PATH=""
 OUT_DMG="$REPO_ROOT/dist/Duetoo.dmg"
 VOLUME_NAME="Duetoo"
+NOTARIZE="${DUETOO_NOTARIZE:-0}"
 
 usage() {
   cat <<EOF
-Usage: $0 [--app PATH/TO/Duetoo.app] [--out PATH/TO/Duetoo.dmg] [--volume-name NAME]
+Usage: $0 [--app PATH/TO/Duetoo.app] [--out PATH/TO/Duetoo.dmg] [--volume-name NAME] [--notarize]
 EOF
 }
 
@@ -33,6 +34,10 @@ while [ $# -gt 0 ]; do
     --volume-name)
       VOLUME_NAME="${2:-}"
       shift 2
+      ;;
+    --notarize)
+      NOTARIZE="1"
+      shift 1
       ;;
     -h|--help)
       usage
@@ -129,4 +134,29 @@ rm -f "$OUT_DMG"
 
 echo "🗜️ Compressing final DMG at $OUT_DMG..."
 hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$OUT_DMG" >/dev/null
+
+if [ -n "${DUETOO_SIGN_IDENTITY:-}" ] && command -v codesign >/dev/null 2>&1; then
+  echo "🔏 Signing DMG with $DUETOO_SIGN_IDENTITY..."
+  codesign --force --timestamp --sign "$DUETOO_SIGN_IDENTITY" "$OUT_DMG"
+fi
+
+if [ "$NOTARIZE" = "1" ]; then
+  echo "🛂 Submitting DMG to Apple Notary Service..."
+  if [ -n "${NOTARY_KEYCHAIN_PROFILE:-}" ]; then
+    xcrun notarytool submit "$OUT_DMG" --keychain-profile "$NOTARY_KEYCHAIN_PROFILE" --wait
+  elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
+    xcrun notarytool submit "$OUT_DMG" \
+      --apple-id "$APPLE_ID" \
+      --team-id "$APPLE_TEAM_ID" \
+      --password "$APPLE_APP_PASSWORD" \
+      --wait
+  else
+    echo "ERROR: --notarize requires NOTARY_KEYCHAIN_PROFILE or APPLE_ID+APPLE_TEAM_ID+APPLE_APP_PASSWORD" >&2
+    exit 2
+  fi
+  echo "📎 Stapling notarization ticket..."
+  xcrun stapler staple "$OUT_DMG"
+  xcrun stapler validate "$OUT_DMG"
+fi
+
 echo "✅ Branded DMG ready: $OUT_DMG"
