@@ -254,22 +254,33 @@ class NetworkClient(
                 }
             }
         )
+        fun drainPendingClipboard() {
+            ClipboardFocusBridge.takePending()?.let { pending ->
+                val clipHandler = ClipboardControl.sharedHandler
+                val clipDisp = machine.controlDispatcher
+                if (clipHandler != null && clipDisp != null) {
+                    clipHandler.onFocusRead(
+                        hostId = clipDisp.deviceId,
+                        info = pending.info,
+                        text = pending.text,
+                        nowMs = pending.nowMs,
+                        context = clipDisp
+                    )
+                    writer.writeFrames { machine.sealPendingControl() }
+                }
+            }
+        }
+        ClipboardFocusBridge.onPendingReady = {
+            if (!closed) {
+                kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+                    runCatching { drainPendingClipboard() }
+                }
+            }
+        }
+        try {
         while (!closed) {
             try {
-                ClipboardFocusBridge.takePending()?.let { pending ->
-                    val clipHandler = ClipboardControl.sharedHandler
-                    val clipDisp = machine.controlDispatcher
-                    if (clipHandler != null && clipDisp != null) {
-                        clipHandler.onFocusRead(
-                            hostId = clipDisp.deviceId,
-                            info = pending.info,
-                            text = pending.text,
-                            nowMs = pending.nowMs,
-                            context = clipDisp
-                        )
-                        writer.writeFrames { machine.sealPendingControl() }
-                    }
-                }
+                drainPendingClipboard()
                 val count = inputStream!!.read(chunk)
                 if (count < 0) break
                 linkWatchdog.onByteReceived(clockMs(), isKeepalive = false)
@@ -311,6 +322,9 @@ class NetworkClient(
                 }
                 break
             }
+        }
+        } finally {
+            ClipboardFocusBridge.onPendingReady = null
         }
     }
 

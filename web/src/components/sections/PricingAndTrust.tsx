@@ -47,6 +47,33 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
           subtitle={dict.pricing.subtitle}
         />
 
+        {/* 7-Day Free Trial & 14-Day Closed Beta Banner */}
+        <div className="mt-8 flex flex-col items-start justify-between gap-4 rounded-2xl border border-[#34D399]/35 bg-gradient-to-r from-[#14201C] via-[#17191E] to-[#1D1914] p-5 sm:flex-row sm:items-center sm:p-6">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full bg-[#34D399]/15 px-3 py-0.5 text-xs font-semibold text-[#34D399]">
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {dict.locale === "ar"
+                  ? "ابدأ مجانًا قبل ما تدفع أي حاجة"
+                  : "Try Before You Buy — Zero Risk"}
+              </span>
+            </div>
+            <h3 className="mt-2 text-lg font-bold text-[#F4F1EA] sm:text-xl">
+              {dict.locale === "ar"
+                ? "7 أيام تجربة مجانية كاملة بدون بطاقة · و 14 يومًا لمختبري البيتا"
+                : "7-Day Full Pro Free Trial (No Card) · 14-Day Closed Beta"}
+            </h3>
+            <p className="mt-1 text-xs text-[#A7A6A3] sm:text-sm">
+              {dict.locale === "ar"
+                ? "جرّب الشاشة الممتدة، Reverse Cast، File Drop، والماوس المشترك على أجهزتك الفعلية الأول، وبعدها اشتري مرة واحدة بس."
+                : "Test Extended Display, Reverse Cast, File Drop, and Shared Mouse on your real Mac + Android before buying once."}
+            </p>
+          </div>
+          <CopperButton href={siteConfig.links.macDmgUrl} size="md" className="shrink-0">
+            {dict.locale === "ar" ? "حمّل للماك مجانًا (DMG)" : "Download Free for Mac"}
+          </CopperButton>
+        </div>
+
         {/* Buy-Once + Optional Updates Tier Cards (Standard $29 / Pro $59 -> Founder $19) */}
         <div className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
           {dict.pricing.tiers.map((tier) => {

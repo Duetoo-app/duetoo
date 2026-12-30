@@ -45,6 +45,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var incomingFilePrompt: IncomingFilePromptController?
     private var fileDropPanel: FileDropPanelController?
     private var controlCenterController: ControlCenterWindowController?
+    private var onboardingController: OnboardingWindowController?
     private var keychainNotice: String?
     private var menuRefreshTimer: Timer?
     private var incomingRequestsPaused: Bool {
@@ -67,6 +68,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let trustLogObserver = TrustChangeLogObserver { DuetooLog.log($0) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UserDefaults.standard.set(false, forKey: "NSQuitAlwaysKeepsWindows")
         setupMenuBar()
         virtualDisplayManager = VirtualDisplayManager()
         touchInjector = TouchInjector()
@@ -80,6 +82,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppMainMenuBuilder.install(target: self)
         updateActivationPolicy()
         DuetooLog.log("Duetoo launched, listening on 7100")
+        if isOnboardingRequired {
+            Task { @MainActor [weak self] in
+                self?.openOnboardingGuide(initialStep: .welcome)
+            }
+        }
+    }
+
+    var isOnboardingRequired: Bool {
+        let completed = UserDefaults.standard.bool(
+            forKey: OnboardingPersistencePolicy.completedUserDefaultsKey
+        )
+        return OnboardingPersistencePolicy.shouldShowOnLaunch(completedFlag: completed)
     }
 
     private func observeWindowVisibilityForDock() {
@@ -94,8 +108,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func updateActivationPolicy() {
         let controlCenterVisible = controlCenterController?.window?.isVisible == true
+        let onboardingVisible = onboardingController?.window?.isVisible == true
         let castWindowVisible = CastViewerRegistry.shared.hasVisibleWindows
-        let shouldShowInDock = controlCenterVisible || castWindowVisible
+        let shouldShowInDock = controlCenterVisible || onboardingVisible || castWindowVisible
         let desired: NSApplication.ActivationPolicy = shouldShowInDock ? .regular : .accessory
         if NSApp.activationPolicy() != desired {
             NSApp.setActivationPolicy(desired)
@@ -109,6 +124,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         _ sender: NSApplication,
         hasVisibleWindows flag: Bool
     ) -> Bool {
+        if isOnboardingRequired {
+            Task { @MainActor [weak self] in
+                self?.openOnboardingGuide(initialStep: .welcome)
+            }
+            return true
+        }
         if let castWindow = CastViewerRegistry.shared.primaryVisibleWindow {
             castWindow.makeKeyAndOrderFront(nil)
             return true
@@ -317,6 +338,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @MainActor
     @objc func openControlCenter() {
+        if isOnboardingRequired {
+            openOnboardingGuide(initialStep: .welcome)
+            return
+        }
         if controlCenterController == nil {
             let controller = ControlCenterWindowController(appDelegate: self)
             controller.onVisibilityChanged = { [weak self] in
@@ -325,6 +350,38 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controlCenterController = controller
         }
         controlCenterController?.present()
+    }
+
+    @MainActor
+    func openOnboardingGuide(initialStep: OnboardingStep = .welcome) {
+        closeStraySettingsWindows()
+        if isOnboardingRequired {
+            controlCenterController?.window?.orderOut(nil)
+        }
+        if onboardingController == nil {
+            let controller = OnboardingWindowController(
+                appDelegate: self,
+                initialStep: initialStep
+            )
+            controller.onVisibilityChanged = { [weak self] in
+                self?.updateActivationPolicy()
+            }
+            onboardingController = controller
+        }
+        onboardingController?.present(initialStep: initialStep)
+    }
+
+    /// Closes any empty SwiftUI Settings scene window macOS may surface on launch.
+    @MainActor
+    private func closeStraySettingsWindows() {
+        for window in NSApp.windows {
+            let isOwned = window === onboardingController?.window
+                || window === controlCenterController?.window
+                || CastViewerRegistry.shared.primaryVisibleWindow === window
+            if !isOwned && window.title.localizedCaseInsensitiveContains("Settings") {
+                window.orderOut(nil)
+            }
+        }
     }
 
     var isIncomingRequestsPaused: Bool { incomingRequestsPaused }

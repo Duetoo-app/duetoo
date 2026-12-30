@@ -181,7 +181,9 @@ export const siteConfig = {
     whatsappDigits,
     whatsappUrl: buildWhatsAppUrl(whatsappDigits),
     supportEmail,
-    macDmgUrl: cleanEnvString(process.env.NEXT_PUBLIC_MAC_DMG_URL),
+    macDmgUrl:
+      cleanEnvString(process.env.NEXT_PUBLIC_MAC_DMG_URL) ||
+      "https://github.com/Duetoo-app/duetoo/releases/latest/download/Duetoo.dmg",
     androidApkUrl: cleanEnvString(process.env.NEXT_PUBLIC_ANDROID_APK_URL),
     playBetaUrl: cleanEnvString(process.env.NEXT_PUBLIC_PLAY_BETA_URL),
     demoVideoUrl: cleanEnvString(process.env.NEXT_PUBLIC_DEMO_VIDEO_URL),
