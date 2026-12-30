@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "capabilityId": 48,
+  "keys": {
+    "keyHostToDevice": "90b14399fd6033ef07654a80ddceb43827950943a89df86fe94ef51e1e3acae8",
+    "keyDeviceToHost": "71b34f06aeecdddd996fcfedee19177b7f0d1c694fb32944b22baafffe0fc73d",
+    "nonceSaltHostToDevice": "108e21ee",
+    "nonceSaltDeviceToHost": "337595ee"
+  },
+  "messages": [
+    {
+      "name": "cast-request",
+      "hex": "010c0030000100000001010438096001e01f00",
+      "flags": 12,
+      "capabilityId": 48,
+      "messageType": 1,
+      "streamId": 1,
+      "bodyHex": "010438096001e01f00"
+    },
+    {
+      "name": "cast-accept",
+      "hex": "0108003000020000000101001fa4001e004c4b4007d000",
+      "flags": 8,
+      "capabilityId": 48,
+      "messageType": 2,
+      "streamId": 1,
+      "bodyHex": "01001fa4001e004c4b4007d000"
+    },
+    {
+      "name": "cast-stats-on-cast-stream",
+      "hex": "01000030000a00000001000a0001002800000063",
+      "flags": 0,
+      "capabilityId": 48,
+      "messageType": 10,
+      "streamId": 1,
+      "bodyHex": "000a0001002800000063",
+      "note": "FR-024-34"
+    }
+  ],
+  "sequence": [
+    "cast-request",
+    "cast-accept",
+    "cast-stats-on-cast-stream"
+  ],
+  "end": true
+}

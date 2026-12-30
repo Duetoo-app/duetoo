@@ -38,9 +38,30 @@
     <string>This app needs screen recording permission to capture the virtual display and stream it to your tablet.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Duetoo needs local network access to communicate with your tablet.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Duetoo saves files you receive from your devices in Downloads/Duetoo.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_duetoo._tcp</string>
+    </array>
+    <key>DuetooLicensingAPIURL</key>
+    <string>https://duetoo-licensing.duetoo-app.workers.dev</string>
+    <key>DuetooLicensePublicKeyB64</key>
+    <string>//t9kcfkTvf3y0NgHoozntlC7xf+2DQq1xR5bZyAtxY=</string>
+    <key>DuetooPostHogAPIKey</key>
+    <string>phc_qekpXsSAy8nHXXgUMG5ptKmefm5Wa5kR8eREnyqJxNu2</string>
+    <key>DuetooPostHogHost</key>
+    <string>https://eu.i.posthog.com</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.dutoo.dutoo.auth</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>duetoo</string>
+            </array>
+        </dict>
     </array>
 </dict>
 </plist>

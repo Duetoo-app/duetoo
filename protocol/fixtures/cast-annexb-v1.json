@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "note": "Synthetic Annex-B samples for Spec 024 CI (not device captures).",
+  "samples": [
+    {
+      "name": "avc-key-with-sps-pps",
+      "codec": "avc",
+      "expectParameterSets": true,
+      "annexBBase64": "AAAAAWdCAB4AAAABaM4G4gAAAAFliIQAAQ==",
+      "description": "4-byte start codes: SPS, PPS, IDR"
+    },
+    {
+      "name": "avc-three-byte-start-codes",
+      "codec": "avc",
+      "expectParameterSets": true,
+      "annexBBase64": "AAABZ0IAHgAAAWjOBuIAAAFliAE=",
+      "description": "3-byte start codes: SPS, PPS, IDR"
+    },
+    {
+      "name": "avc-p-frame",
+      "codec": "avc",
+      "expectParameterSets": false,
+      "annexBBase64": "AAAAAUGaAg==",
+      "description": "P-slice only (no parameter sets)"
+    }
+  ]
+}

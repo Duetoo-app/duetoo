@@ -1,0 +1,41 @@
+{
+  "spec": "016",
+  "description": "BitratePlan table fixtures (H.264 bpp × pixels × fps, link clamps)",
+  "cases": [
+    {
+      "name": "sharp_2560x1600_60_usb",
+      "width": 2560,
+      "height": 1600,
+      "fps": 60,
+      "preset": "sharp",
+      "link": "usb",
+      "codec": "avc",
+      "expected_bps": 29491200
+    },
+    {
+      "name": "sharp_2560x1600_60_wifi",
+      "width": 2560,
+      "height": 1600,
+      "fps": 60,
+      "preset": "sharp",
+      "link": "wifi",
+      "codec": "avc",
+      "expected_bps": 20000000
+    },
+    {
+      "name": "energy_1920x1080_30_usb",
+      "width": 1920,
+      "height": 1080,
+      "fps": 30,
+      "preset": "energy",
+      "link": "usb",
+      "codec": "avc",
+      "expected_bps": 8000000
+    }
+  ],
+  "hevc_profile_idc": 128,
+  "decision8": {
+    "min_ssim": 0.92,
+    "min_delta_ssim": 0.03
+  }
+}

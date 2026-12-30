@@ -8,11 +8,19 @@ let products: [Product] = [
 var targets: [Target] = [
     .target(
         name: "DuetooCore",
-        path: "Sources/DuetooCore"
+        path: "Sources/DuetooCore",
+        resources: [
+            .process("Resources")
+        ]
+    ),
+    .target(
+        name: "DuetooCrypto",
+        dependencies: ["DuetooCore"],
+        path: "Sources/DuetooCrypto"
     ),
     .executableTarget(
         name: "Duetoo",
-        dependencies: ["DuetooCore"],
+        dependencies: ["DuetooCore", "DuetooCrypto"],
         path: "Sources/Duetoo",
         resources: [
             .process("Resources")
@@ -20,7 +28,7 @@ var targets: [Target] = [
     ),
     .testTarget(
         name: "DuetooCoreTests",
-        dependencies: ["DuetooCore"],
+        dependencies: ["DuetooCore", "DuetooCrypto"],
         path: "Tests/DuetooCoreTests"
     ),
     .testTarget(
@@ -30,12 +38,15 @@ var targets: [Target] = [
     ),
 ]
 #else
-// Linux: DuetooCore + brand packaging tests only (no AppKit).
+// Linux: DuetooCore + brand packaging tests only (no AppKit / CryptoKit).
 let products: [Product] = []
 var targets: [Target] = [
     .target(
         name: "DuetooCore",
-        path: "Sources/DuetooCore"
+        path: "Sources/DuetooCore",
+        resources: [
+            .process("Resources")
+        ]
     ),
     .testTarget(
         name: "DuetooCoreTests",
@@ -52,6 +63,7 @@ var targets: [Target] = [
 
 let package = Package(
     name: "Duetoo",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],

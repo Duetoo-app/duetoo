@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "capabilityId": 50,
+  "messages": [
+    {
+      "name": "km-state-ready-standard",
+      "hex": "010000320001000000000100",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0100",
+      "expected": {
+        "mode": 1,
+        "reason": 0
+      }
+    },
+    {
+      "name": "km-state-display-active",
+      "hex": "010000320001000000000002",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 1,
+      "streamId": 0,
+      "bodyHex": "0002",
+      "expected": {
+        "mode": 0,
+        "reason": 2
+      }
+    },
+    {
+      "name": "km-enter-right-mid",
+      "hex": "0100003200020000000001800001",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 2,
+      "streamId": 0,
+      "bodyHex": "01800001",
+      "expected": {
+        "edge": 1,
+        "entryNorm": 32768,
+        "cursorVisible": true
+      }
+    },
+    {
+      "name": "km-leave-hotkey",
+      "hex": "0100003200030000000001400001",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 3,
+      "streamId": 0,
+      "bodyHex": "01400001",
+      "expected": {
+        "edge": 1,
+        "exitNorm": 16384,
+        "reason": 1
+      }
+    },
+    {
+      "name": "km-pointer-move",
+      "hex": "0100003200040000000000800040000005fffb000003e8",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "00800040000005fffb000003e8",
+      "expected": {
+        "action": 0,
+        "normX": 32768,
+        "normY": 16384,
+        "deltaX": 5,
+        "deltaY": -5,
+        "timestampMs": 1000
+      }
+    },
+    {
+      "name": "km-pointer-scroll-negative",
+      "hex": "010000320004000000000480004000fff4ffd301020304",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "0480004000fff4ffd301020304",
+      "expected": {
+        "action": 4,
+        "normX": 32768,
+        "normY": 16384,
+        "deltaX": -12,
+        "deltaY": -45,
+        "timestampMs": 16909060
+      }
+    },
+    {
+      "name": "km-pointer-right-click",
+      "hex": "01000032000400000000058000800000000000000007d0",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 4,
+      "streamId": 0,
+      "bodyHex": "058000800000000000000007d0",
+      "expected": {
+        "action": 5,
+        "normX": 32768,
+        "normY": 32768,
+        "deltaX": 0,
+        "deltaY": 0,
+        "timestampMs": 2000
+      }
+    },
+    {
+      "name": "km-key-arabic",
+      "hex": "0100003200050000000002000000000ad985d8b1d8add8a8d8a7",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 5,
+      "streamId": 0,
+      "bodyHex": "02000000000ad985d8b1d8add8a8d8a7",
+      "expected": {
+        "action": 2,
+        "logicalKey": 0,
+        "modifiers": 0,
+        "text": "مرحبا"
+      }
+    },
+    {
+      "name": "km-nav-back",
+      "hex": "0100003200060000000001",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 6,
+      "streamId": 0,
+      "bodyHex": "01",
+      "expected": {
+        "action": 1
+      }
+    },
+    {
+      "name": "km-nav-notifications",
+      "hex": "0100003200060000000004",
+      "flags": 0,
+      "capabilityId": 50,
+      "messageType": 6,
+      "streamId": 0,
+      "bodyHex": "04",
+      "expected": {
+        "action": 4
+      }
+    }
+  ]
+}

@@ -46,7 +46,7 @@ final class TouchPacketTests: XCTestCase {
 
     func testHelloAndATouchInTheSameBuffer() {
         let hello = HelloMessage(
-            version: 1,
+            version: 3,
             widthPx: 1920,
             heightPx: 1200,
             densityDpi: 220,
@@ -54,11 +54,48 @@ final class TouchPacketTests: XCTestCase {
         )
         var bytes = Handshake.encodeHello(hello)
         bytes.append(touch(type: 0, x: 0.5, y: 0.5, pressure: 1))
+        // Legacy InboundSession still ACKs immediately; HostSession is the
+        // gated path. Keep this framing smoke test on version 2 HELLO bytes.
         let session = InboundSession()
         let first = session.receive(bytes)
         XCTAssertEqual([UInt8](first.reply!.prefix(4)), [0x48, 0x41, 0x43, 0x4B])
         XCTAssertEqual(first.touches.count, 1)
         XCTAssertEqual(first.touches[0].x, 0.5, accuracy: 0.0001)
+    }
+
+    func testNegativeScrollDeltaIsKept() {
+        let parsed = TouchPackets.parse(touch(type: 3, x: 0, y: -0.05, pressure: 1))
+        XCTAssertEqual(parsed.events.count, 1)
+        XCTAssertEqual(parsed.events[0].type, .scroll)
+        XCTAssertEqual(parsed.events[0].y, -0.05, accuracy: 0.0001)
+    }
+
+    func testPositiveScrollDeltaIsKept() {
+        let parsed = TouchPackets.parse(touch(type: 3, x: 0.2, y: 0.08, pressure: 1))
+        XCTAssertEqual(parsed.events.count, 1)
+        XCTAssertEqual(parsed.events[0].type, .scroll)
+        XCTAssertEqual(parsed.events[0].y, 0.08, accuracy: 0.0001)
+    }
+
+    func testRightClickAndPinchTypesParse() {
+        var data = touch(type: 4, x: 0.4, y: 0.6, pressure: 1)
+        data.append(touch(type: 5, x: 0.4, y: 0.6, pressure: 1))
+        data.append(touch(type: 6, x: 0.5, y: 0.5, pressure: -0.05))
+        let parsed = TouchPackets.parse(data)
+        XCTAssertEqual(parsed.events.map(\.type), [.rightDown, .rightUp, .pinch])
+        XCTAssertEqual(parsed.events[2].pressure, -0.05, accuracy: 0.0001)
+    }
+
+    func testPinchWithOutOfRangeCentroidIsDropped() {
+        let parsed = TouchPackets.parse(
+            touch(type: 6, x: 1.5, y: 0.5, pressure: 0.1)
+        )
+        XCTAssertTrue(parsed.events.isEmpty)
+    }
+
+    func testUnknownTypeIsDropped() {
+        let parsed = TouchPackets.parse(touch(type: 9, x: 0.1, y: 0.1, pressure: 1))
+        XCTAssertTrue(parsed.events.isEmpty)
     }
 
     private func touch(type: UInt8, x: Float, y: Float, pressure: Float) -> Data {

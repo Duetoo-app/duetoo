@@ -17,6 +17,10 @@ public final class InboundSession {
 
     public init() {}
 
+    /// True after a HELLO was accepted (ACK). Unready sockets never count
+    /// toward "last receiver left" teardown.
+    public var isReady: Bool { streaming }
+
     public func receive(_ data: Data) -> InboundResult {
         buffer.append(data)
         var reply: Data?
@@ -31,7 +35,11 @@ public final class InboundSession {
                     buffer.removeFirst()
                 case .ready(let hello, let consumed):
                     buffer.removeFirst(consumed)
-                    let decision = Handshake.negotiate(hello)
+                    let decision = Handshake.negotiate(
+                        hello,
+                        preset: QualityPreset.current(),
+                        hostSupportsHevc: HostHevcSupport.isAvailable
+                    )
                     reply = Handshake.encodeReply(decision)
                     negotiated = (hello, decision)
                     if case .ack = decision {

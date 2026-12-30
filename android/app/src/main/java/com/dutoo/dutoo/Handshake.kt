@@ -13,6 +13,11 @@ data class HelloMessage(
     val profiles: List<AvcProfile>
 )
 
+/** Spec 016 Phase C — HELLO/HACK profile_idc sentinel for HEVC Main. */
+object StreamCodecIds {
+    const val HEVC_PROFILE_IDC = 0x80
+}
+
 sealed class HandshakeReply {
     data class Config(
         val widthPx: Int,

@@ -5,16 +5,42 @@
     <!-- Permissions -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     
     <!-- Camera for QR code scanning (optional) -->
     <uses-permission android:name="android.permission.CAMERA" />
+
+    <!-- QR scanner is optional — devices without a camera hide Scan QR Code -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
     
     <!-- Keep screen on -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- Package visibility for the launcher-app picker (no QUERY_ALL_PACKAGES). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <!-- Spec 024 reverse cast, Spec 026 shared KM & Spec 027 webcam foreground services -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -48,6 +74,13 @@
             android:name=".SetupActivity"
             android:exported="false"
             android:theme="@style/Theme.Duetoo" />
+
+        <!-- QR Scanner Activity -->
+        <activity
+            android:name=".QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@style/Theme.Duetoo.Fullscreen" />
             
         <!-- Display Activity -->
         <activity
@@ -56,6 +89,48 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.Duetoo.Fullscreen" />
+
+        <!-- Spec 023: notification listener (special access; no FGS / battery-opt). -->
+        <service
+            android:name=".notifications.DuetooNotificationListenerService"
+            android:exported="true"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Spec 024: reverse-cast capture service (tracked adapter) -->
+        <service
+            android:name=".castapp.ScreenCastService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <!-- Spec 026: persistent companion notification while Shared KM is active -->
+        <service
+            android:name=".sharedkm.SharedKmForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Spec 027: Android camera as webcam foreground service -->
+        <service
+            android:name=".webcam.WebcamForegroundService"
+            android:exported="false"
+            android:foregroundServiceType="camera" />
+
+        <!-- Spec 025: Standard Mode remote input service (active only during live reverse cast) -->
+        <service
+            android:name=".castapp.DuetooInputAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_control_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/duetoo_input_accessibility_service" />
+        </service>
     </application>
 
 </manifest>

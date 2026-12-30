@@ -1,0 +1,20 @@
+/* Spec 056 — Duetoo Arabic (ar.lproj) Native Localization Table */
+
+"pairing.title.waiting" = "بانتظار جهاز جديد";
+"pairing.title.default" = "اقتران جهاز";
+"pairing.tab.enter_code" = "إدخال الرمز";
+"pairing.tab.scan_qr" = "مسح كود QR";
+"pairing.enter_code.hint" = "أدخل الرمز المكوّن من 6 أرقام الظاهر على الجهاز";
+
+"telemetry.waiting" = "بانتظار اتصال جهاز";
+"telemetry.connected" = "متصل";
+
+"quick_action.extend_display" = "تمديد الشاشة";
+"quick_action.reverse_cast" = "عرض الأندرويد";
+"quick_action.file_drop" = "نقل الملفات";
+"quick_action.shared_clipboard" = "الحافظة المشتركة";
+"quick_action.notifications" = "الإشعارات";
+
+"settings.section.license" = "الرخصة والتجربة";
+"settings.diagnostics.title" = "مشاركة إحصائيات الاستخدام المجهولة";
+"settings.diagnostics.subtitle" = "يساعدنا على تحسين Duetoo عبر PostHog — بدون أي بيانات شخصية أو محتوى شاشة";

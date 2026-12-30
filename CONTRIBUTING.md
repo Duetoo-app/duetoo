@@ -69,6 +69,8 @@ Please include:
 - Test on real hardware before submitting
 - Document what was tested in PR description
 - Add any new setup steps to README
+- Run the local CI one-liners in `BUILD.md` before opening a PR (`feature/*` → `dev`)
+- PRs to `dev`/`main` must keep gated coverage at or above `ci/coverage-baseline.json` and cover ≥ 90% of new/changed gated lines
 
 ## Areas Needing Help
 

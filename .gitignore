@@ -26,7 +26,22 @@ android/local.properties
 *.so
 *.dylib
 *.dSYM/
+**/__pycache__/
+*.pyc
 
 # brand temp
 brand/derived/*-tmp*.png
 
+
+# Local CI scratch
+**/.build-warnings/
+
+# Windows
+windows/**/bin/
+windows/**/obj/
+windows/artifacts/
+windows/**/*.user
+windows/.vs/
+
+# Cloudflare Worker local dependencies
+backend/licensing/node_modules/
