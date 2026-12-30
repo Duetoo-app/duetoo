@@ -32,6 +32,14 @@ final class AppLanguageStore: ObservableObject {
         language.isRTL ? .rightToLeft : .leftToRight
     }
 
+    var locale: Locale {
+        Locale(identifier: language.rawValue)
+    }
+
+    func t(_ key: String) -> String {
+        L10n.string(key, language: language)
+    }
+
     func toggle() {
         withAnimation(.easeInOut(duration: 0.2)) {
             language = language.toggled

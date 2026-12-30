@@ -8,7 +8,10 @@ let products: [Product] = [
 var targets: [Target] = [
     .target(
         name: "DuetooCore",
-        path: "Sources/DuetooCore"
+        path: "Sources/DuetooCore",
+        resources: [
+            .process("Resources")
+        ]
     ),
     .target(
         name: "DuetooCrypto",
@@ -40,7 +43,10 @@ let products: [Product] = []
 var targets: [Target] = [
     .target(
         name: "DuetooCore",
-        path: "Sources/DuetooCore"
+        path: "Sources/DuetooCore",
+        resources: [
+            .process("Resources")
+        ]
     ),
     .testTarget(
         name: "DuetooCoreTests",
@@ -57,6 +63,7 @@ var targets: [Target] = [
 
 let package = Package(
     name: "Duetoo",
+    defaultLocalization: "en",
     platforms: [
         .macOS(.v14)
     ],

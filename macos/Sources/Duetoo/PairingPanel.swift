@@ -38,6 +38,7 @@ final class PairingPanelViewModel: ObservableObject {
 
 struct PairingPanelView: View {
     @ObservedObject var viewModel: PairingPanelViewModel
+    @ObservedObject private var languageStore = AppLanguageStore.shared
     @FocusState private var codeFocused: Bool
     var onPair: () -> Void
     var onDecline: () -> Void
@@ -65,6 +66,8 @@ struct PairingPanelView: View {
         .padding(20)
         .frame(width: 460)
         .background(BrandTheme.ink)
+        .environment(\.layoutDirection, languageStore.layoutDirection)
+        .environment(\.locale, languageStore.locale)
         .onAppear {
             if viewModel.model.tab == .enterCode {
                 codeFocused = true
@@ -100,8 +103,8 @@ struct PairingPanelView: View {
             Spacer()
             Text(
                 viewModel.openReason == .pairNewDevice
-                    ? "Waiting for new device"
-                    : "Pair a device"
+                    ? languageStore.t("pairing.title.waiting")
+                    : languageStore.t("pairing.title.default")
             )
                 .font(BrandTheme.titleFont())
                 .foregroundStyle(BrandTheme.cream)
@@ -110,8 +113,8 @@ struct PairingPanelView: View {
 
     private var tabBar: some View {
         HStack(spacing: 0) {
-            tabButton("Enter code", tab: .enterCode)
-            tabButton("Scan QR Code", tab: .scanQR)
+            tabButton(languageStore.t("pairing.tab.enter_code"), tab: .enterCode)
+            tabButton(languageStore.t("pairing.tab.scan_qr"), tab: .scanQR)
         }
         .padding(4)
         .background(BrandTheme.inkRaised)
@@ -138,7 +141,7 @@ struct PairingPanelView: View {
     private var enterCodeTab: some View {
         VStack(alignment: .leading, spacing: 10) {
             deviceHeader
-            Text("Enter the 6-digit code shown on it")
+            Text(languageStore.t("pairing.enter_code.hint"))
                 .font(BrandTheme.bodyFont())
                 .foregroundStyle(BrandTheme.muted)
             otpRow

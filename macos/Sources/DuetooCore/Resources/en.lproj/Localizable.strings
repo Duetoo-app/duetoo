@@ -1,0 +1,20 @@
+/* Spec 056 — Duetoo English (en.lproj) Native Localization Table */
+
+"pairing.title.waiting" = "Waiting for new device";
+"pairing.title.default" = "Pair a device";
+"pairing.tab.enter_code" = "Enter code";
+"pairing.tab.scan_qr" = "Scan QR Code";
+"pairing.enter_code.hint" = "Enter the 6-digit code shown on it";
+
+"telemetry.waiting" = "Waiting for device";
+"telemetry.connected" = "Connected";
+
+"quick_action.extend_display" = "Extend Display";
+"quick_action.reverse_cast" = "Reverse Cast";
+"quick_action.file_drop" = "File Drop";
+"quick_action.shared_clipboard" = "Shared Clipboard";
+"quick_action.notifications" = "Notifications";
+
+"settings.section.license" = "License & Trial";
+"settings.diagnostics.title" = "Share anonymous usage diagnostics";
+"settings.diagnostics.subtitle" = "Helps improve Duetoo via PostHog — never collects personal data or screen content";

@@ -50,7 +50,7 @@ package_duetoo_app() {
   cp "$repo_root/macos/Resources/BrandMark@2x.png" \
     "$app_bundle/Contents/Resources/BrandMark@2x.png"
 
-  # SPM resource bundle required by Bundle.module (Duetoo_Duetoo).
+  # SPM resource bundles required by Bundle.module (Duetoo_Duetoo + Duetoo_DuetooCore .lproj).
   if [ -d "$release_dir/Duetoo_Duetoo.bundle" ]; then
     rm -rf "$app_bundle/Contents/Resources/Duetoo_Duetoo.bundle"
     cp -R "$release_dir/Duetoo_Duetoo.bundle" \
@@ -58,6 +58,11 @@ package_duetoo_app() {
   else
     echo "package_duetoo_app: missing $release_dir/Duetoo_Duetoo.bundle" >&2
     return 2
+  fi
+  if [ -d "$release_dir/Duetoo_DuetooCore.bundle" ]; then
+    rm -rf "$app_bundle/Contents/Resources/Duetoo_DuetooCore.bundle"
+    cp -R "$release_dir/Duetoo_DuetooCore.bundle" \
+      "$app_bundle/Contents/Resources/Duetoo_DuetooCore.bundle"
   fi
 
   if command -v iconutil >/dev/null 2>&1 \
