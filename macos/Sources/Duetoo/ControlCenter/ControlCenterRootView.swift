@@ -4,6 +4,7 @@ import SwiftUI
 struct ControlCenterRootView: View {
     @ObservedObject var store: ControlCenterStore
     @ObservedObject private var languageStore = AppLanguageStore.shared
+    @ObservedObject private var licenseStore = TrialLicenseStore.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -21,21 +22,29 @@ struct ControlCenterRootView: View {
             ZStack {
                 BrandTheme.ink
 
-                Group {
-                    switch store.selectedTab {
-                    case .displays:
-                        DisplaysView(store: store)
-                    case .devices:
-                        DevicesView(store: store)
-                    case .fileDrop:
-                        FileDropTabView(store: store)
-                    case .clipboard:
-                        ClipboardView(store: store)
-                    case .settings:
-                        SettingsView(store: store)
+                VStack(spacing: 0) {
+                    if case .expired = licenseStore.runtimeState {
+                        TrialExpiredBanner {
+                            store.selectedTab = .settings
+                        }
                     }
+
+                    Group {
+                        switch store.selectedTab {
+                        case .displays:
+                            DisplaysView(store: store)
+                        case .devices:
+                            DevicesView(store: store)
+                        case .fileDrop:
+                            FileDropTabView(store: store)
+                        case .clipboard:
+                            ClipboardView(store: store)
+                        case .settings:
+                            SettingsView(store: store)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
         }
         .ignoresSafeArea(.all, edges: .top)
