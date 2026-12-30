@@ -1,9 +1,12 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
+import { User } from "lucide-react";
 import type { SiteDictionary } from "@/content/types";
 import { BrandLogo } from "@/components/ui/BrandLogo";
 import { CopperButton } from "@/components/ui/CopperButton";
+import { readStoredSession } from "@/lib/accountSession";
 
 interface NavbarProps {
   dict: SiteDictionary;
@@ -20,6 +23,13 @@ export function Navbar({
 }: NavbarProps) {
   const homeHref = `/${dict.locale}`;
   const anchorPrefix = basePath;
+  const isAr = dict.locale === "ar";
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    const stored = readStoredSession();
+    setSignedInEmail(stored?.user.email ?? null);
+  }, []);
 
   const navItems = [
     { label: dict.nav.demo, href: `${anchorPrefix}#demo` },
@@ -55,6 +65,26 @@ export function Navbar({
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-3">
+          <Link
+            href={signedInEmail ? `/account?lang=${dict.locale}` : `/auth?lang=${dict.locale}`}
+            className={
+              signedInEmail
+                ? "inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#E7A15A]/45 bg-[#E7A15A]/12 px-3 text-xs font-semibold text-[#F0C88C] transition-colors hover:bg-[#E7A15A]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]"
+                : "inline-flex h-9 items-center gap-1.5 rounded-xl border border-[#F4F1EA]/12 bg-[#1A1B1F]/90 px-3 text-xs font-semibold text-[#F4F1EA] transition-colors hover:border-[#E7A15A]/45 hover:bg-[#202227] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E7A15A]"
+            }
+          >
+            <User className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              {signedInEmail
+                ? isAr
+                  ? "حسابي"
+                  : "Account"
+                : isAr
+                  ? "دخول"
+                  : "Sign in"}
+            </span>
+          </Link>
+
           <Link
             href={switchHrefOverride ?? dict.nav.switchLangHref}
             aria-label={`Switch language to ${dict.nav.switchLangLabel}`}
