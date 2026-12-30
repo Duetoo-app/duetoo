@@ -49,6 +49,7 @@ struct ControlCenterRootView: View {
         }
         .ignoresSafeArea(.all, edges: .top)
         .environment(\.layoutDirection, languageStore.layoutDirection)
+        .environment(\.locale, languageStore.locale)
         .preferredColorScheme(.dark)
         .onChange(of: store.selectedTab) {
             store.refresh()

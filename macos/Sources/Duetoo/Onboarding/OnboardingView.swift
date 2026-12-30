@@ -32,6 +32,7 @@ struct OnboardingView: View {
         }
         .frame(width: 860, height: 560)
         .environment(\.layoutDirection, languageStore.layoutDirection)
+        .environment(\.locale, languageStore.locale)
         .preferredColorScheme(.dark)
     }
 
