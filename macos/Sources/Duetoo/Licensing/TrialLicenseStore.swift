@@ -133,6 +133,60 @@ final class TrialLicenseStore: ObservableObject {
         return true
     }
 
+    /// Spec 055 — Activates a buy-once license key against the live Cloudflare Worker.
+    func activateLicenseKey(_ rawKey: String) async -> Bool {
+        let normalized = LicenseKeyFormatter.normalize(rawKey)
+        guard LicenseKeyFormatter.isPlausibleKey(normalized) else {
+            errorMessage = "Please enter a valid Duetoo license key."
+            return false
+        }
+        guard let base = apiBaseURL else {
+            errorMessage = "Licensing service URL is not configured."
+            return false
+        }
+        isSubmitting = true
+        errorMessage = nil
+        defer { isSubmitting = false }
+
+        if let remote = await postActivation(
+            url: base.appendingPathComponent("v1/license/activate"),
+            body: [
+                "license_key": normalized,
+                "host_id": hostId,
+                "label": Host.current().localizedName ?? "Mac"
+            ]
+        ) {
+            saveEntity(remote)
+            PostHogClient.shared.capture(.licenseActivated, properties: ["plan": remote.plan.rawValue])
+            return true
+        }
+        errorMessage = "License key not found, inactive, or max Macs reached."
+        return false
+    }
+
+    /// Spec 055 — Self-serve deactivation to free a Mac slot (`max_hosts: 2`).
+    func deactivateThisMac() async -> Bool {
+        guard let current = entity else { return false }
+        isSubmitting = true
+        errorMessage = nil
+        defer { isSubmitting = false }
+
+        if let base = apiBaseURL {
+            var req = URLRequest(url: base.appendingPathComponent("v1/license/deactivate"))
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.timeoutInterval = 8
+            req.httpBody = try? JSONSerialization.data(
+                withJSONObject: ["license_id": current.licenseId, "host_id": hostId]
+            )
+            _ = try? await URLSession.shared.data(for: req)
+        }
+        entity = nil
+        UserDefaults.standard.removeObject(forKey: Self.storageKey)
+        UserDefaults.standard.removeObject(forKey: Self.tokenStorageKey)
+        return true
+    }
+
     private func postActivation(url: URL, body: [String: String]) async -> TrialLicenseEntity? {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"

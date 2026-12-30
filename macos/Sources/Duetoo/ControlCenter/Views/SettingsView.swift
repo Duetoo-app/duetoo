@@ -22,6 +22,7 @@ struct SettingsView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    LicenseManagementCard()
                     qualityPresetCard
                     diagnosticsAndSecurityCard
                     hostInfoCard
