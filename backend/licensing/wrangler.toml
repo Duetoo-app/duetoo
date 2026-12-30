@@ -5,7 +5,7 @@ compatibility_date = "2026-01-01"
 [[d1_databases]]
 binding = "DB"
 database_name = "duetoo-licensing-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "3011a9a1-aacd-4ee1-b5f9-741d170466a7"
 
 [vars]
 TRIAL_DAYS = "7"
