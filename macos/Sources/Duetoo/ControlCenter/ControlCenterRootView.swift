@@ -5,6 +5,7 @@ struct ControlCenterRootView: View {
     @ObservedObject var store: ControlCenterStore
     @ObservedObject private var languageStore = AppLanguageStore.shared
     @ObservedObject private var licenseStore = TrialLicenseStore.shared
+    @ObservedObject private var updateStore = AppUpdateStore.shared
 
     var body: some View {
         HStack(spacing: 0) {
@@ -23,6 +24,9 @@ struct ControlCenterRootView: View {
                 BrandTheme.ink
 
                 VStack(spacing: 0) {
+                    if case .optionalUpdate(let release) = updateStore.decision {
+                        AppUpdateBanner(release: release)
+                    }
                     if case .expired = licenseStore.runtimeState {
                         TrialExpiredBanner {
                             store.selectedTab = .settings
@@ -44,6 +48,10 @@ struct ControlCenterRootView: View {
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                }
+
+                if case .forcedUpdate(let release) = updateStore.decision {
+                    ForcedUpdateOverlay(release: release)
                 }
             }
         }

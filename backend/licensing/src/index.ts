@@ -304,6 +304,75 @@ async function handleLicenseDeactivate(req: Request, env: Env): Promise<Response
   return jsonResponse({ ok: true });
 }
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i += 1) {
+    const va = pa[i] ?? 0;
+    const vb = pb[i] ?? 0;
+    if (va !== vb) return va < vb ? -1 : 1;
+  }
+  return 0;
+}
+
+async function handleAppVersion(url: URL, env: Env): Promise<Response> {
+  const platform = (url.searchParams.get("platform") || "macos").trim().toLowerCase();
+  const current = (url.searchParams.get("current_version") || "1.0.0").trim();
+  const row = await env.DB.prepare(
+    `SELECT platform, latest_version, min_supported_version, download_url, release_notes_en, release_notes_ar
+     FROM app_releases WHERE platform = ?1 LIMIT 1`
+  )
+    .bind(platform)
+    .first<{
+      platform: string;
+      latest_version: string;
+      min_supported_version: string;
+      download_url: string;
+      release_notes_en: string;
+      release_notes_ar: string;
+    }>();
+
+  if (!row) {
+    return jsonResponse({ error: "platform release metadata not found" }, 404);
+  }
+  const updateRequired = compareSemver(current, row.min_supported_version) < 0;
+  const updateAvailable = compareSemver(current, row.latest_version) < 0;
+  return jsonResponse({
+    ...row,
+    update_required: updateRequired,
+    update_available: updateAvailable,
+  });
+}
+
+async function handleCrashReport(req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (
+    !body ||
+    !isValidHostId(body.host_id) ||
+    typeof body.platform !== "string" ||
+    typeof body.app_version !== "string" ||
+    typeof body.reason !== "string"
+  ) {
+    return jsonResponse({ error: "host_id, platform, app_version, and reason required" }, 400);
+  }
+  const osVersion = typeof body.os_version === "string" ? body.os_version.slice(0, 64) : "unknown";
+  const detail = typeof body.detail === "string" ? body.detail.slice(0, 2000) : "";
+  await env.DB.prepare(
+    `INSERT INTO crash_reports (host_id, platform, app_version, os_version, reason, detail)
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6)`
+  )
+    .bind(
+      body.host_id.trim(),
+      body.platform.trim().slice(0, 16),
+      body.app_version.trim().slice(0, 32),
+      osVersion,
+      body.reason.trim().slice(0, 200),
+      detail
+    )
+    .run();
+  return jsonResponse({ ok: true }, 201);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") {
@@ -312,6 +381,9 @@ export default {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/v1/health") {
       return jsonResponse({ ok: true, service: "duetoo-licensing" });
+    }
+    if (request.method === "GET" && url.pathname === "/v1/app/version") {
+      return handleAppVersion(url, env);
     }
     if (request.method === "POST") {
       switch (url.pathname) {
@@ -323,6 +395,8 @@ export default {
           return handleLicenseActivate(request, env);
         case "/v1/license/deactivate":
           return handleLicenseDeactivate(request, env);
+        case "/v1/crash/report":
+          return handleCrashReport(request, env);
         default:
           break;
       }
