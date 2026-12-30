@@ -82,6 +82,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         AppMainMenuBuilder.install(target: self)
         updateActivationPolicy()
         DuetooLog.log("Duetoo launched, listening on 7100")
+        Task { @MainActor in
+            AppUpdateStore.shared.installCrashHandlerAndFlushPending()
+            await AppUpdateStore.shared.checkForUpdates()
+        }
         if isOnboardingRequired {
             Task { @MainActor [weak self] in
                 self?.openOnboardingGuide(initialStep: .welcome)

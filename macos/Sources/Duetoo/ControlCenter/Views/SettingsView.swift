@@ -284,6 +284,26 @@ struct SettingsView: View {
             Spacer()
 
             HStack(spacing: 10) {
+                Button(languageStore.language == .arabic ? "فحص التحديثات" : "Check Updates") {
+                    Task { await AppUpdateStore.shared.checkForUpdates() }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(BrandTheme.cream)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+                .buttonStyle(.plain)
+
+                Button(languageStore.language == .arabic ? "تصدير السجل" : "Export Logs") {
+                    _ = AppUpdateStore.shared.exportDiagnosticLogs()
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(BrandTheme.cream)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
+                .buttonStyle(.plain)
+
                 Button(ccCopy.aboutDuetooButton) { store.showAbout() }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(BrandTheme.cream)
