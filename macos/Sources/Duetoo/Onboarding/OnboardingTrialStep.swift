@@ -72,6 +72,40 @@ struct OnboardingTrialStep: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 16)
             } else {
+                Button {
+                    if let url = AuthDeepLink.buildWebAuthURL(
+                        hostId: licenseStore.hostId,
+                        language: copy.language
+                    ) {
+                        NSWorkspace.shared.open(url)
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "globe")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text(
+                            isAr
+                                ? "متابعة عبر جوجل أو المتصفح (SSO)"
+                                : "Continue with Google / Browser"
+                        )
+                        .font(.system(size: 13, weight: .semibold))
+                    }
+                    .foregroundStyle(BrandTheme.ink)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 9)
+                    .background(Capsule().fill(BrandTheme.cream))
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 8) {
+                    Rectangle().fill(BrandTheme.hairline).frame(height: 1)
+                    Text(isAr ? "أو مباشرة هنا" : "or right here")
+                        .font(.system(size: 11))
+                        .foregroundStyle(BrandTheme.muted)
+                    Rectangle().fill(BrandTheme.hairline).frame(height: 1)
+                }
+
                 modePicker
 
                 VStack(alignment: .leading, spacing: 6) {

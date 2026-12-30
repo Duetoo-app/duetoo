@@ -52,5 +52,16 @@
     <string>phc_qekpXsSAy8nHXXgUMG5ptKmefm5Wa5kR8eREnyqJxNu2</string>
     <key>DuetooPostHogHost</key>
     <string>https://eu.i.posthog.com</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.dutoo.dutoo.auth</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>duetoo</string>
+            </array>
+        </dict>
+    </array>
 </dict>
 </plist>

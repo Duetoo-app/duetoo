@@ -138,6 +138,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    /// Spec 054 — Handles `duetoo://auth?token=...` callbacks from Web/Google SSO.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls {
+            switch AuthDeepLink.parse(url) {
+            case .token(let token):
+                Task { @MainActor [weak self] in
+                    let ok = TrialLicenseStore.shared.applySignedToken(token)
+                    if ok {
+                        self?.openOnboardingGuide(initialStep: .permissions)
+                    } else {
+                        self?.openOnboardingGuide(initialStep: .trial)
+                    }
+                }
+            case .error(let msg):
+                Task { @MainActor [weak self] in
+                    TrialLicenseStore.shared.errorMessage = msg
+                    self?.openOnboardingGuide(initialStep: .trial)
+                }
+            case .ignored:
+                break
+            }
+        }
+    }
+
     @objc func showAboutFromMenu() {
         showAboutFromUI()
     }
