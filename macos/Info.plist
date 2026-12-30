@@ -44,5 +44,13 @@
     <array>
         <string>_duetoo._tcp</string>
     </array>
+    <key>DuetooLicensingAPIURL</key>
+    <string></string>
+    <key>DuetooLicensePublicKeyB64</key>
+    <string></string>
+    <key>DuetooPostHogAPIKey</key>
+    <string></string>
+    <key>DuetooPostHogHost</key>
+    <string>https://eu.i.posthog.com</string>
 </dict>
 </plist>

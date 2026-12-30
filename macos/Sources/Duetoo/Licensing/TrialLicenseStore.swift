@@ -8,6 +8,7 @@ import IOKit
 final class TrialLicenseStore: ObservableObject {
     static let shared = TrialLicenseStore()
     private static let storageKey = "duetoo.licenseEntity"
+    private static let tokenStorageKey = "duetoo.licenseSignedToken"
 
     @Published private(set) var entity: TrialLicenseEntity?
     @Published private(set) var isSubmitting = false
@@ -15,9 +16,11 @@ final class TrialLicenseStore: ObservableObject {
 
     let hostId: String
     private let apiBaseURL: URL?
+    private let publicKeyBase64: String?
 
     init() {
-        self.hostId = Self.computeAnonymousHostId()
+        let computedHostId = Self.computeAnonymousHostId()
+        self.hostId = computedHostId
         if let raw = ProcessInfo.processInfo.environment["DUETOO_LICENSING_API_URL"]
             ?? Bundle.main.object(forInfoDictionaryKey: "DuetooLicensingAPIURL") as? String,
            let url = URL(string: raw), !raw.isEmpty {
@@ -25,7 +28,14 @@ final class TrialLicenseStore: ObservableObject {
         } else {
             self.apiBaseURL = nil
         }
-        self.entity = Self.loadStoredEntity()
+        let rawPub = ProcessInfo.processInfo.environment["DUETOO_LICENSE_PUBLIC_KEY_B64"]
+            ?? Bundle.main.object(forInfoDictionaryKey: "DuetooLicensePublicKeyB64") as? String
+        let trimmedPub = rawPub?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.publicKeyBase64 = (trimmedPub?.isEmpty == false) ? trimmedPub : nil
+        self.entity = Self.loadStoredEntity(
+            publicKeyBase64: self.publicKeyBase64,
+            hostId: computedHostId
+        )
     }
 
     var runtimeState: LicenseRuntimeState {
@@ -98,10 +108,32 @@ final class TrialLicenseStore: ObservableObject {
         else {
             return nil
         }
-        struct Wrapper: Decodable { let entity: TrialLicenseEntity }
+        struct Wrapper: Decodable {
+            let entity: TrialLicenseEntity
+            let token: String?
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(Wrapper.self, from: data).entity
+        guard let wrapped = try? decoder.decode(Wrapper.self, from: data) else {
+            return nil
+        }
+        if let pubKey = publicKeyBase64 {
+            guard let token = wrapped.token,
+                  let verified = try? LicenseTokenVerifier.verify(
+                      token: token,
+                      rawPublicKeyBase64: pubKey,
+                      expectedHostId: hostId
+                  )
+            else {
+                return nil
+            }
+            UserDefaults.standard.set(token, forKey: Self.tokenStorageKey)
+            return verified
+        }
+        if let token = wrapped.token {
+            UserDefaults.standard.set(token, forKey: Self.tokenStorageKey)
+        }
+        return wrapped.entity
     }
 
     private func saveEntity(_ newEntity: TrialLicenseEntity) {
@@ -113,7 +145,20 @@ final class TrialLicenseStore: ObservableObject {
         }
     }
 
-    private static func loadStoredEntity() -> TrialLicenseEntity? {
+    private static func loadStoredEntity(
+        publicKeyBase64: String?,
+        hostId: String
+    ) -> TrialLicenseEntity? {
+        if let pubKey = publicKeyBase64 {
+            guard let token = UserDefaults.standard.string(forKey: tokenStorageKey) else {
+                return nil
+            }
+            return try? LicenseTokenVerifier.verify(
+                token: token,
+                rawPublicKeyBase64: pubKey,
+                expectedHostId: hostId
+            )
+        }
         guard let data = UserDefaults.standard.data(forKey: storageKey) else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
