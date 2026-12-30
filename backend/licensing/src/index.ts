@@ -4,6 +4,7 @@
  */
 
 import { signLicenseEntity } from "./crypto";
+import { signSessionToken, verifySessionToken, type SessionPayload } from "./session";
 
 export interface Env {
   DB: D1Database;
@@ -54,7 +55,7 @@ function jsonResponse(body: unknown, status = 200): Response {
       "Content-Type": "application/json",
       "Access-Control-Allow-Origin": "*",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
     },
   });
 }
@@ -131,6 +132,16 @@ async function handleTrialStart(req: Request, env: Env): Promise<Response> {
     }>();
 
   if (existingClaim) {
+    if (!hostId.startsWith("web_")) {
+      const nowIso = new Date().toISOString();
+      await env.DB.prepare(
+        `INSERT INTO host_bindings (host_id, license_id, platform, label, activated_at, last_seen_at)
+         VALUES (?1, ?2, 'macos', ?3, ?4, ?4)
+         ON CONFLICT(host_id, license_id) DO UPDATE SET last_seen_at = excluded.last_seen_at, label = excluded.label`
+      )
+        .bind(hostId, existingClaim.license_id, label, nowIso)
+        .run();
+    }
     return buildSignedResponse(env, existingClaim, hostId);
   }
 
@@ -373,6 +384,240 @@ async function handleCrashReport(req: Request, env: Env): Promise<Response> {
   return jsonResponse({ ok: true }, 201);
 }
 
+interface AccountLicenseRow {
+  license_id: string;
+  license_key: string | null;
+  customer_email: string;
+  plan: PlanId;
+  status: string;
+  issued_at: string;
+  expires_at: string | null;
+  updates_until: string | null;
+  max_hosts: number;
+}
+
+interface AccountDeviceRow {
+  host_id: string;
+  license_id: string;
+  platform: string;
+  label: string;
+  activated_at: string;
+  last_seen_at: string;
+}
+
+async function verifyGoogleIdToken(
+  idToken: string
+): Promise<{ email: string; name?: string; picture?: string } | null> {
+  try {
+    const res = await fetch(
+      `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      email?: string;
+      email_verified?: string | boolean;
+      name?: string;
+      picture?: string;
+    };
+    const verified = data.email_verified === true || data.email_verified === "true";
+    if (!verified || !isValidEmail(data.email)) return null;
+    return {
+      email: data.email.trim().toLowerCase(),
+      ...(typeof data.name === "string" && data.name.trim() ? { name: data.name.trim() } : {}),
+      ...(typeof data.picture === "string" && data.picture.trim() ? { picture: data.picture.trim() } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function loadAccountData(env: Env, email: string): Promise<{
+  licenses: AccountLicenseRow[];
+  devices: AccountDeviceRow[];
+}> {
+  const [licensesRes, devicesRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT license_id, license_key, customer_email, plan, status, issued_at, expires_at, updates_until, max_hosts
+       FROM licenses
+       WHERE lower(customer_email) = ?1
+       ORDER BY
+         CASE plan
+           WHEN 'founder_pro' THEN 1
+           WHEN 'pro' THEN 2
+           WHEN 'standard' THEN 3
+           WHEN 'beta_14d' THEN 4
+           ELSE 5
+         END ASC,
+         issued_at DESC`
+    )
+      .bind(email)
+      .all<AccountLicenseRow>(),
+    env.DB.prepare(
+      `SELECT hb.host_id, hb.license_id, hb.platform, hb.label, hb.activated_at, hb.last_seen_at
+       FROM host_bindings hb
+       JOIN licenses l ON l.license_id = hb.license_id
+       WHERE lower(l.customer_email) = ?1
+       ORDER BY hb.last_seen_at DESC`
+    )
+      .bind(email)
+      .all<AccountDeviceRow>(),
+  ]);
+
+  return {
+    licenses: licensesRes.results ?? [],
+    devices: devicesRes.results ?? [],
+  };
+}
+
+async function authenticateAccountRequest(
+  req: Request,
+  env: Env
+): Promise<SessionPayload | null> {
+  const auth = req.headers.get("Authorization") || "";
+  if (!auth.startsWith("Bearer ")) return null;
+  const token = auth.slice("Bearer ".length).trim();
+  if (!token) return null;
+  return verifySessionToken(token, env.ED25519_PRIVATE_KEY_PKCS8_B64);
+}
+
+async function handleAccountSession(req: Request, env: Env): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body) {
+    return jsonResponse({ error: "google_credential or email required" }, 400);
+  }
+
+  let email = "";
+  let name: string | undefined;
+  let picture: string | undefined;
+  let authMethod: "google" | "email" = "email";
+
+  if (typeof body.google_credential === "string" && body.google_credential.trim()) {
+    const googleUser = await verifyGoogleIdToken(body.google_credential.trim());
+    if (!googleUser) {
+      return jsonResponse({ error: "invalid Google credential" }, 401);
+    }
+    email = googleUser.email;
+    name = googleUser.name;
+    picture = googleUser.picture;
+    authMethod = "google";
+  } else if (isValidEmail(body.email)) {
+    email = body.email.trim().toLowerCase();
+    authMethod = "email";
+  } else {
+    return jsonResponse({ error: "valid google_credential or email required" }, 400);
+  }
+
+  // Ensure the user has at least a 7-day trial record so their portal immediately reflects an active trial.
+  let account = await loadAccountData(env, email);
+  if (account.licenses.length === 0) {
+    const now = new Date();
+    const trialDays = Number(env.TRIAL_DAYS ?? "7") || 7;
+    const licenseId = `trl_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const issuedAt = now.toISOString();
+    const expiresAt = addDaysIso(now, trialDays);
+    const webClaimId = `web_${crypto.randomUUID().replace(/-/g, "")}`;
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO licenses (license_id, customer_email, plan, status, issued_at, expires_at, max_hosts)
+         VALUES (?1, ?2, 'trial_7d', 'active', ?3, ?4, 1)`
+      ).bind(licenseId, email, issuedAt, expiresAt),
+      env.DB.prepare(
+        `INSERT OR IGNORE INTO trial_claims (host_id, email, license_id, claimed_at)
+         VALUES (?1, ?2, ?3, ?4)`
+      ).bind(webClaimId, email, licenseId, issuedAt),
+    ]);
+    account = await loadAccountData(env, email);
+  }
+
+  const sessionToken = await signSessionToken(
+    { email, name, picture, auth_method: authMethod },
+    env.ED25519_PRIVATE_KEY_PKCS8_B64
+  );
+
+  return jsonResponse({
+    session_token: sessionToken,
+    user: { email, name: name ?? null, picture: picture ?? null, auth_method: authMethod },
+    licenses: account.licenses,
+    devices: account.devices,
+  });
+}
+
+async function handleAccountMe(req: Request, env: Env): Promise<Response> {
+  const session = await authenticateAccountRequest(req, env);
+  if (!session) {
+    return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  const account = await loadAccountData(env, session.email);
+  return jsonResponse({
+    user: {
+      email: session.email,
+      name: session.name ?? null,
+      picture: session.picture ?? null,
+      auth_method: session.auth_method,
+    },
+    licenses: account.licenses,
+    devices: account.devices,
+  });
+}
+
+async function handleAccountDeviceDeactivate(req: Request, env: Env): Promise<Response> {
+  const session = await authenticateAccountRequest(req, env);
+  if (!session) {
+    return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body.license_id !== "string" || !isValidHostId(body.host_id)) {
+    return jsonResponse({ error: "license_id and host_id required" }, 400);
+  }
+
+  const owned = await env.DB.prepare(
+    `SELECT license_id FROM licenses WHERE license_id = ?1 AND lower(customer_email) = ?2 LIMIT 1`
+  )
+    .bind(body.license_id.trim(), session.email)
+    .first<{ license_id: string }>();
+
+  if (!owned) {
+    return jsonResponse({ error: "license not owned by this account" }, 403);
+  }
+
+  await env.DB.prepare(
+    `DELETE FROM host_bindings WHERE license_id = ?1 AND host_id = ?2`
+  )
+    .bind(owned.license_id, body.host_id.trim())
+    .run();
+
+  const account = await loadAccountData(env, session.email);
+  return jsonResponse({ ok: true, licenses: account.licenses, devices: account.devices });
+}
+
+async function handleAccountRedeem(req: Request, env: Env): Promise<Response> {
+  const session = await authenticateAccountRequest(req, env);
+  if (!session) {
+    return jsonResponse({ error: "unauthorized" }, 401);
+  }
+  const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body.license_key !== "string" || !body.license_key.trim()) {
+    return jsonResponse({ error: "license_key required" }, 400);
+  }
+  const key = body.license_key.trim().toUpperCase();
+  const license = await env.DB.prepare(
+    `SELECT license_id, customer_email, status FROM licenses WHERE license_key = ?1 LIMIT 1`
+  )
+    .bind(key)
+    .first<{ license_id: string; customer_email: string; status: string }>();
+
+  if (!license || license.status !== "active") {
+    return jsonResponse({ error: "license key not found or inactive" }, 404);
+  }
+  if (license.customer_email.toLowerCase() !== session.email) {
+    return jsonResponse({ error: "license key belongs to a different email address" }, 403);
+  }
+
+  const account = await loadAccountData(env, session.email);
+  return jsonResponse({ ok: true, licenses: account.licenses, devices: account.devices });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === "OPTIONS") {
@@ -384,6 +629,9 @@ export default {
     }
     if (request.method === "GET" && url.pathname === "/v1/app/version") {
       return handleAppVersion(url, env);
+    }
+    if (request.method === "GET" && url.pathname === "/v1/account/me") {
+      return handleAccountMe(request, env);
     }
     if (request.method === "POST") {
       switch (url.pathname) {
@@ -397,6 +645,12 @@ export default {
           return handleLicenseDeactivate(request, env);
         case "/v1/crash/report":
           return handleCrashReport(request, env);
+        case "/v1/account/session":
+          return handleAccountSession(request, env);
+        case "/v1/account/devices/deactivate":
+          return handleAccountDeviceDeactivate(request, env);
+        case "/v1/account/redeem":
+          return handleAccountRedeem(request, env);
         default:
           break;
       }

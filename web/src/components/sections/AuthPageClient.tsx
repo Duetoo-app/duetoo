@@ -1,12 +1,15 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowUpRight, CheckCircle2, Mail, ShieldCheck, Sparkles } from "lucide-react";
+import {
+  LICENSING_API_URL,
+  createAccountSession,
+} from "@/lib/accountSession";
 import { cn } from "@/lib/utils";
 
-const LICENSING_API_URL =
-  process.env.NEXT_PUBLIC_LICENSING_API_URL ||
-  "https://duetoo-licensing.duetoo-app.workers.dev";
 const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID || "";
 
 interface GoogleCredentialResponse {
@@ -56,6 +59,7 @@ export function AuthPageClient({
   hostId,
   redirectScheme,
 }: AuthPageClientProps) {
+  const router = useRouter();
   const [lang, setLang] = useState<"ar" | "en">(initialLang);
   const [email, setEmail] = useState("");
   const [status, setStatus] = useState<"idle" | "submitting" | "done" | "error">("idle");
@@ -63,28 +67,40 @@ export function AuthPageClient({
   const [deepLinkUrl, setDeepLinkUrl] = useState<string | null>(null);
 
   const isAr = lang === "ar";
+  const isAppSso = hostId.trim().length >= 16;
   const safeRedirect = redirectScheme.startsWith("duetoo://")
     ? redirectScheme
     : "duetoo://auth";
 
-  async function activateAndBounce(userEmail: string) {
-    const trimmed = userEmail.trim();
-    if (!trimmed || !trimmed.includes("@")) {
+  async function completeAuth(params: { googleCredential?: string; email?: string }) {
+    const fallbackEmail = (params.email ?? "").trim();
+    if (!params.googleCredential && (!fallbackEmail || !fallbackEmail.includes("@"))) {
       setErrorText(isAr ? "اكتب بريد إلكتروني صحيح." : "Please enter a valid email address.");
       setStatus("error");
       return;
     }
+
     setStatus("submitting");
     setErrorText(null);
+
     try {
-      const effectiveHostId =
-        hostId.length >= 16 ? hostId : `web_${crypto.randomUUID().replace(/-/g, "")}`;
+      // 1) Always create & persist the signed Web Account Session (verifies Google ID token server-side).
+      const sessionResult = await createAccountSession(params);
+      const verifiedEmail = sessionResult.user.email;
+
+      // 2) Web-only visitor (no Mac host_id): send them straight to their Web Account Portal with downloads.
+      if (!isAppSso) {
+        router.push(`/account?lang=${lang}&welcome=1`);
+        return;
+      }
+
+      // 3) App SSO visitor (launched from Duetoo macOS Welcome Screen): issue signed Mac token & bounce back.
       const res = await fetch(`${LICENSING_API_URL}/v1/trial/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: trimmed,
-          host_id: effectiveHostId,
+          email: verifiedEmail,
+          host_id: hostId.trim(),
           label: "Mac (Web SSO)",
         }),
       });
@@ -122,11 +138,12 @@ export function AuthPageClient({
       window.google?.accounts?.id?.initialize({
         client_id: GOOGLE_CLIENT_ID,
         callback: (response) => {
-          const googleEmail = response.credential
-            ? decodeJwtEmail(response.credential)
-            : null;
-          if (googleEmail) {
-            void activateAndBounce(googleEmail);
+          if (response.credential) {
+            const decoded = decodeJwtEmail(response.credential) ?? undefined;
+            void completeAuth({
+              googleCredential: response.credential,
+              email: decoded,
+            });
           }
         },
       });
@@ -142,11 +159,11 @@ export function AuthPageClient({
       script.remove();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hostId, safeRedirect]);
+  }, [hostId, safeRedirect, lang]);
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    void activateAndBounce(email);
+    void completeAuth({ email });
   }
 
   return (
@@ -174,12 +191,22 @@ export function AuthPageClient({
         </div>
 
         <h1 className="mt-5 text-2xl font-bold text-[#F4F1EA]">
-          {isAr ? "سجّل دخولك وارجع لـ Duetoo" : "Sign in to activate Duetoo"}
+          {isAppSso
+            ? isAr
+              ? "سجّل دخولك وارجع لـ Duetoo"
+              : "Sign in to activate Duetoo"
+            : isAr
+              ? "سجّل دخولك إلى حساب Duetoo"
+              : "Sign in to your Duetoo account"}
         </h1>
         <p className="mt-2 text-sm text-[#A8A59C]">
-          {isAr
-            ? "بعد التسجيل هنرجّعك تلقائيًا لشاشة الترحيب في تطبيق الماك وتبدأ تجربتك المجانية فورًا."
-            : "Once signed in, we’ll bounce you straight back to the Duetoo Mac app with your 7-day Pro trial active."}
+          {isAppSso
+            ? isAr
+              ? "بعد التسجيل هنرجّعك تلقائيًا لشاشة الترحيب في تطبيق الماك وتبدأ تجربتك المجانية فورًا."
+              : "Once signed in, we’ll bounce you straight back to the Duetoo Mac app with your 7-day Pro trial active."
+            : isAr
+              ? "ابدأ تجربتك المجانية 7 أيام، نزّل التطبيق، وأدِر أجهزتك ومفاتيح الترخيص من مكان واحد."
+              : "Start your 7-day free trial, download Duetoo, and manage your devices and license keys from one place."}
         </p>
 
         {status === "done" && deepLinkUrl ? (
@@ -193,13 +220,21 @@ export function AuthPageClient({
                 ? "لو المتصفح سألك، اضغط Allow لفتح تطبيق Duetoo."
                 : "If your browser prompts you, click Allow to return to Duetoo."}
             </p>
-            <a
-              href={deepLinkUrl}
-              className="mt-4 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#F0C88C] to-[#D4843E] px-5 py-2.5 text-sm font-semibold text-[#1A1208]"
-            >
-              <span>{isAr ? "افتح Duetoo الآن" : "Open Duetoo Now"}</span>
-              <ArrowUpRight className="h-4 w-4" />
-            </a>
+            <div className="mt-4 flex flex-col items-center gap-2.5">
+              <a
+                href={deepLinkUrl}
+                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#F0C88C] to-[#D4843E] px-5 py-2.5 text-sm font-semibold text-[#1A1208]"
+              >
+                <span>{isAr ? "افتح Duetoo الآن" : "Open Duetoo Now"}</span>
+                <ArrowUpRight className="h-4 w-4" />
+              </a>
+              <Link
+                href={`/account?lang=${lang}`}
+                className="text-xs font-medium text-[#A8A59C] hover:text-[#F4F1EA]"
+              >
+                {isAr ? "أو افتح لوحة حسابي على الويب" : "Or open My Account on the web"}
+              </Link>
+            </div>
           </div>
         ) : (
           <div className="mt-6 space-y-5">
