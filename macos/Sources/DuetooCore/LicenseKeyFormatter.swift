@@ -2,7 +2,7 @@ import Foundation
 
 /// Spec 055 — Pure-Swift normalizer & validator for Duetoo buy-once license keys.
 public enum LicenseKeyFormatter {
-    public static let pricingURLString = "https://duetoo.app/#pricing"
+    public static let pricingURLString = "https://duetoo-landing.vercel.app/#pricing"
 
     public static func normalize(_ raw: String) -> String {
         raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

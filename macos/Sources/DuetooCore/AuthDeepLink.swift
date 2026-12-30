@@ -11,7 +11,7 @@ public enum AuthDeepLinkResult: Equatable, Sendable {
 public enum AuthDeepLink {
     public static let scheme = "duetoo"
     public static let authHost = "auth"
-    public static let defaultWebAuthBaseURL = "https://duetoo.app/auth"
+    public static let defaultWebAuthBaseURL = "https://duetoo-landing.vercel.app/auth"
 
     public static func buildWebAuthURL(
         baseURLString: String = defaultWebAuthBaseURL,

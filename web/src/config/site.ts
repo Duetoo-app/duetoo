@@ -54,7 +54,9 @@ const soldCount = parseBoundedInt(
 export const siteConfig = {
   name: "duetoo",
   displayName: "Duetoo",
-  siteUrl: cleanEnvString(process.env.NEXT_PUBLIC_SITE_URL) || "https://duetoo.app",
+  siteUrl:
+    cleanEnvString(process.env.NEXT_PUBLIC_SITE_URL) ||
+    "https://duetoo-landing.vercel.app",
 
   checkoutMode: effectiveCheckoutMode,
   configuredCheckoutMode,
