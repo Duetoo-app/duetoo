@@ -42,3 +42,6 @@ windows/**/obj/
 windows/artifacts/
 windows/**/*.user
 windows/.vs/
+
+# Cloudflare Worker local dependencies
+backend/licensing/node_modules/
