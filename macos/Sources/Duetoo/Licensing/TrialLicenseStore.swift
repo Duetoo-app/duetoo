@@ -96,6 +96,43 @@ final class TrialLicenseStore: ObservableObject {
         return true
     }
 
+    /// Spec 054 — Applies an Ed25519-signed token received via `duetoo://auth?token=...`.
+    @discardableResult
+    func applySignedToken(_ token: String) -> Bool {
+        errorMessage = nil
+        if let pubKey = publicKeyBase64 {
+            guard let verified = try? LicenseTokenVerifier.verify(
+                token: token,
+                rawPublicKeyBase64: pubKey,
+                expectedHostId: hostId
+            ) else {
+                errorMessage = "Invalid or expired sign-in token."
+                return false
+            }
+            UserDefaults.standard.set(token, forKey: Self.tokenStorageKey)
+            saveEntity(verified)
+            PostHogClient.shared.capture(.trialStarted, properties: ["source": "web_sso"])
+            return true
+        }
+        let parts = token.split(separator: ".")
+        guard parts.count == 2,
+              let payload = LicenseTokenVerifier.decodeBase64Url(String(parts[0]))
+        else {
+            errorMessage = "Malformed sign-in token."
+            return false
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let decoded = try? decoder.decode(TrialLicenseEntity.self, from: payload) else {
+            errorMessage = "Could not decode sign-in token."
+            return false
+        }
+        UserDefaults.standard.set(token, forKey: Self.tokenStorageKey)
+        saveEntity(decoded)
+        PostHogClient.shared.capture(.trialStarted, properties: ["source": "web_sso"])
+        return true
+    }
+
     private func postActivation(url: URL, body: [String: String]) async -> TrialLicenseEntity? {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
