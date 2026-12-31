@@ -193,6 +193,17 @@ export const siteConfig = {
       cleanEnvString(process.env.WAITLIST_WEBHOOK_URL) ||
       cleanEnvString(process.env.NEXT_PUBLIC_WAITLIST_WEBHOOK_URL),
   },
+
+  socials: {
+    handle: "@duetooapp",
+    youtube: "https://www.youtube.com/@duetooapp",
+    x: "https://x.com/duetooapp",
+    instagram: "https://www.instagram.com/duetooapp",
+    tiktok: "https://www.tiktok.com/@duetooapp",
+    linkedin: "https://www.linkedin.com/company/duetooapp",
+    reddit: "https://www.reddit.com/user/duetooapp",
+    facebook: "https://www.facebook.com/duetooapp",
+  },
 } as const;
 
 export type SiteConfig = typeof siteConfig;
