@@ -160,6 +160,18 @@ struct DevicesView: View {
                 .foregroundStyle(BrandTheme.muted)
                 .lineLimit(2)
 
+            if row.status == .trusted {
+                WakeReconnectBanner(
+                    deviceId: row.deviceId,
+                    deviceName: row.name,
+                    coordinator: store.wakeCoordinator,
+                    onReconnect: { store.wakeCoordinator.reconnect(deviceId: row.deviceId) },
+                    onCancel: { store.wakeCoordinator.cancel(deviceId: row.deviceId) },
+                    onPairAgain: { store.pairNewDevice() },
+                    onRemove: { store.performDeviceAction(.forget, for: row.deviceId) }
+                )
+            }
+
             quickActionsRow(for: row, isConnected: isConnected)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
