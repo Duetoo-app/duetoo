@@ -36,6 +36,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Spec 060: optional opt-in for instant O+ Connect-style pop-up sheet over other apps -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"
@@ -89,6 +91,31 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:theme="@style/Theme.Duetoo.Fullscreen" />
+
+        <!-- Spec 060: Translucent bottom sheet for Desktop-initiated reconnect approval -->
+        <activity
+            android:name=".wake.ReconnectPromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- Spec 060: Background UDP wake listener & USB/notification wake receiver -->
+        <service
+            android:name=".wake.CompanionWakeService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <receiver
+            android:name=".wake.WakeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.dutoo.dutoo.ACTION_WAKE_RECONNECT" />
+                <action android:name="com.dutoo.dutoo.ACTION_WAKE_ALLOW" />
+                <action android:name="com.dutoo.dutoo.ACTION_WAKE_DISALLOW" />
+                <action android:name="com.dutoo.dutoo.ACTION_WAKE_FORGET" />
+            </intent-filter>
+        </receiver>
 
         <!-- Spec 023: notification listener (special access; no FGS / battery-opt). -->
         <service

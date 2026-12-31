@@ -18,3 +18,24 @@
 "settings.section.license" = "License & Trial";
 "settings.diagnostics.title" = "Share anonymous usage diagnostics";
 "settings.diagnostics.subtitle" = "Helps improve Duetoo via PostHog — never collects personal data or screen content";
+
+"wake.idle.title" = "Device in standby";
+"wake.idle.subtitle" = "Send a wake request over Wi-Fi or USB to reconnect without opening the app manually.";
+"wake.searching.title" = "Waking %@…";
+"wake.awaiting.title" = "Waiting for approval on %@…";
+"wake.awaiting.subtitle" = "Tap Allow on the notification or pop-up sheet on your device.";
+"wake.connecting.title" = "Connecting…";
+"wake.declined.title" = "Connection declined on %@";
+"wake.timeout.title" = "No response from %@";
+"wake.unreachable.title" = "Couldn't reach %@ on this network";
+"wake.unreachable.subtitle" = "Check Wi-Fi, open Duetoo on the device, or plug in USB. Your pairing is kept safe.";
+"wake.not_installed.title" = "Duetoo is not installed on %@";
+"wake.pairing_reset.title" = "%@ no longer recognizes this computer";
+"wake.pairing_reset.subtitle" = "Pair again via QR or PIN to restore trusted reconnection.";
+"wake.forgotten.title" = "%@ removed this computer from trusted devices";
+"wake.busy.title" = "%@ is currently connected to another computer";
+"wake.action.reconnect" = "Reconnect";
+"wake.action.retry" = "Retry";
+"wake.action.cancel" = "Cancel";
+"wake.action.pair_again" = "Pair Again";
+"wake.action.remove" = "Remove";

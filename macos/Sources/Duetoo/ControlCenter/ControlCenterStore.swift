@@ -36,6 +36,7 @@ final class ControlCenterStore: ObservableObject {
     @Published private(set) var previewImagesByDevice: [Data: NSImage] = [:]
     @Published private(set) var isReverseCastingByDevice: [Data: Bool] = [:]
     @Published var quickActionStates: [QuickActionKey: FeatureLaunchState] = [:]
+    @Published private(set) var wakeCoordinator = WakeReconnectCoordinator()
 
     weak var appDelegate: AppDelegate?
     private var refreshTimer: Timer?
@@ -155,6 +156,9 @@ final class ControlCenterStore: ObservableObject {
         var inferredMap = inferredFormFactorByDevice
         var helloDimsMap = helloDimensionsByDevice
         for row in rows {
+            if row.status == .connected {
+                wakeCoordinator.notifyDeviceConnected(row.deviceId)
+            }
             if let telemetry = snapshot.telemetryByDevice[row.deviceId] {
                 telemetryMap[row.deviceId] = telemetry
             }
