@@ -3,7 +3,6 @@
 import { useRef, useState } from "react";
 import {
   ArrowDown,
-  Download,
   Film,
   MonitorSmartphone,
   Volume2,
@@ -14,6 +13,7 @@ import type { SiteDictionary } from "@/content/types";
 import { cn } from "@/lib/utils";
 import { CopperButton } from "@/components/ui/CopperButton";
 import { Pill } from "@/components/ui/Pill";
+import { SmartDownloadButton } from "@/components/ui/SmartDownloadButton";
 
 interface HeroProps {
   dict: SiteDictionary;
@@ -73,19 +73,12 @@ export function Hero({ dict, onOpenCheckout }: HeroProps) {
           {dict.hero.subheadline}
         </p>
 
-        <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row sm:gap-4">
-          <CopperButton
+        <div className="mt-7 flex flex-col items-center justify-center gap-3 sm:flex-row sm:items-start sm:gap-4">
+          <SmartDownloadButton
+            locale={dict.locale}
             size="lg"
-            href={siteConfig.links.macDmgUrl}
             className="w-full sm:w-auto"
-          >
-            <Download className="h-4 w-4" />
-            <span>
-              {isAr
-                ? "حمّل للماك (DMG) — 60 يوم مجانًا"
-                : "Download for Mac (DMG) — 60 Days Free"}
-            </span>
-          </CopperButton>
+          />
 
           <CopperButton
             href="#demo"
