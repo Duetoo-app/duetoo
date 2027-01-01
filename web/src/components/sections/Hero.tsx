@@ -82,8 +82,8 @@ export function Hero({ dict, onOpenCheckout }: HeroProps) {
             <Download className="h-4 w-4" />
             <span>
               {isAr
-                ? "حمّل للماك (DMG) — 7 أيام مجانًا"
-                : "Download for Mac (DMG) — 7 Days Free"}
+                ? "حمّل للماك (DMG) — 60 يوم مجانًا"
+                : "Download for Mac (DMG) — 60 Days Free"}
             </span>
           </CopperButton>
 
@@ -102,12 +102,12 @@ export function Hero({ dict, onOpenCheckout }: HeroProps) {
           {dict.hero.trustLine}
         </p>
 
-        {/* Prominent 7-Day Free Trial & 14-Day Closed Beta pill */}
+        {/* Prominent 60-Day Free Open Beta pill */}
         <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-2 rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-4 py-1.5 text-xs font-semibold text-[#34D399] sm:text-sm">
           <span>
             {isAr
-              ? "جرّب كل ميزات Pro مجانًا لمدة 7 أيام بدون بطاقة بنكية · أو 14 يومًا في البيتا المغلقة"
-              : "7-day full Pro free trial · No credit card required · 14-day closed beta"}
+              ? "60 يوم مجانًا في الـ Open Beta (أول 1,000 مستخدم) · بدون بطاقة بنكية · كل ميزات Pro والتحديثات"
+              : "60-day Free Open Beta (first 1,000 users) · No credit card · All Pro features & updates"}
           </span>
         </div>
 
