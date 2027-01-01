@@ -17,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { CopperButton } from "@/components/ui/CopperButton";
 import { Pill } from "@/components/ui/Pill";
 import { SectionHeader } from "@/components/ui/SectionHeader";
+import { SmartDownloadButton } from "@/components/ui/SmartDownloadButton";
 
 interface PricingAndTrustProps {
   dict: SiteDictionary;
@@ -69,9 +70,12 @@ export function PricingAndTrust({ dict, onOpenCheckout }: PricingAndTrustProps) 
                 : "Live with Duetoo on your desk for 60 full days — zero card required. After 60 days, pick painless $2/mo micro-pricing or lock in a one-time Founder license."}
             </p>
           </div>
-          <CopperButton href={siteConfig.links.macDmgUrl} size="md" className="shrink-0">
-            {dict.locale === "ar" ? "ابدأ 60 يوم مجانًا (DMG)" : "Start 60 Days Free (Mac)"}
-          </CopperButton>
+          <SmartDownloadButton
+            locale={dict.locale}
+            size="md"
+            className="shrink-0"
+            showSecondaryHint={false}
+          />
         </div>
 
         {/* Dual-Track Pricing Cards (Micro Annual $2/mo vs Founder Lifetime $19) */}
