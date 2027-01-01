@@ -8,5 +8,5 @@ database_name = "duetoo-licensing-db"
 database_id = "3011a9a1-aacd-4ee1-b5f9-741d170466a7"
 
 [vars]
-TRIAL_DAYS = "7"
-BETA_DAYS = "14"
+TRIAL_DAYS = "60"
+BETA_DAYS = "60"

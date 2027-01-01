@@ -43,7 +43,7 @@ const effectiveCheckoutMode: CheckoutMode =
       ? "waitlist"
       : configuredCheckoutMode;
 
-const founderCap = 100;
+const founderCap = 1000;
 const soldCount = parseBoundedInt(
   process.env.NEXT_PUBLIC_FOUNDER_SOLD_COUNT,
   0,
@@ -88,11 +88,16 @@ export const siteConfig = {
   pricing: {
     currency: "USD",
     currencySymbol: "$",
+    betaFreeDays: 60,
+    betaUserCap: 1000,
+    annualMonthlyPrice: 2,
+    annualBilledPrice: 24,
+    monthlyPrice: 2.99,
     founderPrice: 19,
     founderPriceEgp,
     regularPrice: 59,
-    standardPrice: 29,
-    standardRenewalPrice: 15,
+    standardPrice: 2,
+    standardRenewalPrice: 24,
     proPrice: 59,
     proRenewalPrice: 25,
     founderCap,
@@ -107,8 +112,8 @@ export const siteConfig = {
     tiers: [
       {
         id: "standard",
-        priceUsd: 29,
-        renewalUsdPerYear: 15,
+        priceUsd: 2,
+        renewalUsdPerYear: 24,
         featured: false,
       },
       {
