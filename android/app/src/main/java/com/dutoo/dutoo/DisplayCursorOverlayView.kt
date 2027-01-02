@@ -145,6 +145,7 @@ class DisplayCursorOverlayView(context: Context) : View(context) {
  * "DTCA" heartbeat, strict sender IP pinning, and OOM-safe PNG bounds validation.
  */
 class CursorPlaneReceiver(
+    private val expectedHostIp: String? = null,
     private val onPacket: (CursorPlaneProtocol.Packet) -> Unit,
     private val onCursorBitmap: (Bitmap, Float, Float) -> Unit = { _, _, _ -> }
 ) {
@@ -174,7 +175,10 @@ class CursorPlaneReceiver(
         }
         socket = sock
         val buf = ByteArray(MAX_UDP_BUF)
-        val state = ReceiveState()
+        val pinnedIp = expectedHostIp
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() && it != "127.0.0.1" && !it.equals("localhost", ignoreCase = true) }
+        val state = ReceiveState(lockedSenderIp = pinnedIp)
 
         while (running.get()) {
             val dgram = DatagramPacket(buf, buf.size)
@@ -196,8 +200,9 @@ class CursorPlaneReceiver(
         val len = dgram.length
         val senderIp = dgram.address?.hostAddress.orEmpty()
 
+        // Spec 062: Reject DTCI bitmaps until sender IP is locked (and only from lockedSenderIp).
         if (isBitmapPacket(buf, len)) {
-            if (state.lockedSenderIp == null || state.lockedSenderIp == senderIp) {
+            if (state.lockedSenderIp != null && state.lockedSenderIp == senderIp) {
                 handleBitmapPacket(buf, len)
             }
             return
@@ -205,14 +210,17 @@ class CursorPlaneReceiver(
 
         val pkt = CursorPlaneProtocol.decode(dgram.data, len) ?: return
 
-        // Reset seq & re-ACK whenever Desktop starts a new streamer (e.g. Extend <-> Mirror switch).
+        // Spec 062 anti-hijack: never let a different LAN host steal lockedSenderIp via a new sessionTag.
+        if (state.lockedSenderIp != null && state.lockedSenderIp != senderIp) {
+            return
+        }
+        if (state.lockedSenderIp == null) {
+            state.lockedSenderIp = senderIp
+        }
         if (pkt.sessionTag != state.currentSessionTag) {
             state.currentSessionTag = pkt.sessionTag
             state.lastSeq = -1L
             state.lastAckSentNs = 0L
-            state.lockedSenderIp = senderIp
-        } else if (state.lockedSenderIp != null && state.lockedSenderIp != senderIp) {
-            return
         }
 
         val nowNs = System.nanoTime()
@@ -270,9 +278,10 @@ class CursorPlaneReceiver(
         thread = null
     }
 
-    private class ReceiveState {
-        var currentSessionTag: Int = -1
+    private class ReceiveState(
         var lockedSenderIp: String? = null
+    ) {
+        var currentSessionTag: Int = -1
         var lastSeq: Long = -1L
         var lastAckSentNs: Long = 0L
         var windowStartNs: Long = System.nanoTime()

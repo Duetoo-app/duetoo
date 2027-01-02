@@ -1197,7 +1197,9 @@ class DisplayActivity : AppCompatActivity() {
         val overlay = DisplayCursorOverlayView(this)
         parent.addView(overlay)
         cursorOverlayView = overlay
+        val expectedIp = host.substringBefore(":").trim()
         cursorPlaneReceiver = CursorPlaneReceiver(
+            expectedHostIp = expectedIp,
             onPacket = { pkt ->
                 overlay.post {
                     overlay.applyCursor(

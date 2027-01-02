@@ -227,11 +227,13 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         hideBakedCursor = false
         state.unlock()
         let streamer = CursorPlaneStreamer(displayID: displayID)
-        streamer.onPeerCursorPlaneConfirmed = { [weak self] in
-            self?.setSeparateCursorPlane(active: true)
+        streamer.onPeerCursorPlaneConfirmed = { [weak self, weak streamer] in
+            guard let self, let streamer, self.cursorStreamer === streamer else { return }
+            self.setSeparateCursorPlane(active: true)
         }
-        streamer.onPeerCursorPlaneLost = { [weak self] in
-            self?.setSeparateCursorPlane(active: false)
+        streamer.onPeerCursorPlaneLost = { [weak self, weak streamer] in
+            guard let self, let streamer, self.cursorStreamer === streamer else { return }
+            self.setSeparateCursorPlane(active: false)
         }
         streamer.start()
         cursorStreamer = streamer

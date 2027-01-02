@@ -27,6 +27,7 @@ final class CursorPlaneStreamer {
     private var peerConfirmed = false
     private var peerAddress: sockaddr_in?
     private var lastAckUptimeNs: UInt64 = 0
+    private var lastPacketSentUptimeNs: UInt64 = 0
     private var mainCursorTimer: Timer?
     private var lastCursorHash: Int = 0
     private var cachedShape: CursorPlaneShape = .arrow
@@ -35,6 +36,7 @@ final class CursorPlaneStreamer {
     var onPeerCursorPlaneLost: (() -> Void)?
 
     private static let ackWatchdogNs: UInt64 = 4_000_000_000
+    private static let keepaliveIntervalNs: UInt64 = 1_500_000_000
 
     init(displayID: CGDirectDisplayID) {
         self.displayID = displayID
@@ -42,8 +44,9 @@ final class CursorPlaneStreamer {
 
     deinit {
         timer?.cancel()
-        receiveSource?.cancel()
-        if socketFd >= 0 {
+        if let rx = receiveSource {
+            rx.cancel()
+        } else if socketFd >= 0 {
             Darwin.close(socketFd)
             socketFd = -1
         }
@@ -181,6 +184,9 @@ final class CursorPlaneStreamer {
         rxSource.setEventHandler { [weak self] in
             self?.drainAck(fd: fd)
         }
+        rxSource.setCancelHandler {
+            Darwin.close(fd)
+        }
         rxSource.resume()
         receiveSource = rxSource
 
@@ -196,23 +202,25 @@ final class CursorPlaneStreamer {
     private func stopOnQueue() {
         timer?.cancel()
         timer = nil
-        receiveSource?.cancel()
-        receiveSource = nil
-        if socketFd >= 0 {
+        if let rx = receiveSource {
+            rx.cancel()
+            receiveSource = nil
+        } else if socketFd >= 0 {
             Darwin.close(socketFd)
-            socketFd = -1
         }
+        socketFd = -1
         peerConfirmed = false
         peerAddress = nil
         lastAckUptimeNs = 0
+        lastPacketSentUptimeNs = 0
     }
 
     private func sampleAndSend() {
         guard socketFd >= 0 else { return }
+        let nowNs = DispatchTime.now().uptimeNanoseconds
 
         // Heartbeat watchdog: if UDP acks stop for >4s, restore baked cursor in video!
         if peerConfirmed && lastAckUptimeNs > 0 {
-            let nowNs = DispatchTime.now().uptimeNanoseconds
             if nowNs &- lastAckUptimeNs > Self.ackWatchdogNs {
                 peerConfirmed = false
                 peerAddress = nil
@@ -232,13 +240,17 @@ final class CursorPlaneStreamer {
         let qy = UInt16((normY * 65535.0).rounded())
         let shape = cachedShape
 
-        if visible == lastVisible && (!visible || (qx == lastQX && qy == lastQY && shape == lastShape)) {
-            return
-        }
+        let changed = visible != lastVisible
+            || (visible && (qx != lastQX || qy != lastQY || shape != lastShape))
+        let needsKeepalive = peerConfirmed
+            && (nowNs &- lastPacketSentUptimeNs >= Self.keepaliveIntervalNs)
+        guard changed || needsKeepalive else { return }
+
         lastVisible = visible
         lastQX = qx
         lastQY = qy
         lastShape = shape
+        lastPacketSentUptimeNs = nowNs
 
         seq &+= 1
         let packet = CursorPlanePacket(
