@@ -90,10 +90,18 @@ class VideoDecoder(
 
     private fun drainOutput(codec: MediaCodec) {
         val bufferInfo = MediaCodec.BufferInfo()
+        var latestIndex = -1
         var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
         while (outputBufferIndex >= 0) {
-            codec.releaseOutputBuffer(outputBufferIndex, true)
+            if (latestIndex >= 0) {
+                // Spec 061 Zero-Queue: drop superseded frames without rendering so lag never accumulates.
+                codec.releaseOutputBuffer(latestIndex, false)
+            }
+            latestIndex = outputBufferIndex
             outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+        }
+        if (latestIndex >= 0) {
+            codec.releaseOutputBuffer(latestIndex, true)
         }
     }
 
