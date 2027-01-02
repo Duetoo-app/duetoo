@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Clock, Download, Smartphone } from "lucide-react";
 import { siteConfig } from "@/config/site";
 import { useVisitorOS } from "@/lib/useVisitorOS";
@@ -33,6 +34,7 @@ export function SmartDownloadButton({
           </span>
         </CopperButton>
         {showSecondaryHint && (
+          // eslint-disable-next-line @next/next/no-html-link-for-pages
           <a
             href="/api/download/mac"
             className="mt-2 text-xs text-[#A7A6A3] underline decoration-[#E7A15A]/45 underline-offset-4 transition-colors hover:text-[#E7A15A]"
@@ -63,14 +65,14 @@ export function SmartDownloadButton({
           </span>
         </CopperButton>
         {showSecondaryHint && (
-          <a
+          <Link
             href={`/beta?lang=${locale}`}
             className="mt-2 text-xs text-[#A7A6A3] underline decoration-[#E7A15A]/45 underline-offset-4 transition-colors hover:text-[#E7A15A]"
           >
             {isAr
               ? "ستحتاج أيضًا لتثبيت تطبيق الماك (macOS 14+)"
               : "You’ll also install the companion app on your Mac"}
-          </a>
+          </Link>
         )}
       </div>
     );
