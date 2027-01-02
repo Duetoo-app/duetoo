@@ -1197,18 +1197,25 @@ class DisplayActivity : AppCompatActivity() {
         val overlay = DisplayCursorOverlayView(this)
         parent.addView(overlay)
         cursorOverlayView = overlay
-        cursorPlaneReceiver = CursorPlaneReceiver { pkt ->
-            overlay.post {
-                overlay.applyCursor(
-                    visible = pkt.visible,
-                    newShape = pkt.shape,
-                    normX = pkt.normX,
-                    normY = pkt.normY,
-                    surfaceWidth = videoSurface.width,
-                    surfaceHeight = videoSurface.height
-                )
+        cursorPlaneReceiver = CursorPlaneReceiver(
+            onPacket = { pkt ->
+                overlay.post {
+                    overlay.applyCursor(
+                        visible = pkt.visible,
+                        newShape = pkt.shape,
+                        normX = pkt.normX,
+                        normY = pkt.normY,
+                        surfaceWidth = videoSurface.width,
+                        surfaceHeight = videoSurface.height
+                    )
+                }
+            },
+            onCursorBitmap = { bmp, hotXRatio, hotYRatio ->
+                overlay.post {
+                    overlay.updateCursorBitmap(bmp, hotXRatio, hotYRatio)
+                }
             }
-        }
+        )
     }
 
     companion object {

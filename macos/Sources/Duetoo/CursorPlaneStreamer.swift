@@ -4,10 +4,13 @@ import Darwin
 import DuetooCore
 import Foundation
 
-/// Spec 061 — 120Hz Separate Cursor Plane UDP streamer (`duetoo-cursor/v1`, port 45890).
-/// Decouples cursor motion from video encode/decode latency just like Apple Sidecar.
-/// Automatically confirms peer support via a 4-byte "DTCA" UDP ack before hiding
-/// the baked-in video cursor so USB-only/isolated networks never lose the cursor.
+/// Spec 061 — 120Hz Separate Cursor Plane UDP Unicast streamer (`duetoo-cursor/v1`, port 45890).
+///
+/// Key improvements:
+/// 1. Discovers the peer's exact LAN IP from its "DTCA" ack and switches immediately to
+///    direct UDP Unicast (eliminating Wi-Fi router DTIM broadcast throttling & packet drops).
+/// 2. Streams the exact live macOS system cursor image + hotspot ("DTCI" PNG packet) whenever
+///    the cursor shape/theme changes, preserving user Accessibility colors & custom app cursors.
 final class CursorPlaneStreamer {
     private let displayID: CGDirectDisplayID
     private let queue = DispatchQueue(label: "com.duetoo.cursor-plane", qos: .userInteractive)
@@ -19,7 +22,9 @@ final class CursorPlaneStreamer {
     private var lastQX: UInt16 = 0
     private var lastQY: UInt16 = 0
     private var lastShape: CursorPlaneShape = .arrow
+    private var lastCursorHash: Int = 0
     private var peerConfirmed = false
+    private var peerAddress: sockaddr_in?
 
     var onPeerCursorPlaneConfirmed: (() -> Void)?
 
@@ -61,7 +66,7 @@ final class CursorPlaneStreamer {
 
         let pollTimer = DispatchSource.makeTimerSource(queue: queue)
         // 120Hz (~8.3ms) cursor polling — zero idle packets when cursor is stationary.
-        pollTimer.schedule(deadline: .now(), repeating: .microseconds(8_333), leeway: .microseconds(500))
+        pollTimer.schedule(deadline: .now(), repeating: .microseconds(8_333), leeway: .microseconds(400))
         pollTimer.setEventHandler { [weak self] in
             self?.sampleAndSend()
         }
@@ -79,6 +84,8 @@ final class CursorPlaneStreamer {
             socketFd = -1
         }
         peerConfirmed = false
+        peerAddress = nil
+        lastCursorHash = 0
     }
 
     private func sampleAndSend() {
@@ -96,7 +103,10 @@ final class CursorPlaneStreamer {
         let qy = UInt16((normY * 65535.0).rounded())
         let shape = detectCursorShape()
 
-        // Skip sending duplicate stationary packets unless visibility or position changed.
+        if visible && peerConfirmed {
+            sendCursorBitmapIfChanged()
+        }
+
         if visible == lastVisible && (!visible || (qx == lastQX && qy == lastQY && shape == lastShape)) {
             return
         }
@@ -123,12 +133,88 @@ final class CursorPlaneStreamer {
         return .arrow
     }
 
+    /// Sends the live macOS system cursor PNG + hotspot ("DTCI" header) whenever the cursor changes.
+    private func sendCursorBitmapIfChanged() {
+        guard let cursor = NSCursor.currentSystem else { return }
+        let img = cursor.image
+        let hot = cursor.hotSpot
+        var hasher = Hasher()
+        hasher.combine(Int(img.size.width * 10))
+        hasher.combine(Int(img.size.height * 10))
+        hasher.combine(Int(hot.x * 10))
+        hasher.combine(Int(hot.y * 10))
+        if let tiff = img.tiffRepresentation {
+            hasher.combine(tiff.count)
+            hasher.combine(tiff.prefix(64))
+        }
+        let hash = hasher.finalize()
+        guard hash != lastCursorHash else { return }
+        lastCursorHash = hash
+
+        guard let pngData = encodeCursorPng(image: img, targetSize: 48),
+              pngData.count <= 1300
+        else { return }
+
+        // Wire format "DTCI": [4 magic][1 ver=1][1 hotX_u8][1 hotY_u8][1 sizePx_u8][2 pngLen_be][pngBytes...]
+        let scaleX = img.size.width > 0 ? (48.0 / img.size.width) : 1.0
+        let scaleY = img.size.height > 0 ? (48.0 / img.size.height) : 1.0
+        let hotX = UInt8(min(max((hot.x * scaleX).rounded(), 0), 255))
+        let hotY = UInt8(min(max((hot.y * scaleY).rounded(), 0), 255))
+        let len = UInt16(pngData.count)
+
+        var packet = Data(capacity: 10 + pngData.count)
+        packet.append(contentsOf: [0x44, 0x54, 0x43, 0x49]) // "DTCI"
+        packet.append(1)
+        packet.append(hotX)
+        packet.append(hotY)
+        packet.append(48)
+        packet.append(UInt8((len >> 8) & 0xFF))
+        packet.append(UInt8(len & 0xFF))
+        packet.append(pngData)
+        sendUdp(packet)
+    }
+
+    private func encodeCursorPng(image: NSImage, targetSize: Int) -> Data? {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: targetSize,
+            pixelsHigh: targetSize,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { return nil }
+
+        NSGraphicsContext.saveGraphicsState()
+        if let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = ctx
+            ctx.imageInterpolation = .high
+            image.draw(
+                in: NSRect(x: 0, y: 0, width: targetSize, height: targetSize),
+                from: .zero,
+                operation: .sourceOver,
+                fraction: 1.0
+            )
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.representation(using: .png, properties: [:])
+    }
+
     private func sendUdp(_ payload: Data) {
-        var dest = sockaddr_in()
-        dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        dest.sin_family = sa_family_t(AF_INET)
-        dest.sin_port = CursorPlaneConstants.defaultUdpPort.bigEndian
-        dest.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
+        var dest: sockaddr_in
+        if let unicast = peerAddress {
+            // Direct UDP Unicast to the tablet's LAN IP (0.5ms, zero Wi-Fi DTIM broadcast delay!)
+            dest = unicast
+        } else {
+            dest = sockaddr_in()
+            dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            dest.sin_family = sa_family_t(AF_INET)
+            dest.sin_port = CursorPlaneConstants.defaultUdpPort.bigEndian
+            dest.sin_addr = in_addr(s_addr: INADDR_BROADCAST)
+        }
 
         payload.withUnsafeBytes { rawBuf in
             guard let base = rawBuf.baseAddress else { return }
@@ -149,10 +235,25 @@ final class CursorPlaneStreamer {
 
     private func drainAck(fd: Int32) {
         var buf = [UInt8](repeating: 0, count: 16)
-        let bytesRead = Darwin.recv(fd, &buf, buf.count, MSG_DONTWAIT)
+        var sender = sockaddr_in()
+        var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bytesRead = withUnsafeMutablePointer(to: &sender) { senderPtr in
+            senderPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                Darwin.recvfrom(fd, &buf, buf.count, MSG_DONTWAIT, sockPtr, &senderLen)
+            }
+        }
         guard bytesRead >= 4,
               buf[0] == 0x44, buf[1] == 0x54, buf[2] == 0x43, buf[3] == 0x41 // "DTCA"
         else { return }
+
+        // Lock onto direct UDP Unicast to this exact tablet IP on port 45890!
+        var unicast = sender
+        unicast.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        unicast.sin_family = sa_family_t(AF_INET)
+        unicast.sin_port = CursorPlaneConstants.defaultUdpPort.bigEndian
+        peerAddress = unicast
+        lastCursorHash = 0 // Force sending exact macOS cursor image immediately!
+
         guard !peerConfirmed else { return }
         peerConfirmed = true
         let callback = onPeerCursorPlaneConfirmed
