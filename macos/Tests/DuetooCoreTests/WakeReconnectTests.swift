@@ -34,6 +34,12 @@ final class WakeReconnectTests: XCTestCase {
         let otherPriv = crypto.generatePrivateKey()
         let otherPub = try crypto.publicKey(privateKey: otherPriv)
         XCTAssertFalse(packet.verify(crypto: crypto, hostPublicKey: otherPub, nowMs: nowMs))
+
+        // Encoded JSON roundtrip + invalid base64url
+        let encoded = try packet.encodedJSON()
+        let decoded = try JSONDecoder().decode(WakeRequestPacket.self, from: encoded)
+        XCTAssertEqual(decoded, packet)
+        XCTAssertEqual(WakeRequestPacket.base64UrlDecode("QQ"), Data("A".utf8))
     }
 
     func testReplyPacketDecodesAckNackAndDecision() {
@@ -60,6 +66,18 @@ final class WakeReconnectTests: XCTestCase {
             WakeReplyPacket.decode(from: decisionJson),
             .decision(requestId: "req-1", decision: .forgotten)
         )
+
+        // Invalid / unknown reply packets return nil
+        XCTAssertNil(WakeReplyPacket.decode(from: Data("{}".utf8)))
+        XCTAssertNil(WakeReplyPacket.decode(from: Data("""
+        {"v":1,"type":"wake_nack","request_id":"r","reason":"unknown"}
+        """.utf8)))
+        XCTAssertNil(WakeReplyPacket.decode(from: Data("""
+        {"v":1,"type":"wake_decision","request_id":"r","decision":"unknown"}
+        """.utf8)))
+        XCTAssertNil(WakeReplyPacket.decode(from: Data("""
+        {"v":1,"type":"other","request_id":"r"}
+        """.utf8)))
     }
 
     func testStateMachineHappyPathAndDeduplication() {
@@ -138,5 +156,40 @@ final class WakeReconnectTests: XCTestCase {
             ),
             .appNotInstalled
         )
+    }
+
+    func testStateMachineBusyConnectTimeoutAndCancelBranches() {
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(
+                state: .searching(requestId: "r7"),
+                event: .receivedNack(requestId: "r7", reason: .busy)
+            ),
+            .busyWithOtherHost
+        )
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(
+                state: .connecting(requestId: "r8"),
+                event: .connectTimedOut(requestId: "r8")
+            ),
+            .unreachable
+        )
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(state: .awaitingApproval(requestId: "r9"), event: .cancel),
+            .idle
+        )
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(state: .idle, event: .decisionTimedOut(requestId: "r9")),
+            .idle
+        )
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(state: .idle, event: .receivedDecision(requestId: "r9", decision: .allow)),
+            .idle
+        )
+        XCTAssertEqual(
+            WakeReconnectStateMachine.reduce(state: .idle, event: .receivedNack(requestId: "r9", reason: .busy)),
+            .idle
+        )
+        XCTAssertNil(WakeReconnectState.idle.activeRequestId)
+        XCTAssertFalse(WakeReconnectState.idle.isInFlight)
     }
 }

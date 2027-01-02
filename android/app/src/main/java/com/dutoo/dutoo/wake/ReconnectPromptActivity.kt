@@ -1,3 +1,5 @@
+@file:Suppress("MagicNumber", "LongMethod", "CyclomaticComplexMethod")
+
 package com.dutoo.dutoo.wake
 
 import android.app.Activity
@@ -201,7 +203,13 @@ class ReconnectPromptActivity : Activity() {
         sheet.addView(subtitle)
         sheet.addView(alwaysAllowCheck)
         sheet.addView(allowBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)))
-        sheet.addView(secondaryRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        sheet.addView(
+            secondaryRow,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        )
 
         root.addView(
             sheet,

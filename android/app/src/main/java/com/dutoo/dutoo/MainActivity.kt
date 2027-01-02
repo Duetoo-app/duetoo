@@ -104,7 +104,6 @@ class MainActivity : AppCompatActivity() {
                     autoConnectSettings.markPaired(hex)
                     autoConnectSettings.setNeedsPairing(hex, false)
                     com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
-                    runOnUiThread { maybePromptOverlayPermission() }
                 }
                 is HostTrustEvent.Revoked -> {
                     val hex = event.hostId.joinToString("") { "%02x".format(it) }
@@ -117,9 +116,6 @@ class MainActivity : AppCompatActivity() {
         AppHostTrust.broadcaster.register(observer, "auto-connect-settings")
         com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
         requestNotificationsPermissionIfNeeded()
-        if (com.dutoo.dutoo.protocol.PrefsHostPinStore(this).list().isNotEmpty()) {
-            maybePromptOverlayPermission()
-        }
         handleIntent(intent)
     }
 
@@ -589,33 +585,8 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun maybePromptOverlayPermission() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
-        if (android.provider.Settings.canDrawOverlays(this)) return
-        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_OVERLAY_PROMPT_DISMISSED, false)) return
-        AlertDialog.Builder(this)
-            .setTitle("Instant Reconnect Pop-up")
-            .setMessage(
-                "Allow Duetoo to display over other apps so reconnect requests from your " +
-                    "computer appear instantly as a pop-up sheet."
-            )
-            .setPositiveButton("Allow") { _, _ ->
-                val intent = Intent(
-                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                    android.net.Uri.parse("package:$packageName")
-                )
-                runCatching { startActivity(intent) }
-            }
-            .setNegativeButton("Not now") { _, _ ->
-                prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_DISMISSED, true).apply()
-            }
-            .show()
-    }
-
     companion object {
         private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
-        private const val KEY_OVERLAY_PROMPT_DISMISSED = "overlay_prompt_dismissed"
         private const val REQ_POST_NOTIFICATIONS = 6010
         const val EXTRA_WAKE_HOST_IP = "duetoo_wake_host_ip"
         const val EXTRA_WAKE_HOST_PORT = "duetoo_wake_host_port"

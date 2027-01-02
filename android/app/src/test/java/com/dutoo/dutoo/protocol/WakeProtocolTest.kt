@@ -104,9 +104,11 @@ class WakeProtocolTest {
         assertEquals("wake_decision", dec.getString("type"))
         assertEquals("forgotten", dec.getString("decision"))
 
-        val parsed = WakeProtocol.parseRequest(
-            """{"v":1,"type":"wake_request","request_id":"r1","timestamp_ms":100,"host_fp":"abcd","host_name":"WinPC","host_os":"windows","host_ip":"10.0.0.5","host_port":45888,"reply_port":51000,"target_device_id":"1122","requested_mode":"companion","sig_b64":"AAAA"}"""
-        )
+        val rawJson = """{"v":1,"type":"wake_request","request_id":"r1","timestamp_ms":100,""" +
+            """"host_fp":"abcd","host_name":"WinPC","host_os":"windows","host_ip":"10.0.0.5",""" +
+            """"host_port":45888,"reply_port":51000,"target_device_id":"1122",""" +
+            """"requested_mode":"companion","sig_b64":"AAAA"}"""
+        val parsed = WakeProtocol.parseRequest(rawJson)
         assertNotNull(parsed)
         assertEquals("windows", parsed?.hostOs)
     }

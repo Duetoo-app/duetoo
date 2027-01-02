@@ -21,19 +21,22 @@ public struct CursorPlanePacket: Equatable, Sendable {
     public let normX: Double
     public let normY: Double
     public let seq: UInt32
+    public let sessionTag: UInt16
 
     public init(
         visible: Bool,
         shape: CursorPlaneShape = .arrow,
         normX: Double,
         normY: Double,
-        seq: UInt32
+        seq: UInt32,
+        sessionTag: UInt16 = 0
     ) {
         self.visible = visible
         self.shape = shape
         self.normX = min(max(normX, 0.0), 1.0)
         self.normY = min(max(normY, 0.0), 1.0)
         self.seq = seq
+        self.sessionTag = sessionTag
     }
 
     public func encode() -> Data {
@@ -59,6 +62,8 @@ public struct CursorPlanePacket: Equatable, Sendable {
         bytes[11] = UInt8((seq >> 16) & 0xFF)
         bytes[12] = UInt8((seq >> 8) & 0xFF)
         bytes[13] = UInt8(seq & 0xFF)
+        bytes[14] = UInt8((sessionTag >> 8) & 0xFF)
+        bytes[15] = UInt8(sessionTag & 0xFF)
 
         return Data(bytes)
     }
@@ -82,13 +87,15 @@ public struct CursorPlanePacket: Equatable, Sendable {
             | (UInt32(bytes[11]) << 16)
             | (UInt32(bytes[12]) << 8)
             | UInt32(bytes[13])
+        let sessionTag = (UInt16(bytes[14]) << 8) | UInt16(bytes[15])
 
         return CursorPlanePacket(
             visible: visible,
             shape: shape,
             normX: Double(qx) / 65535.0,
             normY: Double(qy) / 65535.0,
-            seq: seq
+            seq: seq,
+            sessionTag: sessionTag
         )
     }
 

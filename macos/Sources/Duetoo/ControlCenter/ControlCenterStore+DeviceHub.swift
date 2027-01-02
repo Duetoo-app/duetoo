@@ -1,7 +1,40 @@
+import AppKit
 import DuetooCore
 import Foundation
 
 extension ControlCenterStore {
+    static func displaySpec(for screen: NSScreen, displayID: CGDirectDisplayID) -> DisplaySpec {
+        let mode = CGDisplayCopyDisplayMode(displayID)
+        let widthPx: Int
+        let heightPx: Int
+        if let mode, mode.pixelWidth > 0, mode.pixelHeight > 0 {
+            widthPx = mode.pixelWidth
+            heightPx = mode.pixelHeight
+        } else {
+            let scale = screen.backingScaleFactor
+            widthPx = Int((screen.frame.width * scale).rounded())
+            heightPx = Int((screen.frame.height * scale).rounded())
+        }
+        let refreshHz: Int
+        if let mode, mode.refreshRate > 0 {
+            refreshHz = Int(mode.refreshRate.rounded())
+        } else {
+            refreshHz = max(screen.maximumFramesPerSecond, 60)
+        }
+        return DisplaySpec(widthPx: widthPx, heightPx: heightPx, refreshHz: refreshHz)
+    }
+
+    static func fallbackHostDisplaySpec() -> DisplaySpec {
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
+            return DisplaySpec(widthPx: 2560, heightPx: 1600, refreshHz: 60)
+        }
+        let scale = screen.backingScaleFactor
+        let widthPx = Int((screen.frame.width * scale).rounded())
+        let heightPx = Int((screen.frame.height * scale).rounded())
+        let refreshHz = max(screen.maximumFramesPerSecond, 60)
+        return DisplaySpec(widthPx: widthPx, heightPx: heightPx, refreshHz: refreshHz)
+    }
+
     func setAutoStartDisplayOnConnect(_ enabled: Bool) {
         appDelegate?.autoStartDisplayOnConnect = enabled
         autoStartDisplayOnConnect = enabled

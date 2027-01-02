@@ -8,7 +8,8 @@ final class CursorPlaneProtocolTests: XCTestCase {
             shape: .pointingHand,
             normX: 0.75,
             normY: 0.25,
-            seq: 42
+            seq: 42,
+            sessionTag: 0xBEEF
         )
         let data = pkt.encode()
         XCTAssertEqual(data.count, CursorPlaneConstants.packetSize)
@@ -18,6 +19,7 @@ final class CursorPlaneProtocolTests: XCTestCase {
         XCTAssertEqual(decoded?.visible, true)
         XCTAssertEqual(decoded?.shape, .pointingHand)
         XCTAssertEqual(decoded?.seq, 42)
+        XCTAssertEqual(decoded?.sessionTag, 0xBEEF)
         XCTAssertEqual(decoded?.normX ?? -1, 0.75, accuracy: 0.0001)
         XCTAssertEqual(decoded?.normY ?? -1, 0.25, accuracy: 0.0001)
 

@@ -1,3 +1,5 @@
+@file:Suppress("ComplexCondition", "ReturnCount")
+
 package com.dutoo.dutoo.protocol
 
 import org.json.JSONObject
@@ -57,7 +59,9 @@ object WakeProtocol {
             req.timestampMs.toString(),
             req.hostFp.lowercase(),
             req.targetDeviceId.lowercase(),
+            req.hostIp.trim(),
             req.hostPort.toString(),
+            req.replyPort.toString(),
             req.requestedMode
         ).joinToString("\n")
         return canonical.toByteArray(Charsets.UTF_8)
@@ -110,9 +114,6 @@ object WakeProtocol {
         if (abs(nowMs - req.timestampMs) > MAX_CLOCK_SKEW_MS) {
             return VerificationResult.IgnoredExpiredOrReplay
         }
-        if (replayCache != null && replayCache.markAndCheckDuplicate(req.requestId)) {
-            return VerificationResult.IgnoredExpiredOrReplay
-        }
 
         val matchedHost = savedHosts.firstOrNull { host ->
             val fpHex = PairingCrypto.hostFingerprint(host.hostPub)
@@ -128,11 +129,14 @@ object WakeProtocol {
             message = canonicalMessage(req),
             rawSig = sigBytes
         )
-        return if (ok) {
-            VerificationResult.Verified(matchedHost)
-        } else {
-            VerificationResult.InvalidSignature
+        if (!ok) return VerificationResult.InvalidSignature
+
+        // Spec 062: Only mark replay cache AFTER signature verification succeeds
+        // so unauthenticated spoofed packets cannot poison valid request IDs.
+        if (replayCache != null && replayCache.markAndCheckDuplicate(req.requestId)) {
+            return VerificationResult.IgnoredExpiredOrReplay
         }
+        return VerificationResult.Verified(matchedHost)
     }
 
     fun encodeAck(requestId: String, deviceIdHex: String, autoApproved: Boolean): ByteArray =
