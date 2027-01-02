@@ -56,7 +56,7 @@ export const siteConfig = {
   displayName: "Duetoo",
   siteUrl:
     cleanEnvString(process.env.NEXT_PUBLIC_SITE_URL) ||
-    "https://duetoo-landing.vercel.app",
+    "https://duetoo.vercel.app",
 
   checkoutMode: effectiveCheckoutMode,
   configuredCheckoutMode,
