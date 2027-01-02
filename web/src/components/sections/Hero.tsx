@@ -20,7 +20,7 @@ interface HeroProps {
   onOpenCheckout: () => void;
 }
 
-export function Hero({ dict, onOpenCheckout }: HeroProps) {
+export function Hero({ dict, onOpenCheckout: _onOpenCheckout }: HeroProps) {
   const [view, setView] = useState<"official_film" | "real_ui">("official_film");
   const [isMuted, setIsMuted] = useState(true);
   const [videoFailed, setVideoFailed] = useState(false);
