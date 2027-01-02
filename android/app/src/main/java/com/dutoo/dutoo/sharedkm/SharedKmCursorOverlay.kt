@@ -10,42 +10,55 @@ import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.widget.FrameLayout
 
 /**
- * Circular touch-pad cursor overlay rendered via `TYPE_ACCESSIBILITY_OVERLAY` (Spec 026 D2=A).
- * Feels native to Android touch gestures (like iPadOS Universal Control), requires zero extra
- * OS permissions beyond AccessibilityService, and never intercepts touch.
+ * Circular touch-pad cursor overlay rendered via `TYPE_ACCESSIBILITY_OVERLAY` (Spec 026 / Spec 061).
+ *
+ * Spec 061 optimization: attaches ONE static full-screen transparent container once and moves
+ * the cursor child view via GPU `translationX` / `translationY` (RenderThread matrix transform,
+ * < 0.1ms) instead of calling `WindowManager.updateViewLayout()` on every mouse move (which
+ * triggered a 5-15ms Binder IPC + SurfaceFlinger global relayout at 60Hz).
  */
 class SharedKmCursorOverlay(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    private var container: FrameLayout? = null
     private var cursorView: CircleCursorView? = null
-    private var params: WindowManager.LayoutParams? = null
-    private var halfSizePx: Int = 12
+    private var halfSizePx: Float = 12f
 
     fun showAt(px: Float, py: Float) {
         val wm = windowManager ?: return
-        if (cursorView == null) {
+        if (container == null) {
             val density = context.resources.displayMetrics.density
             val sizePx = (24f * density).toInt().coerceAtLeast(24)
-            halfSizePx = sizePx / 2
+            halfSizePx = sizePx * 0.5f
+
+            val root = FrameLayout(context).apply {
+                clipChildren = false
+                clipToPadding = false
+            }
+            val view = CircleCursorView(context).apply {
+                translationX = px - halfSizePx
+                translationY = py - halfSizePx
+            }
+            root.addView(view, FrameLayout.LayoutParams(sizePx, sizePx))
+
             val lp = WindowManager.LayoutParams(
-                sizePx,
-                sizePx,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.TOP or Gravity.START
-                x = px.toInt() - halfSizePx
-                y = py.toInt() - halfSizePx
             }
-            val view = CircleCursorView(context)
             runCatching {
-                wm.addView(view, lp)
+                wm.addView(root, lp)
+                container = root
                 cursorView = view
-                params = lp
             }
         } else {
             moveTo(px, py)
@@ -53,12 +66,9 @@ class SharedKmCursorOverlay(private val context: Context) {
     }
 
     fun moveTo(px: Float, py: Float) {
-        val wm = windowManager ?: return
         val view = cursorView ?: return
-        val lp = params ?: return
-        lp.x = px.toInt() - halfSizePx
-        lp.y = py.toInt() - halfSizePx
-        runCatching { wm.updateViewLayout(view, lp) }
+        view.translationX = px - halfSizePx
+        view.translationY = py - halfSizePx
     }
 
     fun setPressed(pressed: Boolean) {
@@ -67,10 +77,10 @@ class SharedKmCursorOverlay(private val context: Context) {
 
     fun hide() {
         val wm = windowManager ?: return
-        val view = cursorView ?: return
+        val root = container ?: return
+        container = null
         cursorView = null
-        params = null
-        runCatching { wm.removeView(view) }
+        runCatching { wm.removeView(root) }
     }
 
     private class CircleCursorView(context: Context) : View(context) {

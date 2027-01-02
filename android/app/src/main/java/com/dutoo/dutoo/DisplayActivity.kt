@@ -249,6 +249,7 @@ class DisplayActivity : AppCompatActivity() {
         DeviceHubControl.delegate = deviceHubDelegate
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         initViews()
+        attachSeparateCursorOverlay()
         // A recreated Activity (rotation, system kill) re-attaches to the
         // session the holder already owns; only a fresh launch connects.
         sessionRequested = savedInstanceState != null
@@ -271,6 +272,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        cursorPlaneReceiver?.start()
         webcamPrompter.attach()
         DeviceHubControl.pushTelemetryNow()
         com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(
@@ -1134,6 +1136,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        cursorPlaneReceiver?.stop()
         webcamPrompter.detach()
         com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
         detachObserver()
@@ -1141,6 +1144,9 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cursorPlaneReceiver?.stop()
+        cursorPlaneReceiver = null
+        cursorOverlayView = null
         if (DeviceHubControl.delegate === deviceHubDelegate) {
             DeviceHubControl.delegate = null
         }
@@ -1180,6 +1186,28 @@ class DisplayActivity : AppCompatActivity() {
             hideSystemUI()
             // Spec 022: Android→Mac clipboard read on focus gained.
             ClipboardFocusBridge.onFocusGained(this)
+        }
+    }
+
+    private var cursorOverlayView: DisplayCursorOverlayView? = null
+    private var cursorPlaneReceiver: CursorPlaneReceiver? = null
+
+    private fun attachSeparateCursorOverlay() {
+        val parent = videoSurface.parent as? android.view.ViewGroup ?: return
+        val overlay = DisplayCursorOverlayView(this)
+        parent.addView(overlay)
+        cursorOverlayView = overlay
+        cursorPlaneReceiver = CursorPlaneReceiver { pkt ->
+            overlay.post {
+                overlay.applyCursor(
+                    visible = pkt.visible,
+                    newShape = pkt.shape,
+                    normX = pkt.normX,
+                    normY = pkt.normY,
+                    surfaceWidth = videoSurface.width,
+                    surfaceHeight = videoSurface.height
+                )
+            }
         }
     }
 
