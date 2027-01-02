@@ -31,7 +31,7 @@ final class WakeReconnectCoordinator: ObservableObject {
     func reconnect(
         deviceId: Data,
         requestedMode: WakeRequestedMode = .companion,
-        hostPort: UInt16 = 45888
+        hostPort: UInt16 = 7100
     ) {
         let current = state(for: deviceId)
         guard !current.isInFlight else { return }
@@ -102,10 +102,20 @@ final class WakeReconnectCoordinator: ObservableObject {
         let payloadB64 = WakeRequestPacket.base64UrlEncode(packetBytes)
         let usbTask = Task.detached(priority: .userInitiated) { [weak self] in
             let outcome = Self.tryUsbAdbWake(payloadB64: payloadB64, hostPort: hostPort)
-            if outcome == .appNotInstalled {
+            switch outcome {
+            case .sent:
+                await MainActor.run { [weak self] in
+                    self?.applyEvent(
+                        .receivedAck(requestId: requestId, autoApproved: false),
+                        for: deviceId
+                    )
+                }
+            case .appNotInstalled:
                 await MainActor.run { [weak self] in
                     self?.applyEvent(.usbAppNotInstalled(requestId: requestId), for: deviceId)
                 }
+            case .noUsbDevice:
+                break
             }
         }
         tasks.append(usbTask)
@@ -322,7 +332,8 @@ private extension WakeReconnectCoordinator {
                     "-s", serial, "shell", "am", "broadcast",
                     "-n", "com.dutoo.dutoo/.wake.WakeReceiver",
                     "-a", "com.dutoo.dutoo.ACTION_WAKE_RECONNECT",
-                    "--es", "payload", payloadB64
+                    "--es", "payload", payloadB64,
+                    "--ez", "via_usb", "true"
                 ]
             )
             anySent = true

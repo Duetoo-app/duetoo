@@ -156,19 +156,18 @@ class DisplayActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentGranted)
-        val metrics = resources.displayMetrics
-        val isPhone = resources.configuration.smallestScreenWidthDp < 600
+        val (physW, physH, densityDpi, isPhone) = physicalDisplayMetrics()
         // DisplayActivity is locked to landscape, so phones return to portrait
         // immediately after moveTaskToBack(true). Size phone capture in portrait.
         val captureW = if (isPhone) {
-            minOf(metrics.widthPixels, metrics.heightPixels)
+            minOf(physW, physH)
         } else {
-            metrics.widthPixels
+            physW
         }
         val captureH = if (isPhone) {
-            maxOf(metrics.widthPixels, metrics.heightPixels)
+            maxOf(physW, physH)
         } else {
-            metrics.heightPixels
+            physH
         }
         val probe = EncoderProbe.probe()
         val plan = CastEncodePlan.plan(
@@ -185,7 +184,7 @@ class DisplayActivity : AppCompatActivity() {
             macName = host.ifBlank { "Host" },
             width = plan.size.width,
             height = plan.size.height,
-            densityDpi = metrics.densityDpi
+            densityDpi = densityDpi
         )
         sharingScreen = true
         updateShareCastChip()
@@ -254,6 +253,9 @@ class DisplayActivity : AppCompatActivity() {
         // session the holder already owns; only a fresh launch connects.
         sessionRequested = savedInstanceState != null
         if (savedInstanceState == null) startStreaming()
+        if (intent.getBooleanExtra(EXTRA_RETURN_TO_BACKGROUND, false)) {
+            moveTaskToBack(true)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -855,7 +857,7 @@ class DisplayActivity : AppCompatActivity() {
     )
 
     private fun sendReverseCastRequestIfReady(handler: ReverseCastHandler) {
-        val metrics = resources.displayMetrics
+        val (physW, physH, densityDpi, _) = physicalDisplayMetrics()
         val phoneParams = EncoderProbe.probe().toPhoneParams()
         if (!sharingScreen) {
             CastRuntime.controller.reset()
@@ -869,9 +871,9 @@ class DisplayActivity : AppCompatActivity() {
         if (!step.effects.contains(ReverseCastController.Effect.SendCastRequest)) return
         val request = CastRequest(
             codecMask = phoneParams?.codecMask ?: ReverseCastCapability.CODEC_AVC,
-            screenWidth = metrics.widthPixels,
-            screenHeight = metrics.heightPixels,
-            densityDpi = metrics.densityDpi,
+            screenWidth = physW,
+            screenHeight = physH,
+            densityDpi = densityDpi,
             sdkInt = Build.VERSION.SDK_INT,
             flags = phoneParams?.flags ?: 0
         )
@@ -899,17 +901,50 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Reads the true physical display bounds (ignoring HarmonyOS / OneUI floating-window
+     * or split-screen dimensions) so tablets are never misclassified as phones.
+     */
+    private fun physicalDisplayMetrics(): PhysicalMetrics {
+        val resMetrics = resources.displayMetrics
+        val density = resMetrics.density.coerceAtLeast(1f)
+        val densityDpi = resMetrics.densityDpi
+        val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val real = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(real)
+            real.widthPixels to real.heightPixels
+        }
+        val smallestDp = minOf(w, h) / density
+        return PhysicalMetrics(
+            widthPx = w,
+            heightPx = h,
+            densityDpi = densityDpi,
+            isPhone = smallestDp < 600f
+        )
+    }
+
+    private data class PhysicalMetrics(
+        val widthPx: Int,
+        val heightPx: Int,
+        val densityDpi: Int,
+        val isPhone: Boolean
+    )
+
     private fun helloForThisDisplay(): HelloMessage {
-        val metrics: DisplayMetrics = resources.displayMetrics
+        val (physW, physH, densityDpi, _) = physicalDisplayMetrics()
         val profiles = AvcCapabilities.decoderProfiles().toMutableList()
         HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
             ?.let { profiles.add(it) }
         profiles.add(CapabilityGate.controlEntry())
         return HelloMessage(
             version = 3,
-            widthPx = metrics.widthPixels,
-            heightPx = metrics.heightPixels,
-            densityDpi = metrics.densityDpi,
+            widthPx = physW,
+            heightPx = physH,
+            densityDpi = densityDpi,
             profiles = profiles
         )
     }
@@ -1150,6 +1185,7 @@ class DisplayActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_HOST = "host"
+        const val EXTRA_RETURN_TO_BACKGROUND = "duetoo_return_to_background"
         const val EXTRA_QR_URI = "qr_uri"
         const val EXTRA_AUTH_INTENT = "auth_intent"
     }

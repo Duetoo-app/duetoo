@@ -15,13 +15,20 @@ struct DeviceHardwarePreview: View {
     let isReverseCasting: Bool
     let previewImage: NSImage?
     let onTapCast: () -> Void
+    var onTapReconnect: (() -> Void)?
 
     @State private var isHovering = false
+
+    private var isInteractive: Bool {
+        isConnected || onTapReconnect != nil
+    }
 
     var body: some View {
         Button {
             if isConnected {
                 onTapCast()
+            } else {
+                onTapReconnect?()
             }
         } label: {
             ZStack {
@@ -33,6 +40,8 @@ struct DeviceHardwarePreview: View {
                 }
                 if isConnected, isHovering {
                     hoverCastOverlay
+                } else if !isConnected, onTapReconnect != nil {
+                    standbyReconnectBadge
                 }
             }
             .animation(.spring(response: 0.32, dampingFraction: 0.82), value: metrics)
@@ -40,12 +49,12 @@ struct DeviceHardwarePreview: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isConnected)
+        .disabled(!isInteractive)
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.16)) {
                 isHovering = hovering
             }
-            if isConnected {
+            if isInteractive {
                 if hovering {
                     NSCursor.pointingHand.push()
                 } else {
@@ -53,6 +62,26 @@ struct DeviceHardwarePreview: View {
                 }
             }
         }
+    }
+
+    private var standbyReconnectBadge: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(isHovering ? BrandTheme.onCopper : BrandTheme.copper)
+                .padding(9)
+                .background(
+                    Circle().fill(
+                        isHovering
+                            ? AnyShapeStyle(BrandTheme.warmCopperGradient)
+                            : AnyShapeStyle(BrandTheme.cardSurface.opacity(0.92))
+                    )
+                )
+                .overlay(
+                    Circle().stroke(BrandTheme.copper.opacity(0.5), lineWidth: 1)
+                )
+        }
+        .opacity(isHovering ? 1.0 : 0.85)
     }
 
     private var ambientGlow: some View {

@@ -96,8 +96,9 @@
         <activity
             android:name=".wake.ReconnectPromptActivity"
             android:exported="false"
+            android:taskAffinity="com.dutoo.dutoo.wake"
             android:excludeFromRecents="true"
-            android:launchMode="singleTop"
+            android:launchMode="singleInstance"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- Spec 060: Background UDP wake listener & USB/notification wake receiver -->

@@ -108,10 +108,14 @@ struct DevicesView: View {
                 isConnected: isConnected,
                 isLive: store.isPreviewLive(for: row),
                 isReverseCasting: store.isReverseCastingByDevice[row.deviceId] ?? false,
-                previewImage: store.previewImagesByDevice[row.deviceId]
-            ) {
-                store.triggerQuickAction(.reverseCast, for: row.deviceId)
-            }
+                previewImage: store.previewImagesByDevice[row.deviceId],
+                onTapCast: {
+                    store.triggerQuickAction(.reverseCast, for: row.deviceId)
+                },
+                onTapReconnect: row.status == .trusted
+                    ? { store.wakeCoordinator.reconnect(deviceId: row.deviceId) }
+                    : nil
+            )
 
             heroCardDetails(row: row, formFactor: formFactor, isConnected: isConnected)
         }
@@ -306,6 +310,15 @@ struct DevicesView: View {
 private extension DevicesView {
     func overflowPopoverContent(for row: DeviceRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            if row.status == .trusted {
+                popoverButton(
+                    L10n.string("wake.action.reconnect", language: languageStore.language),
+                    icon: "arrow.triangle.2.circlepath"
+                ) {
+                    store.wakeCoordinator.reconnect(deviceId: row.deviceId)
+                }
+                Divider()
+            }
             if row.status == .connected {
                 popoverButton(copy.useAsWebcamMenu, icon: "video.fill") {
                     store.requestWebcam(for: row.deviceId)

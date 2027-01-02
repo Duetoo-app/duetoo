@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
                     autoConnectSettings.markPaired(hex)
                     autoConnectSettings.setNeedsPairing(hex, false)
                     com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
+                    runOnUiThread { maybePromptOverlayPermission() }
                 }
                 is HostTrustEvent.Revoked -> {
                     val hex = event.hostId.joinToString("") { "%02x".format(it) }
@@ -115,6 +116,10 @@ class MainActivity : AppCompatActivity() {
         hostTrustObserver = observer
         AppHostTrust.broadcaster.register(observer, "auto-connect-settings")
         com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
+        requestNotificationsPermissionIfNeeded()
+        if (com.dutoo.dutoo.protocol.PrefsHostPinStore(this).list().isNotEmpty()) {
+            maybePromptOverlayPermission()
+        }
         handleIntent(intent)
     }
 
@@ -247,7 +252,7 @@ class MainActivity : AppCompatActivity() {
     private fun handleIntent(intent: Intent) {
         val wakeIp = intent.getStringExtra(EXTRA_WAKE_HOST_IP).orEmpty().trim()
         if (wakeIp.isNotEmpty()) {
-            val wakePort = intent.getIntExtra(EXTRA_WAKE_HOST_PORT, 45888)
+            val wakePort = intent.getIntExtra(EXTRA_WAKE_HOST_PORT, 7100)
             val endpoint = "$wakeIp:$wakePort"
             ipInput.setText(endpoint)
             connectToHost(endpoint)
@@ -571,8 +576,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestNotificationsPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        requestPermissions(
+            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+            REQ_POST_NOTIFICATIONS
+        )
+    }
+
+    private fun maybePromptOverlayPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        if (android.provider.Settings.canDrawOverlays(this)) return
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_OVERLAY_PROMPT_DISMISSED, false)) return
+        AlertDialog.Builder(this)
+            .setTitle("Instant Reconnect Pop-up")
+            .setMessage(
+                "Allow Duetoo to display over other apps so reconnect requests from your " +
+                    "computer appear instantly as a pop-up sheet."
+            )
+            .setPositiveButton("Allow") { _, _ ->
+                val intent = Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:$packageName")
+                )
+                runCatching { startActivity(intent) }
+            }
+            .setNegativeButton("Not now") { _, _ ->
+                prefs.edit().putBoolean(KEY_OVERLAY_PROMPT_DISMISSED, true).apply()
+            }
+            .show()
+    }
+
     companion object {
         private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
+        private const val KEY_OVERLAY_PROMPT_DISMISSED = "overlay_prompt_dismissed"
+        private const val REQ_POST_NOTIFICATIONS = 6010
         const val EXTRA_WAKE_HOST_IP = "duetoo_wake_host_ip"
         const val EXTRA_WAKE_HOST_PORT = "duetoo_wake_host_port"
         const val EXTRA_WAKE_HOST_NAME = "duetoo_wake_host_name"

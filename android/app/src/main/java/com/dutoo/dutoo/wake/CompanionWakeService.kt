@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import com.dutoo.dutoo.DisplayActivity
 import com.dutoo.dutoo.MainActivity
 import com.dutoo.dutoo.R
 import com.dutoo.dutoo.protocol.KeystoreDeviceKeyStore
@@ -166,9 +167,15 @@ class CompanionWakeService : Service() {
             )
         }
 
-        fun handleIncomingWakePayload(context: Context, json: String, sourceIp: String) {
+        fun handleIncomingWakePayload(
+            context: Context,
+            json: String,
+            sourceIp: String,
+            viaUsb: Boolean = false
+        ) {
             val req = WakeProtocol.parseRequest(json) ?: return
             val replyIp = sourceIp.ifBlank { req.hostIp }
+            val connectHostIp = if (viaUsb) "127.0.0.1" else req.hostIp.ifBlank { replyIp }
             val localDeviceIdHex = runCatching {
                 KeystoreDeviceKeyStore(context).deviceId().joinToString("") { "%02x".format(it) }
             }.getOrNull() ?: return
@@ -208,9 +215,9 @@ class CompanionWakeService : Service() {
                             req.replyPort,
                             WakeProtocol.encodeDecision(req.requestId, "allow")
                         )
-                        launchAutoReconnect(context, req, replyIp)
+                        launchAutoReconnect(context, req, connectHostIp)
                     } else {
-                        presentWakePrompt(context, req, replyIp, result.savedHost.hostId)
+                        presentWakePrompt(context, req, connectHostIp, replyIp, result.savedHost.hostId)
                     }
                 }
             }
@@ -219,6 +226,7 @@ class CompanionWakeService : Service() {
         private fun presentWakePrompt(
             context: Context,
             req: WakeProtocol.WakeRequest,
+            connectHostIp: String,
             replyIp: String,
             hostIdBytes: ByteArray
         ) {
@@ -232,17 +240,18 @@ class CompanionWakeService : Service() {
                 putExtra(ReconnectPromptActivity.EXTRA_HOST_ID_HEX, hostIdHex)
                 putExtra(ReconnectPromptActivity.EXTRA_HOST_NAME, req.hostName)
                 putExtra(ReconnectPromptActivity.EXTRA_HOST_OS, req.hostOs)
-                putExtra(ReconnectPromptActivity.EXTRA_HOST_IP, req.hostIp.ifBlank { replyIp })
+                putExtra(ReconnectPromptActivity.EXTRA_HOST_IP, connectHostIp)
                 putExtra(ReconnectPromptActivity.EXTRA_REPLY_IP, replyIp)
                 putExtra(ReconnectPromptActivity.EXTRA_HOST_PORT, req.hostPort)
                 putExtra(ReconnectPromptActivity.EXTRA_REPLY_PORT, req.replyPort)
                 putExtra(ReconnectPromptActivity.EXTRA_REQUESTED_MODE, req.requestedMode)
             }
 
-            // Tier 2 (Optional O+ Connect style): If user opted into Display Over Other Apps, pop sheet directly!
+            // Tier 2 (Optional O+ Connect style): If user granted Display Over Other Apps,
+            // attach a native TYPE_APPLICATION_OVERLAY sheet directly via WindowManager
+            // (immune to Android 14+ BAL, ColorOS/Realme UI, and HarmonyOS floating-window blocks).
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && Settings.canDrawOverlays(context)) {
-                runCatching {
-                    context.startActivity(sheetIntent)
+                if (WakeOverlaySheet.show(context, req, connectHostIp, replyIp, hostIdBytes)) {
                     return
                 }
             }
@@ -289,15 +298,21 @@ class CompanionWakeService : Service() {
         fun launchAutoReconnect(
             context: Context,
             req: WakeProtocol.WakeRequest,
-            fallbackIp: String
+            connectHostIp: String
         ) {
-            val targetIp = req.hostIp.ifBlank { fallbackIp }
-            val intent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                putExtra(MainActivity.EXTRA_WAKE_HOST_IP, targetIp)
-                putExtra(MainActivity.EXTRA_WAKE_HOST_PORT, req.hostPort)
-                putExtra(MainActivity.EXTRA_WAKE_HOST_NAME, req.hostName)
-                putExtra(MainActivity.EXTRA_WAKE_MODE, req.requestedMode)
+            val endpoint = "$connectHostIp:${req.hostPort}"
+            val intent = Intent(context, DisplayActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                )
+                putExtra(DisplayActivity.EXTRA_HOST, endpoint)
+                putExtra(
+                    DisplayActivity.EXTRA_AUTH_INTENT,
+                    com.dutoo.dutoo.protocol.AuthIntent.AutoReconnect.name
+                )
+                putExtra(DisplayActivity.EXTRA_RETURN_TO_BACKGROUND, req.requestedMode == "companion")
             }
             runCatching { context.startActivity(intent) }
         }

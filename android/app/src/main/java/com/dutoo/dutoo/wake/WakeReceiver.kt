@@ -4,7 +4,7 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.dutoo.dutoo.MainActivity
+import com.dutoo.dutoo.DisplayActivity
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.WakeProtocol
 
@@ -19,9 +19,10 @@ class WakeReceiver : BroadcastReceiver() {
         when (intent.action) {
             ACTION_WAKE_RECONNECT -> {
                 val payloadB64 = intent.getStringExtra("payload") ?: return
+                val viaUsb = intent.getBooleanExtra("via_usb", false)
                 val bytes = WakeProtocol.decodeBase64Url(payloadB64) ?: return
                 val json = String(bytes, Charsets.UTF_8)
-                CompanionWakeService.handleIncomingWakePayload(context, json, "")
+                CompanionWakeService.handleIncomingWakePayload(context, json, "", viaUsb = viaUsb)
             }
 
             ACTION_ALLOW -> {
@@ -30,8 +31,7 @@ class WakeReceiver : BroadcastReceiver() {
                 val replyIp = intent.getStringExtra(ReconnectPromptActivity.EXTRA_REPLY_IP).orEmpty()
                 val replyPort = intent.getIntExtra(ReconnectPromptActivity.EXTRA_REPLY_PORT, 0)
                 val hostIp = intent.getStringExtra(ReconnectPromptActivity.EXTRA_HOST_IP).orEmpty()
-                val hostPort = intent.getIntExtra(ReconnectPromptActivity.EXTRA_HOST_PORT, 45888)
-                val hostName = intent.getStringExtra(ReconnectPromptActivity.EXTRA_HOST_NAME).orEmpty()
+                val hostPort = intent.getIntExtra(ReconnectPromptActivity.EXTRA_HOST_PORT, 7100)
                 val mode = intent.getStringExtra(ReconnectPromptActivity.EXTRA_REQUESTED_MODE) ?: "companion"
 
                 if (requestId.isNotEmpty()) {
@@ -41,12 +41,19 @@ class WakeReceiver : BroadcastReceiver() {
                         WakeProtocol.encodeDecision(requestId, "allow")
                     )
                 }
-                val connectIntent = Intent(context, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_IP, hostIp.ifBlank { replyIp })
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_PORT, hostPort)
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_NAME, hostName)
-                    putExtra(MainActivity.EXTRA_WAKE_MODE, mode)
+                val endpoint = "${hostIp.ifBlank { replyIp }}:$hostPort"
+                val connectIntent = Intent(context, DisplayActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    )
+                    putExtra(DisplayActivity.EXTRA_HOST, endpoint)
+                    putExtra(
+                        DisplayActivity.EXTRA_AUTH_INTENT,
+                        com.dutoo.dutoo.protocol.AuthIntent.Manual.name
+                    )
+                    putExtra(DisplayActivity.EXTRA_RETURN_TO_BACKGROUND, mode == "companion")
                 }
                 runCatching { context.startActivity(connectIntent) }
             }

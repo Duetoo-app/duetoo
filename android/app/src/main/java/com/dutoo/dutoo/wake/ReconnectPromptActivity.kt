@@ -13,7 +13,7 @@ import android.widget.CheckBox
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.dutoo.dutoo.MainActivity
+import com.dutoo.dutoo.DisplayActivity
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.WakeProtocol
 
@@ -35,7 +35,7 @@ class ReconnectPromptActivity : Activity() {
         val hostOs = intent.getStringExtra(EXTRA_HOST_OS) ?: "macos"
         val hostIp = intent.getStringExtra(EXTRA_HOST_IP).orEmpty()
         val replyIp = intent.getStringExtra(EXTRA_REPLY_IP).orEmpty()
-        val hostPort = intent.getIntExtra(EXTRA_HOST_PORT, 45888)
+        val hostPort = intent.getIntExtra(EXTRA_HOST_PORT, 7100)
         val replyPort = intent.getIntExtra(EXTRA_REPLY_PORT, 0)
         val mode = intent.getStringExtra(EXTRA_REQUESTED_MODE) ?: "companion"
 
@@ -122,12 +122,19 @@ class ReconnectPromptActivity : Activity() {
                         WakeProtocol.encodeDecision(requestId, "allow")
                     )
                 }
-                val connectIntent = Intent(this@ReconnectPromptActivity, MainActivity::class.java).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_IP, hostIp.ifBlank { replyIp })
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_PORT, hostPort)
-                    putExtra(MainActivity.EXTRA_WAKE_HOST_NAME, hostName)
-                    putExtra(MainActivity.EXTRA_WAKE_MODE, mode)
+                val endpoint = "${hostIp.ifBlank { replyIp }}:$hostPort"
+                val connectIntent = Intent(this@ReconnectPromptActivity, DisplayActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                            Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+                    )
+                    putExtra(DisplayActivity.EXTRA_HOST, endpoint)
+                    putExtra(
+                        DisplayActivity.EXTRA_AUTH_INTENT,
+                        com.dutoo.dutoo.protocol.AuthIntent.Manual.name
+                    )
+                    putExtra(DisplayActivity.EXTRA_RETURN_TO_BACKGROUND, mode == "companion")
                 }
                 startActivity(connectIntent)
                 finish()

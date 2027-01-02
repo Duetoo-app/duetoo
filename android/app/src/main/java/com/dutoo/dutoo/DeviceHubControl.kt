@@ -191,25 +191,40 @@ object DeviceHubControl {
         )
     }
 
-    private fun readDisplayMetrics(context: Context?): Triple<Int, Int, DeviceOrientation> {
-        val res = context?.resources ?: return Triple(0, 0, DeviceOrientation.UNKNOWN)
-        val dm = res.displayMetrics
-        val w = dm.widthPixels.coerceAtLeast(0)
-        val h = dm.heightPixels.coerceAtLeast(0)
-        val orientation = when (res.configuration.orientation) {
-            Configuration.ORIENTATION_PORTRAIT -> DeviceOrientation.PORTRAIT
-            Configuration.ORIENTATION_LANDSCAPE -> DeviceOrientation.LANDSCAPE
-            else -> when {
-                w > 0 && h > 0 && h >= w -> DeviceOrientation.PORTRAIT
-                w > 0 && h > 0 -> DeviceOrientation.LANDSCAPE
-                else -> DeviceOrientation.UNKNOWN
+    private fun readPhysicalSize(context: Context): Pair<Int, Int> {
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+        if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = wm.maximumWindowMetrics.bounds
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                return bounds.width() to bounds.height()
             }
+        }
+        val dm = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm?.defaultDisplay?.getRealMetrics(dm)
+        if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+            return dm.widthPixels to dm.heightPixels
+        }
+        val fallback = context.resources.displayMetrics
+        return fallback.widthPixels.coerceAtLeast(0) to fallback.heightPixels.coerceAtLeast(0)
+    }
+
+    private fun readDisplayMetrics(context: Context?): Triple<Int, Int, DeviceOrientation> {
+        if (context == null) return Triple(0, 0, DeviceOrientation.UNKNOWN)
+        val (w, h) = readPhysicalSize(context)
+        val orientation = when {
+            w > 0 && h > 0 && h >= w -> DeviceOrientation.PORTRAIT
+            w > 0 && h > 0 -> DeviceOrientation.LANDSCAPE
+            else -> DeviceOrientation.UNKNOWN
         }
         return Triple(w, h, orientation)
     }
 
     private fun detectFormFactor(context: Context?): DeviceFormFactor {
-        val swDp = context?.resources?.configuration?.smallestScreenWidthDp ?: return DeviceFormFactor.UNKNOWN
+        if (context == null) return DeviceFormFactor.UNKNOWN
+        val (w, h) = readPhysicalSize(context)
+        val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+        val swDp = (minOf(w, h) / density).toInt()
         return if (swDp >= TABLET_MIN_SMALLEST_WIDTH_DP) {
             DeviceFormFactor.TABLET
         } else {
