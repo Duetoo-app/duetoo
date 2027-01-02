@@ -174,6 +174,7 @@ final class WakeReconnectCoordinator: ObservableObject {
         case .idle, .declined, .timedOut, .unreachable,
              .appNotInstalled, .pairingReset, .forgottenByPeer, .busyWithOtherHost:
             cancelTimers(for: deviceId)
+            requestToDevice = requestToDevice.filter { $0.value != deviceId }
 
         case .searching:
             break

@@ -117,11 +117,9 @@ class VideoDecoder(
                 perfDecodeMs.sort()
                 val p50 = if (perfDecodeMs.isNotEmpty()) perfDecodeMs[perfDecodeMs.size / 2] else 0.0
                 val p95 = if (perfDecodeMs.isNotEmpty()) perfDecodeMs[(perfDecodeMs.size * 95) / 100] else 0.0
-                android.util.Log.i(
-                    "DuetooPerf",
-                    "VIDEO_PERF fps=$perfRenderedFrames dropped=$perfDroppedFrames decode_p50_ms=%.2f decode_p95_ms=%.2f"
-                        .format(p50, p95)
-                )
+                val msg = "VIDEO_PERF fps=$perfRenderedFrames dropped=$perfDroppedFrames " +
+                    "decode_p50_ms=%.2f decode_p95_ms=%.2f".format(p50, p95)
+                android.util.Log.i("DuetooPerf", msg)
                 perfWindowStartNs = nowNs
                 perfRenderedFrames = 0
                 perfDroppedFrames = 0

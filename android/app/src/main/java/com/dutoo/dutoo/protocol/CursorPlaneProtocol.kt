@@ -26,7 +26,8 @@ object CursorPlaneProtocol {
         val shape: Shape,
         val normX: Float,
         val normY: Float,
-        val seq: Long
+        val seq: Long,
+        val sessionTag: Int = 0
     )
 
     fun encode(packet: Packet): ByteArray {
@@ -49,17 +50,21 @@ object CursorPlaneProtocol {
         out[11] = ((seq32 ushr 16) and 0xFF).toByte()
         out[12] = ((seq32 ushr 8) and 0xFF).toByte()
         out[13] = (seq32 and 0xFF).toByte()
+        val tag16 = packet.sessionTag and 0xFFFF
+        out[14] = ((tag16 ushr 8) and 0xFF).toByte()
+        out[15] = (tag16 and 0xFF).toByte()
         return out
     }
 
+    private fun hasValidHeader(bytes: ByteArray): Boolean =
+        bytes[0] == MAGIC[0] &&
+            bytes[1] == MAGIC[1] &&
+            bytes[2] == MAGIC[2] &&
+            bytes[3] == MAGIC[3] &&
+            bytes[4] == VERSION
+
     fun decode(bytes: ByteArray, length: Int = bytes.size): Packet? {
-        if (length < PACKET_SIZE) return null
-        if (bytes[0] != MAGIC[0] || bytes[1] != MAGIC[1] ||
-            bytes[2] != MAGIC[2] || bytes[3] != MAGIC[3] ||
-            bytes[4] != VERSION
-        ) {
-            return null
-        }
+        if (length < PACKET_SIZE || !hasValidHeader(bytes)) return null
         val flags = bytes[5].toInt() and 0xFF
         val visible = (flags and 0x01) != 0
         val shape = Shape.fromCode((flags ushr 1) and 0x07)
@@ -71,12 +76,14 @@ object CursorPlaneProtocol {
                 ((bytes[12].toInt() and 0xFF).toLong() shl 8) or
                 (bytes[13].toInt() and 0xFF).toLong()
             )
+        val sessionTag = ((bytes[14].toInt() and 0xFF) shl 8) or (bytes[15].toInt() and 0xFF)
         return Packet(
             visible = visible,
             shape = shape,
             normX = qx / 65535f,
             normY = qy / 65535f,
-            seq = seq
+            seq = seq,
+            sessionTag = sessionTag
         )
     }
 

@@ -156,18 +156,18 @@ class DisplayActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentGranted)
-        val (physW, physH, densityDpi, isPhone) = physicalDisplayMetrics()
+        val phys = physicalDisplayMetrics()
         // DisplayActivity is locked to landscape, so phones return to portrait
         // immediately after moveTaskToBack(true). Size phone capture in portrait.
-        val captureW = if (isPhone) {
-            minOf(physW, physH)
+        val captureW = if (phys.isPhone) {
+            minOf(phys.widthPx, phys.heightPx)
         } else {
-            physW
+            phys.widthPx
         }
-        val captureH = if (isPhone) {
-            maxOf(physW, physH)
+        val captureH = if (phys.isPhone) {
+            maxOf(phys.widthPx, phys.heightPx)
         } else {
-            physH
+            phys.heightPx
         }
         val probe = EncoderProbe.probe()
         val plan = CastEncodePlan.plan(
@@ -184,7 +184,7 @@ class DisplayActivity : AppCompatActivity() {
             macName = host.ifBlank { "Host" },
             width = plan.size.width,
             height = plan.size.height,
-            densityDpi = densityDpi
+            densityDpi = phys.densityDpi
         )
         sharingScreen = true
         updateShareCastChip()
@@ -859,7 +859,7 @@ class DisplayActivity : AppCompatActivity() {
     )
 
     private fun sendReverseCastRequestIfReady(handler: ReverseCastHandler) {
-        val (physW, physH, densityDpi, _) = physicalDisplayMetrics()
+        val phys = physicalDisplayMetrics()
         val phoneParams = EncoderProbe.probe().toPhoneParams()
         if (!sharingScreen) {
             CastRuntime.controller.reset()
@@ -873,9 +873,9 @@ class DisplayActivity : AppCompatActivity() {
         if (!step.effects.contains(ReverseCastController.Effect.SendCastRequest)) return
         val request = CastRequest(
             codecMask = phoneParams?.codecMask ?: ReverseCastCapability.CODEC_AVC,
-            screenWidth = physW,
-            screenHeight = physH,
-            densityDpi = densityDpi,
+            screenWidth = phys.widthPx,
+            screenHeight = phys.heightPx,
+            densityDpi = phys.densityDpi,
             sdkInt = Build.VERSION.SDK_INT,
             flags = phoneParams?.flags ?: 0
         )
@@ -937,16 +937,16 @@ class DisplayActivity : AppCompatActivity() {
     )
 
     private fun helloForThisDisplay(): HelloMessage {
-        val (physW, physH, densityDpi, _) = physicalDisplayMetrics()
+        val phys = physicalDisplayMetrics()
         val profiles = AvcCapabilities.decoderProfiles().toMutableList()
         HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
             ?.let { profiles.add(it) }
         profiles.add(CapabilityGate.controlEntry())
         return HelloMessage(
             version = 3,
-            widthPx = physW,
-            heightPx = physH,
-            densityDpi = densityDpi,
+            widthPx = phys.widthPx,
+            heightPx = phys.heightPx,
+            densityDpi = phys.densityDpi,
             profiles = profiles
         )
     }
@@ -1201,10 +1201,7 @@ class DisplayActivity : AppCompatActivity() {
             onPacket = { pkt ->
                 overlay.post {
                     overlay.applyCursor(
-                        visible = pkt.visible,
-                        newShape = pkt.shape,
-                        normX = pkt.normX,
-                        normY = pkt.normY,
+                        pkt = pkt,
                         surfaceWidth = videoSurface.width,
                         surfaceHeight = videoSurface.height
                     )

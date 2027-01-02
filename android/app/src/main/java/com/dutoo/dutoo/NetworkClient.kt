@@ -279,51 +279,51 @@ class NetworkClient(
             }
         }
         try {
-        while (!closed) {
-            try {
-                drainPendingClipboard()
-                val count = inputStream!!.read(chunk)
-                if (count < 0) break
-                linkWatchdog.onByteReceived(clockMs(), isKeepalive = false)
-                val demux = parser.append(chunk.copyOf(count))
-                if (dispatcher.dispatch(demux.events) == HostEventDispatcher.Outcome.ABORT) {
-                    disconnect()
-                    return@withContext
-                }
-            } catch (e: SocketTimeoutException) {
-                if (dispatcher.configured) {
-                    if (linkWatchdog.isTimedOut(clockMs())) {
+            while (!closed) {
+                try {
+                    drainPendingClipboard()
+                    val count = inputStream!!.read(chunk)
+                    if (count < 0) break
+                    linkWatchdog.onByteReceived(clockMs(), isKeepalive = false)
+                    val demux = parser.append(chunk.copyOf(count))
+                    if (dispatcher.dispatch(demux.events) == HostEventDispatcher.Outcome.ABORT) {
                         disconnect()
-                        throw java.io.IOException("Link liveness timeout", e)
+                        return@withContext
                     }
-                    continue
+                } catch (e: SocketTimeoutException) {
+                    if (dispatcher.configured) {
+                        if (linkWatchdog.isTimedOut(clockMs())) {
+                            disconnect()
+                            throw java.io.IOException("Link liveness timeout", e)
+                        }
+                        continue
+                    }
+                    if (ClientAuthTimeoutPolicy.shouldFail(
+                            state = machine.currentState,
+                            elapsedMs = clockMs() - waitStartedAt,
+                            intent = authIntent
+                        )
+                    ) {
+                        val timedOut = PairingUiState(
+                            state = ClientAuthState.Failed,
+                            message = ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                            hostAddress = host
+                        )
+                        pairingUi = timedOut
+                        onPairingUi(timedOut)
+                        disconnect()
+                        throw java.io.IOException(
+                            ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
+                            e
+                        )
+                    }
+                } catch (e: Exception) {
+                    if (isConnected && !closed) {
+                        throw e
+                    }
+                    break
                 }
-                if (ClientAuthTimeoutPolicy.shouldFail(
-                        state = machine.currentState,
-                        elapsedMs = clockMs() - waitStartedAt,
-                        intent = authIntent
-                    )
-                ) {
-                    val timedOut = PairingUiState(
-                        state = ClientAuthState.Failed,
-                        message = ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
-                        hostAddress = host
-                    )
-                    pairingUi = timedOut
-                    onPairingUi(timedOut)
-                    disconnect()
-                    throw java.io.IOException(
-                        ClientAuthTimeoutPolicy.TIMEOUT_MESSAGE,
-                        e
-                    )
-                }
-            } catch (e: Exception) {
-                if (isConnected && !closed) {
-                    throw e
-                }
-                break
             }
-        }
         } finally {
             ClipboardFocusBridge.onPendingReady = null
         }

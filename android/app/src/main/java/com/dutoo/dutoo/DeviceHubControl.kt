@@ -3,7 +3,6 @@ package com.dutoo.dutoo
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.res.Configuration
 import android.os.BatteryManager
 import android.os.Build
 import com.dutoo.dutoo.protocol.ControlCapabilityHandler

@@ -223,22 +223,29 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
 
     private func startCursorPlaneStreamer() {
         cursorStreamer?.stop()
+        state.lock()
         hideBakedCursor = false
+        state.unlock()
         let streamer = CursorPlaneStreamer(displayID: displayID)
         streamer.onPeerCursorPlaneConfirmed = { [weak self] in
-            self?.enableSeparateCursorPlane()
+            self?.setSeparateCursorPlane(active: true)
+        }
+        streamer.onPeerCursorPlaneLost = { [weak self] in
+            self?.setSeparateCursorPlane(active: false)
         }
         streamer.start()
         cursorStreamer = streamer
     }
 
-    private func enableSeparateCursorPlane() {
-        guard !hideBakedCursor, let display = activeDisplayForConfig else { return }
-        hideBakedCursor = true
-        let updated = makeStreamConfig(for: display)
+    private func setSeparateCursorPlane(active: Bool) {
         state.lock()
+        let changed = (hideBakedCursor != active)
+        hideBakedCursor = active
         let activeStream = stream
+        let display = activeDisplayForConfig
         state.unlock()
+        guard changed, let display else { return }
+        let updated = makeStreamConfig(for: display)
         Task {
             try? await activeStream?.updateConfiguration(updated)
         }
@@ -247,8 +254,8 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     /// Enable only for virtual-panel capture (Extend). Main-display Mirror
     /// can Idle for long stretches without being broken.
     private var starveWatchdogEnabled = false
-    private var cursorStreamer: CursorPlaneStreamer? = nil
-    private var activeDisplayForConfig: SCDisplay? = nil
+    private var cursorStreamer: CursorPlaneStreamer?
+    private var activeDisplayForConfig: SCDisplay?
     private var hideBakedCursor = false
 
     func enableStarveWatchdog() {
@@ -406,7 +413,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             timescale: CMTimeScale(fps)
         )
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        config.showsCursor = !hideBakedCursor
+        state.lock()
+        let shouldHideCursor = hideBakedCursor
+        state.unlock()
+        config.showsCursor = !shouldHideCursor
         config.queueDepth = CaptureQueueConfig.queueDepth
         return config
     }

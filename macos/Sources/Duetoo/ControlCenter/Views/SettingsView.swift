@@ -304,27 +304,8 @@ struct SettingsView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.07)))
                 .buttonStyle(.plain)
 
-                Button(ccCopy.aboutDuetooButton) { store.showAbout() }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(BrandTheme.cream)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.white.opacity(0.07))
-                    )
-                    .buttonStyle(.plain)
-
-                Button(ccCopy.quitDuetooButton) { store.quitApp() }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Color.red.opacity(0.9))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(Color.red.opacity(0.12))
-                    )
-                    .buttonStyle(.plain)
+                actionButtonTitle(ccCopy.aboutDuetooButton) { store.showAbout() }
+                actionButtonTitle(ccCopy.quitDuetooButton, destructive: true) { store.quitApp() }
             }
         }
         .padding(16)
@@ -336,5 +317,20 @@ struct SettingsView: View {
             RoundedRectangle(cornerRadius: 14)
                 .stroke(BrandTheme.hairline, lineWidth: 1)
         )
+    }
+}
+
+private extension SettingsView {
+    func actionButtonTitle(_ title: String, destructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(title, action: action)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(destructive ? Color.red.opacity(0.9) : BrandTheme.cream)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(destructive ? Color.red.opacity(0.12) : Color.white.opacity(0.07))
+            )
+            .buttonStyle(.plain)
     }
 }

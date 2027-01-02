@@ -32,19 +32,57 @@ def find_adb() -> str:
     raise SystemExit("ERROR: adb not found on PATH")
 
 
+class CGSize(Structure):
+    _fields_ = [("width", c_double), ("height", c_double)]
+
+
+class CGRect(Structure):
+    _fields_ = [("origin", CGPoint), ("size", CGSize)]
+
+
+def detect_target_display_bounds(cg: CDLL) -> tuple[float, float, float, float]:
+    """Auto-detect secondary/virtual display bounds if present; else main display."""
+    from ctypes import POINTER, byref, c_uint32 as u32
+
+    cg.CGGetActiveDisplayList.argtypes = [u32, POINTER(u32), POINTER(u32)]
+    cg.CGGetActiveDisplayList.restype = u32
+    cg.CGMainDisplayID.argtypes = []
+    cg.CGMainDisplayID.restype = u32
+    cg.CGDisplayBounds.argtypes = [u32]
+    cg.CGDisplayBounds.restype = CGRect
+
+    main_id = cg.CGMainDisplayID()
+    ids = (u32 * 8)()
+    count = u32(0)
+    cg.CGGetActiveDisplayList(8, ids, byref(count))
+    target_id = main_id
+    for i in range(count.value):
+        if ids[i] != main_id:
+            target_id = ids[i]
+            break
+    rect = cg.CGDisplayBounds(target_id)
+    return (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+
+
 def sweep_cursor(duration_s: float = 5.0, target_hz: int = 120) -> int:
     cg = CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
     cg.CGWarpMouseCursorPosition.argtypes = [CGPoint]
     cg.CGWarpMouseCursorPosition.restype = c_uint32
 
-    # Sweep a figure-8 pattern across x=[150..1250], y=[150..750]
+    ox, oy, w, h = detect_target_display_bounds(cg)
+    cx = ox + w * 0.5
+    cy = oy + h * 0.5
+    rx = w * 0.35
+    ry = h * 0.35
+    print(f"🖥️  Sweeping target display bounds: x={ox:.0f}..{ox + w:.0f}, y={oy:.0f}..{oy + h:.0f}")
+
     interval = 1.0 / target_hz
     steps = int(duration_s * target_hz)
     start = time.perf_counter()
     for i in range(steps):
         t = (i / float(steps)) * 4.0 * math.pi
-        x = 700.0 + 500.0 * math.sin(t)
-        y = 450.0 + 260.0 * math.sin(2.0 * t)
+        x = cx + rx * math.sin(t)
+        y = cy + ry * math.sin(2.0 * t)
         cg.CGWarpMouseCursorPosition(CGPoint(x, y))
         next_t = start + (i + 1) * interval
         sleep_s = next_t - time.perf_counter()

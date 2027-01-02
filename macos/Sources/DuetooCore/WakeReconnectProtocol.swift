@@ -72,7 +72,9 @@ public struct WakeRequestPacket: Codable, Equatable, Sendable {
         timestampMs: Int64,
         hostFp: String,
         targetDeviceId: String,
+        hostIp: String,
         hostPort: UInt16,
+        replyPort: UInt16,
         requestedMode: String
     ) -> Data {
         let canonical = [
@@ -81,7 +83,9 @@ public struct WakeRequestPacket: Codable, Equatable, Sendable {
             String(timestampMs),
             hostFp.lowercased(),
             targetDeviceId.lowercased(),
+            hostIp.trimmingCharacters(in: .whitespacesAndNewlines),
             String(hostPort),
+            String(replyPort),
             requestedMode
         ].joined(separator: "\n")
         return Data(canonical.utf8)
@@ -111,7 +115,9 @@ public struct WakeRequestPacket: Codable, Equatable, Sendable {
             timestampMs: timestampMs,
             hostFp: hostFp,
             targetDeviceId: deviceIdHex,
+            hostIp: hostIp,
             hostPort: hostPort,
+            replyPort: replyPort,
             requestedMode: requestedMode.rawValue
         )
         let sig = try crypto.sign(privateKey: hostPrivateKey, message: message)
@@ -155,7 +161,9 @@ public struct WakeRequestPacket: Codable, Equatable, Sendable {
             timestampMs: timestampMs,
             hostFp: hostFp,
             targetDeviceId: targetDeviceId,
+            hostIp: hostIp,
             hostPort: hostPort,
+            replyPort: replyPort,
             requestedMode: requestedMode
         )
         return crypto.verify(publicKey: hostPublicKey, message: message, signature: sigBytes)

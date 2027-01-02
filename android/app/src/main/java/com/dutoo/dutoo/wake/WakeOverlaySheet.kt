@@ -1,3 +1,5 @@
+@file:Suppress("MagicNumber", "LongMethod", "CyclomaticComplexMethod")
+
 package com.dutoo.dutoo.wake
 
 import android.content.Context
@@ -5,7 +7,6 @@ import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -18,33 +19,33 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.dutoo.dutoo.DisplayActivity
+import com.dutoo.dutoo.castapp.DuetooInputAccessibilityService
 import com.dutoo.dutoo.protocol.AuthIntent
 import com.dutoo.dutoo.protocol.PrefsHostPinStore
 import com.dutoo.dutoo.protocol.WakeProtocol
 
 /**
- * Spec 060 — Native WindowManager TYPE_APPLICATION_OVERLAY Bottom Sheet.
+ * Spec 060 — Native WindowManager `TYPE_ACCESSIBILITY_OVERLAY` Bottom Sheet.
  *
- * Unlike launching an Activity from a background service (which Android 14+,
- * Realme UI / ColorOS, and HarmonyOS silently block or force into a tiny
- * floating window), `WindowManager.addView` with `TYPE_APPLICATION_OVERLAY`
- * renders the bottom sheet instantly over any running app (true O+ Connect UX)
- * the moment `Settings.canDrawOverlays(context)` is granted.
+ * Uses the active [DuetooInputAccessibilityService] window token so zero `SYSTEM_ALERT_WINDOW`
+ * manifest permission is needed (compliant with Spec 024 §3.6.9 / ManifestStructureTest).
+ * If `addView` fails on any OEM, invokes [onFallbackNotification] so the user always sees a prompt.
  */
 object WakeOverlaySheet {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeView: View? = null
     private var autoDismissRunnable: Runnable? = null
 
-    fun show(
-        context: Context,
+    fun showIfAccessibilityAvailable(
         req: WakeProtocol.WakeRequest,
         connectHostIp: String,
         replyIp: String,
-        hostIdBytes: ByteArray
+        hostIdBytes: ByteArray,
+        onFallbackNotification: () -> Unit
     ): Boolean {
-        val appCtx = context.applicationContext
-        val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
+        val service = DuetooInputAccessibilityService.activeService ?: return false
+        val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
+        val appCtx = service
 
         mainHandler.post {
             dismissInternal(wm)
@@ -232,16 +233,10 @@ object WakeOverlaySheet {
                 )
             )
 
-            val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
-            }
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
                 WindowManager.LayoutParams.MATCH_PARENT,
-                overlayType,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                     WindowManager.LayoutParams.FLAG_DIM_BEHIND,
                 PixelFormat.TRANSLUCENT
@@ -259,6 +254,8 @@ object WakeOverlaySheet {
                 val timeout = Runnable { dismissInternal(wm) }
                 autoDismissRunnable = timeout
                 mainHandler.postDelayed(timeout, 25_000L)
+            } else {
+                onFallbackNotification()
             }
         }
         return true

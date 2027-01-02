@@ -36,8 +36,6 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- Spec 060: optional opt-in for instant O+ Connect-style pop-up sheet over other apps -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:allowBackup="true"
@@ -112,6 +110,13 @@
             android:exported="true">
             <intent-filter>
                 <action android:name="com.dutoo.dutoo.ACTION_WAKE_RECONNECT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".wake.WakeActionReceiver"
+            android:exported="false">
+            <intent-filter>
                 <action android:name="com.dutoo.dutoo.ACTION_WAKE_ALLOW" />
                 <action android:name="com.dutoo.dutoo.ACTION_WAKE_DISALLOW" />
                 <action android:name="com.dutoo.dutoo.ACTION_WAKE_FORGET" />
