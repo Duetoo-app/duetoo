@@ -168,7 +168,7 @@ final class SharedKmCoordinator {
             nowMs: nowMs, screen: screen, targets: targets
         )
         let onDevice = controller.activeDeviceId() != nil
-        let shouldSendMove = (nowMs &- lastMoveSentMs) >= 16
+        let shouldSendMove = (nowMs &- lastMoveSentMs) >= 8
         if shouldSendMove && !effects.isEmpty {
             lastMoveSentMs = nowMs
         }

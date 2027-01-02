@@ -103,6 +103,7 @@ class MainActivity : AppCompatActivity() {
                     val hex = event.hostId.joinToString("") { "%02x".format(it) }
                     autoConnectSettings.markPaired(hex)
                     autoConnectSettings.setNeedsPairing(hex, false)
+                    com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
                 }
                 is HostTrustEvent.Revoked -> {
                     val hex = event.hostId.joinToString("") { "%02x".format(it) }
@@ -113,6 +114,8 @@ class MainActivity : AppCompatActivity() {
         }
         hostTrustObserver = observer
         AppHostTrust.broadcaster.register(observer, "auto-connect-settings")
+        com.dutoo.dutoo.wake.CompanionWakeService.startIfConfigured(this)
+        requestNotificationsPermissionIfNeeded()
         handleIntent(intent)
     }
 
@@ -243,6 +246,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent) {
+        val wakeIp = intent.getStringExtra(EXTRA_WAKE_HOST_IP).orEmpty().trim()
+        if (wakeIp.isNotEmpty()) {
+            val wakePort = intent.getIntExtra(EXTRA_WAKE_HOST_PORT, 7100)
+            val endpoint = "$wakeIp:$wakePort"
+            ipInput.setText(endpoint)
+            connectToHost(endpoint)
+            return
+        }
         if (intent.action != Intent.ACTION_VIEW) return
         val uri = intent.data ?: return
         val raw = uri.toString()
@@ -561,8 +572,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun requestNotificationsPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        requestPermissions(
+            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+            REQ_POST_NOTIFICATIONS
+        )
+    }
+
     companion object {
         private const val KEY_NOTIF_PROMPT_DISMISSED = "notif_access_prompt_dismissed"
+        private const val REQ_POST_NOTIFICATIONS = 6010
+        const val EXTRA_WAKE_HOST_IP = "duetoo_wake_host_ip"
+        const val EXTRA_WAKE_HOST_PORT = "duetoo_wake_host_port"
+        const val EXTRA_WAKE_HOST_NAME = "duetoo_wake_host_name"
+        const val EXTRA_WAKE_MODE = "duetoo_wake_mode"
     }
 }
 

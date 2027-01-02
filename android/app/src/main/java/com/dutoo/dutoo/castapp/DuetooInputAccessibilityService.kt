@@ -81,12 +81,14 @@ class DuetooInputAccessibilityService :
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        activeService = this
         cursorOverlay = SharedKmCursorOverlay(this)
         ReverseCastInputControl.onAccessibilityConnected(this)
         SharedKmControl.onAccessibilityConnected(this)
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        if (activeService === this) activeService = null
         onCancelAll()
         mainHandler.post { cursorOverlay?.hide() }
         ReverseCastInputControl.onAccessibilityDisconnected()
@@ -95,6 +97,7 @@ class DuetooInputAccessibilityService :
     }
 
     override fun onDestroy() {
+        if (activeService === this) activeService = null
         onCancelAll()
         cursorOverlay?.hide()
         ReverseCastInputControl.onAccessibilityDisconnected()
@@ -358,6 +361,10 @@ class DuetooInputAccessibilityService :
     }
 
     companion object {
+        @Volatile
+        var activeService: DuetooInputAccessibilityService? = null
+            private set
+
         private const val MIN_MOVE_PX = 2f
         private const val CONTINUATION_STEP_MS = 16L
         private const val FINAL_STEP_MS = 20L

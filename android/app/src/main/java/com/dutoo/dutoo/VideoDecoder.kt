@@ -21,6 +21,10 @@ class VideoDecoder(
     private val TIMEOUT_US = 10_000L
     private val realtimeOperatingRateFps = 120
     private val isHevc = mimeType == MediaFormat.MIMETYPE_VIDEO_HEVC
+    private var perfWindowStartNs = System.nanoTime()
+    private var perfRenderedFrames = 0
+    private var perfDroppedFrames = 0
+    private val perfDecodeMs = ArrayList<Double>(128)
 
     init {
         setupDecoder()
@@ -74,6 +78,7 @@ class VideoDecoder(
             inputBuffer?.clear()
             inputBuffer?.put(data)
 
+            val decodeStartNs = System.nanoTime()
             codec.queueInputBuffer(
                 inputBufferIndex,
                 0,
@@ -82,18 +87,44 @@ class VideoDecoder(
                 0
             )
 
-            drainOutput(codec)
+            drainOutput(codec, decodeStartNs)
         } catch (e: Exception) {
             android.util.Log.e("Duetoo", "decode failed", e)
         }
     }
 
-    private fun drainOutput(codec: MediaCodec) {
+    private fun drainOutput(codec: MediaCodec, decodeStartNs: Long = 0L) {
         val bufferInfo = MediaCodec.BufferInfo()
+        var latestIndex = -1
         var outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
         while (outputBufferIndex >= 0) {
-            codec.releaseOutputBuffer(outputBufferIndex, true)
+            if (latestIndex >= 0) {
+                // Spec 061 Zero-Queue: drop superseded frames without rendering so lag never accumulates.
+                codec.releaseOutputBuffer(latestIndex, false)
+                perfDroppedFrames += 1
+            }
+            latestIndex = outputBufferIndex
             outputBufferIndex = codec.dequeueOutputBuffer(bufferInfo, 0)
+        }
+        if (latestIndex >= 0) {
+            codec.releaseOutputBuffer(latestIndex, true)
+            perfRenderedFrames += 1
+            val nowNs = System.nanoTime()
+            if (decodeStartNs > 0L) {
+                perfDecodeMs.add((nowNs - decodeStartNs) / 1_000_000.0)
+            }
+            if (nowNs - perfWindowStartNs >= 1_000_000_000L && perfRenderedFrames > 0) {
+                perfDecodeMs.sort()
+                val p50 = if (perfDecodeMs.isNotEmpty()) perfDecodeMs[perfDecodeMs.size / 2] else 0.0
+                val p95 = if (perfDecodeMs.isNotEmpty()) perfDecodeMs[(perfDecodeMs.size * 95) / 100] else 0.0
+                val msg = "VIDEO_PERF fps=$perfRenderedFrames dropped=$perfDroppedFrames " +
+                    "decode_p50_ms=%.2f decode_p95_ms=%.2f".format(p50, p95)
+                android.util.Log.i("DuetooPerf", msg)
+                perfWindowStartNs = nowNs
+                perfRenderedFrames = 0
+                perfDroppedFrames = 0
+                perfDecodeMs.clear()
+            }
         }
     }
 

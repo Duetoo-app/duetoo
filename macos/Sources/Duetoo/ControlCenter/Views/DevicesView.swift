@@ -108,10 +108,14 @@ struct DevicesView: View {
                 isConnected: isConnected,
                 isLive: store.isPreviewLive(for: row),
                 isReverseCasting: store.isReverseCastingByDevice[row.deviceId] ?? false,
-                previewImage: store.previewImagesByDevice[row.deviceId]
-            ) {
-                store.triggerQuickAction(.reverseCast, for: row.deviceId)
-            }
+                previewImage: store.previewImagesByDevice[row.deviceId],
+                onTapCast: {
+                    store.triggerQuickAction(.reverseCast, for: row.deviceId)
+                },
+                onTapReconnect: row.status == .trusted
+                    ? { store.wakeCoordinator.reconnect(deviceId: row.deviceId) }
+                    : nil
+            )
 
             heroCardDetails(row: row, formFactor: formFactor, isConnected: isConnected)
         }
@@ -159,6 +163,18 @@ struct DevicesView: View {
                 .font(.system(size: 12.5))
                 .foregroundStyle(BrandTheme.muted)
                 .lineLimit(2)
+
+            if row.status == .trusted {
+                WakeReconnectBanner(
+                    deviceId: row.deviceId,
+                    deviceName: row.name,
+                    coordinator: store.wakeCoordinator,
+                    onReconnect: { store.wakeCoordinator.reconnect(deviceId: row.deviceId) },
+                    onCancel: { store.wakeCoordinator.cancel(deviceId: row.deviceId) },
+                    onPairAgain: { store.pairNewDevice() },
+                    onRemove: { store.performDeviceAction(.forget, for: row.deviceId) }
+                )
+            }
 
             quickActionsRow(for: row, isConnected: isConnected)
         }
@@ -294,6 +310,15 @@ struct DevicesView: View {
 private extension DevicesView {
     func overflowPopoverContent(for row: DeviceRow) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            if row.status == .trusted {
+                popoverButton(
+                    L10n.string("wake.action.reconnect", language: languageStore.language),
+                    icon: "arrow.triangle.2.circlepath"
+                ) {
+                    store.wakeCoordinator.reconnect(deviceId: row.deviceId)
+                }
+                Divider()
+            }
             if row.status == .connected {
                 popoverButton(copy.useAsWebcamMenu, icon: "video.fill") {
                     store.requestWebcam(for: row.deviceId)
@@ -452,49 +477,8 @@ private extension DevicesView {
     // MARK: - Empty State
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
-            Image(systemName: "laptopcomputer.and.ipad")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(BrandTheme.copperGradient)
-
-            Text(copy.noPairedDevicesTitle)
-                .font(.system(size: 15.5, weight: .semibold))
-                .foregroundStyle(BrandTheme.cream)
-
-            Text(copy.noPairedDevicesBody)
-            .font(.system(size: 12.5))
-            .foregroundStyle(BrandTheme.muted)
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 380)
-
-            Button {
-                store.showQRCode()
-            } label: {
-                Label(copy.showQrCodeButton, systemImage: "qrcode")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(BrandTheme.cream)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(BrandTheme.inkRaised)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(BrandTheme.hairline, lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
+        DevicesEmptyStateCard(copy: copy) {
+            store.showQRCode()
         }
-        .frame(maxWidth: .infinity, minHeight: 260)
-        .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(BrandTheme.cardSurface)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(BrandTheme.hairline, lineWidth: 1)
-        )
     }
 }

@@ -156,19 +156,18 @@ class DisplayActivity : AppCompatActivity() {
             return@registerForActivityResult
         }
         CastRuntime.controller.onEvent(ReverseCastController.Event.OsConsentGranted)
-        val metrics = resources.displayMetrics
-        val isPhone = resources.configuration.smallestScreenWidthDp < 600
+        val phys = physicalDisplayMetrics()
         // DisplayActivity is locked to landscape, so phones return to portrait
         // immediately after moveTaskToBack(true). Size phone capture in portrait.
-        val captureW = if (isPhone) {
-            minOf(metrics.widthPixels, metrics.heightPixels)
+        val captureW = if (phys.isPhone) {
+            minOf(phys.widthPx, phys.heightPx)
         } else {
-            metrics.widthPixels
+            phys.widthPx
         }
-        val captureH = if (isPhone) {
-            maxOf(metrics.widthPixels, metrics.heightPixels)
+        val captureH = if (phys.isPhone) {
+            maxOf(phys.widthPx, phys.heightPx)
         } else {
-            metrics.heightPixels
+            phys.heightPx
         }
         val probe = EncoderProbe.probe()
         val plan = CastEncodePlan.plan(
@@ -185,7 +184,7 @@ class DisplayActivity : AppCompatActivity() {
             macName = host.ifBlank { "Host" },
             width = plan.size.width,
             height = plan.size.height,
-            densityDpi = metrics.densityDpi
+            densityDpi = phys.densityDpi
         )
         sharingScreen = true
         updateShareCastChip()
@@ -250,10 +249,14 @@ class DisplayActivity : AppCompatActivity() {
         DeviceHubControl.delegate = deviceHubDelegate
         com.dutoo.dutoo.notifications.NotificationListenerRebind.ensureBoundIfGranted(this)
         initViews()
+        attachSeparateCursorOverlay()
         // A recreated Activity (rotation, system kill) re-attaches to the
         // session the holder already owns; only a fresh launch connects.
         sessionRequested = savedInstanceState != null
         if (savedInstanceState == null) startStreaming()
+        if (intent.getBooleanExtra(EXTRA_RETURN_TO_BACKGROUND, false)) {
+            moveTaskToBack(true)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -269,6 +272,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        cursorPlaneReceiver?.start()
         webcamPrompter.attach()
         DeviceHubControl.pushTelemetryNow()
         com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(
@@ -855,7 +859,7 @@ class DisplayActivity : AppCompatActivity() {
     )
 
     private fun sendReverseCastRequestIfReady(handler: ReverseCastHandler) {
-        val metrics = resources.displayMetrics
+        val phys = physicalDisplayMetrics()
         val phoneParams = EncoderProbe.probe().toPhoneParams()
         if (!sharingScreen) {
             CastRuntime.controller.reset()
@@ -869,9 +873,9 @@ class DisplayActivity : AppCompatActivity() {
         if (!step.effects.contains(ReverseCastController.Effect.SendCastRequest)) return
         val request = CastRequest(
             codecMask = phoneParams?.codecMask ?: ReverseCastCapability.CODEC_AVC,
-            screenWidth = metrics.widthPixels,
-            screenHeight = metrics.heightPixels,
-            densityDpi = metrics.densityDpi,
+            screenWidth = phys.widthPx,
+            screenHeight = phys.heightPx,
+            densityDpi = phys.densityDpi,
             sdkInt = Build.VERSION.SDK_INT,
             flags = phoneParams?.flags ?: 0
         )
@@ -899,17 +903,50 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Reads the true physical display bounds (ignoring HarmonyOS / OneUI floating-window
+     * or split-screen dimensions) so tablets are never misclassified as phones.
+     */
+    private fun physicalDisplayMetrics(): PhysicalMetrics {
+        val resMetrics = resources.displayMetrics
+        val density = resMetrics.density.coerceAtLeast(1f)
+        val densityDpi = resMetrics.densityDpi
+        val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.maximumWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val real = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(real)
+            real.widthPixels to real.heightPixels
+        }
+        val smallestDp = minOf(w, h) / density
+        return PhysicalMetrics(
+            widthPx = w,
+            heightPx = h,
+            densityDpi = densityDpi,
+            isPhone = smallestDp < 600f
+        )
+    }
+
+    private data class PhysicalMetrics(
+        val widthPx: Int,
+        val heightPx: Int,
+        val densityDpi: Int,
+        val isPhone: Boolean
+    )
+
     private fun helloForThisDisplay(): HelloMessage {
-        val metrics: DisplayMetrics = resources.displayMetrics
+        val phys = physicalDisplayMetrics()
         val profiles = AvcCapabilities.decoderProfiles().toMutableList()
         HevcCapabilities.helloProfileOrNull(HevcDecoderProbe.isAvailable())
             ?.let { profiles.add(it) }
         profiles.add(CapabilityGate.controlEntry())
         return HelloMessage(
             version = 3,
-            widthPx = metrics.widthPixels,
-            heightPx = metrics.heightPixels,
-            densityDpi = metrics.densityDpi,
+            widthPx = phys.widthPx,
+            heightPx = phys.heightPx,
+            densityDpi = phys.densityDpi,
             profiles = profiles
         )
     }
@@ -1099,6 +1136,7 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        cursorPlaneReceiver?.stop()
         webcamPrompter.detach()
         com.dutoo.dutoo.sharedkm.SharedKmControl.setExtendedDisplayActive(false)
         detachObserver()
@@ -1106,6 +1144,9 @@ class DisplayActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        cursorPlaneReceiver?.stop()
+        cursorPlaneReceiver = null
+        cursorOverlayView = null
         if (DeviceHubControl.delegate === deviceHubDelegate) {
             DeviceHubControl.delegate = null
         }
@@ -1148,8 +1189,37 @@ class DisplayActivity : AppCompatActivity() {
         }
     }
 
+    private var cursorOverlayView: DisplayCursorOverlayView? = null
+    private var cursorPlaneReceiver: CursorPlaneReceiver? = null
+
+    private fun attachSeparateCursorOverlay() {
+        val parent = videoSurface.parent as? android.view.ViewGroup ?: return
+        val overlay = DisplayCursorOverlayView(this)
+        parent.addView(overlay)
+        cursorOverlayView = overlay
+        val expectedIp = host.substringBefore(":").trim()
+        cursorPlaneReceiver = CursorPlaneReceiver(
+            expectedHostIp = expectedIp,
+            onPacket = { pkt ->
+                overlay.post {
+                    overlay.applyCursor(
+                        pkt = pkt,
+                        surfaceWidth = videoSurface.width,
+                        surfaceHeight = videoSurface.height
+                    )
+                }
+            },
+            onCursorBitmap = { bmp, hotXRatio, hotYRatio ->
+                overlay.post {
+                    overlay.updateCursorBitmap(bmp, hotXRatio, hotYRatio)
+                }
+            }
+        )
+    }
+
     companion object {
         const val EXTRA_HOST = "host"
+        const val EXTRA_RETURN_TO_BACKGROUND = "duetoo_return_to_background"
         const val EXTRA_QR_URI = "qr_uri"
         const val EXTRA_AUTH_INTENT = "auth_intent"
     }

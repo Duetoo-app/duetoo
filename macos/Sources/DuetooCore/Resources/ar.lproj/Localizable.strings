@@ -18,3 +18,24 @@
 "settings.section.license" = "الرخصة والتجربة";
 "settings.diagnostics.title" = "مشاركة إحصائيات الاستخدام المجهولة";
 "settings.diagnostics.subtitle" = "يساعدنا على تحسين Duetoo عبر PostHog — بدون أي بيانات شخصية أو محتوى شاشة";
+
+"wake.idle.title" = "الجهاز في وضع الاستعداد";
+"wake.idle.subtitle" = "أرسل طلب اتصال عبر الواي فاي أو USB لإعادة الاتصال بدون فتح التطبيق يدويًا.";
+"wake.searching.title" = "جاري تنبيه %@…";
+"wake.awaiting.title" = "في انتظار الموافقة على %@…";
+"wake.awaiting.subtitle" = "اضغط «سماح» في الإشعار أو النافذة المنبثقة على جهازك.";
+"wake.connecting.title" = "جاري الاتصال…";
+"wake.declined.title" = "تم رفض طلب الاتصال على %@";
+"wake.timeout.title" = "لم يرد %@ على طلب الاتصال";
+"wake.unreachable.title" = "تعذّر الوصول إلى %@ على الشبكة";
+"wake.unreachable.subtitle" = "تأكد من الواي فاي أو افتح Duetoo على الجهاز أو وصّله بكابل USB. الاقتران محفوظ بأمان.";
+"wake.not_installed.title" = "تطبيق Duetoo غير مثبّت على %@";
+"wake.pairing_reset.title" = "جهاز %@ لم يعد يتعرّف على هذا الكمبيوتر";
+"wake.pairing_reset.subtitle" = "أعد الاقتران عبر رمز QR أو PIN لاستعادة الاتصال الموثوق.";
+"wake.forgotten.title" = "قام %@ بإزالة هذا الكمبيوتر من الأجهزة الموثوقة";
+"wake.busy.title" = "جهاز %@ متصل حاليًا بكمبيوتر آخر";
+"wake.action.reconnect" = "إعادة الاتصال";
+"wake.action.retry" = "إعادة المحاولة";
+"wake.action.cancel" = "إلغاء";
+"wake.action.pair_again" = "اقتران مجددًا";
+"wake.action.remove" = "إزالة";

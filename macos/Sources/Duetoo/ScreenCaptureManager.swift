@@ -109,6 +109,9 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     /// Synchronously invalidate any in-flight start so setup cannot bind or
     /// encode after release (MatePad Round 8 — do not wait for async stop).
     func invalidatePendingStart() {
+        cursorStreamer?.stop()
+        cursorStreamer = nil
+        hideBakedCursor = false
         state.lock()
         decision.requestStop()
         state.unlock()
@@ -176,6 +179,7 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         content: SCShareableContent
     ) throws -> SCStream {
         let config = makeStreamConfig(for: display)
+        activeDisplayForConfig = display
         let excluding = CastViewerRegistry.shared.scWindows(from: content)
         let filter = SCContentFilter(
             display: display,
@@ -213,12 +217,48 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
         if starveWatchdogEnabled {
             armStarveWatchdog()
         }
+        startCursorPlaneStreamer()
         print("Screen capture started (queueDepth=\(CaptureQueueConfig.queueDepth))")
+    }
+
+    private func startCursorPlaneStreamer() {
+        cursorStreamer?.stop()
+        state.lock()
+        hideBakedCursor = false
+        state.unlock()
+        let streamer = CursorPlaneStreamer(displayID: displayID)
+        streamer.onPeerCursorPlaneConfirmed = { [weak self, weak streamer] in
+            guard let self, let streamer, self.cursorStreamer === streamer else { return }
+            self.setSeparateCursorPlane(active: true)
+        }
+        streamer.onPeerCursorPlaneLost = { [weak self, weak streamer] in
+            guard let self, let streamer, self.cursorStreamer === streamer else { return }
+            self.setSeparateCursorPlane(active: false)
+        }
+        streamer.start()
+        cursorStreamer = streamer
+    }
+
+    private func setSeparateCursorPlane(active: Bool) {
+        state.lock()
+        let changed = (hideBakedCursor != active)
+        hideBakedCursor = active
+        let activeStream = stream
+        let display = activeDisplayForConfig
+        state.unlock()
+        guard changed, let display else { return }
+        let updated = makeStreamConfig(for: display)
+        Task {
+            try? await activeStream?.updateConfiguration(updated)
+        }
     }
 
     /// Enable only for virtual-panel capture (Extend). Main-display Mirror
     /// can Idle for long stretches without being broken.
     private var starveWatchdogEnabled = false
+    private var cursorStreamer: CursorPlaneStreamer?
+    private var activeDisplayForConfig: SCDisplay?
+    private var hideBakedCursor = false
 
     func enableStarveWatchdog() {
         starveWatchdogEnabled = true
@@ -275,6 +315,9 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
     }
 
     func stopCapture() async {
+        cursorStreamer?.stop()
+        cursorStreamer = nil
+        hideBakedCursor = false
         state.lock()
         decision.requestStop()
         let active = stream
@@ -372,7 +415,10 @@ final class ScreenCaptureManager: NSObject, @unchecked Sendable { // swiftlint:d
             timescale: CMTimeScale(fps)
         )
         config.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        config.showsCursor = true
+        state.lock()
+        let shouldHideCursor = hideBakedCursor
+        state.unlock()
+        config.showsCursor = !shouldHideCursor
         config.queueDepth = CaptureQueueConfig.queueDepth
         return config
     }

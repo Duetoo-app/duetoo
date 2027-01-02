@@ -36,6 +36,7 @@ final class ControlCenterStore: ObservableObject {
     @Published private(set) var previewImagesByDevice: [Data: NSImage] = [:]
     @Published private(set) var isReverseCastingByDevice: [Data: Bool] = [:]
     @Published var quickActionStates: [QuickActionKey: FeatureLaunchState] = [:]
+    @Published private(set) var wakeCoordinator = WakeReconnectCoordinator()
 
     weak var appDelegate: AppDelegate?
     private var refreshTimer: Timer?
@@ -155,6 +156,9 @@ final class ControlCenterStore: ObservableObject {
         var inferredMap = inferredFormFactorByDevice
         var helloDimsMap = helloDimensionsByDevice
         for row in rows {
+            if row.status == .connected {
+                wakeCoordinator.notifyDeviceConnected(row.deviceId)
+            }
             if let telemetry = snapshot.telemetryByDevice[row.deviceId] {
                 telemetryMap[row.deviceId] = telemetry
             }
@@ -465,37 +469,5 @@ extension ControlCenterStore {
         }
         let host = physicalItems.removeFirst()
         return (host.resolution, physicalItems)
-    }
-
-    private static func displaySpec(for screen: NSScreen, displayID: CGDirectDisplayID) -> DisplaySpec {
-        let mode = CGDisplayCopyDisplayMode(displayID)
-        let widthPx: Int
-        let heightPx: Int
-        if let mode, mode.pixelWidth > 0, mode.pixelHeight > 0 {
-            widthPx = mode.pixelWidth
-            heightPx = mode.pixelHeight
-        } else {
-            let scale = screen.backingScaleFactor
-            widthPx = Int((screen.frame.width * scale).rounded())
-            heightPx = Int((screen.frame.height * scale).rounded())
-        }
-        let refreshHz: Int
-        if let mode, mode.refreshRate > 0 {
-            refreshHz = Int(mode.refreshRate.rounded())
-        } else {
-            refreshHz = max(screen.maximumFramesPerSecond, 60)
-        }
-        return DisplaySpec(widthPx: widthPx, heightPx: heightPx, refreshHz: refreshHz)
-    }
-
-    private static func fallbackHostDisplaySpec() -> DisplaySpec {
-        guard let screen = NSScreen.main ?? NSScreen.screens.first else {
-            return DisplaySpec(widthPx: 2560, heightPx: 1600, refreshHz: 60)
-        }
-        let scale = screen.backingScaleFactor
-        let widthPx = Int((screen.frame.width * scale).rounded())
-        let heightPx = Int((screen.frame.height * scale).rounded())
-        let refreshHz = max(screen.maximumFramesPerSecond, 60)
-        return DisplaySpec(widthPx: widthPx, heightPx: heightPx, refreshHz: refreshHz)
     }
 }
